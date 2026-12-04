@@ -1098,13 +1098,13 @@
     stopMatrix();
     if (mode !== 'sleep' || paused || document.hidden) return;
     refreshMatrix();
+    // 改文本会强制整层重新栅格化，在透明窗口上尤其贵。
+    // 降到约 1 次/秒，并只动 1 行，滚动感交给纯 CSS 的 opacity/transform 动画。
     matrixTimer = window.setInterval(() => {
       if (mode !== 'sleep' || paused || document.hidden) return;
       refreshMatrixRow();
-      if (Math.random() < 0.42) refreshMatrixRow();
-      refreshMatrixGlyph();
-      if (Math.random() < 0.5) refreshMatrixGlyph();
-    }, 190);
+      if (Math.random() < 0.35) refreshMatrixGlyph();
+    }, 1000);
   }
 
   function setMode(nextMode) {
@@ -1183,6 +1183,11 @@
     } else if (mode === 'dance') {
       setMood('focus');
       queueIdle(random(2200, 3900));
+    } else if (mode === 'awake') {
+      // track() 会清掉 idleTimer，若离开时正好停在 awake，需要重新排上空闲小动作，
+      // 否则会一直呆站到下次播放或入睡。
+      setMood('idle');
+      queueIdle(random(3000, 5000));
     }
   }
 

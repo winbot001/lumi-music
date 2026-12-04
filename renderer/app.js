@@ -7,7 +7,9 @@ const audio = new Audio();
 audio.preload = 'metadata';
 audio.crossOrigin = 'anonymous';
 
-const textRepair = window.LumiTextRepair;
+// 注意：主进程在导入与启动时已经用 lib/text-repair.js 清洗过曲目文本，
+// 渲染层再挂一份只会重复判断。这里保留一个空实现，避免各处调用点报错。
+const textRepair = window.LumiTextRepair || null;
 
 const state = {
   library: [],
@@ -36,6 +38,7 @@ let sourceNode = null;
 let freqData = null;
 let timeData = null;
 let rafId = 0;
+let idleFrame = 0;
 let beatEnergy = 0;
 let lastBeatAt = 0;
 let discPulse = 0;
@@ -67,11 +70,17 @@ const bars = new Float32Array(40);
 
 function loop() {
   rafId = requestAnimationFrame(loop);
+  // 窗口隐藏（最小化到托盘 / 进入迷你模式）时不要空转：
+  // 频谱与节拍检测只在真正可见且有音频时才需要。
+  if (document.hidden) return;
   discPulse *= 0.88;
   if (discPulse < 0.004) discPulse = 0;
   document.body.style.setProperty('--disc-pulse', discPulse.toFixed(3));
-  if (!analyser || audio.paused) {
+  const idle = !analyser || audio.paused;
+  if (idle) {
     decayBars();
+    // 没在播放时没必要 60fps 重绘频谱：约 15fps 足够把柱子收回去。
+    if (++idleFrame % 4 !== 0) return;
   } else {
     analyser.getByteFrequencyData(freqData);
     analyser.getByteTimeDomainData(timeData);
@@ -653,6 +662,10 @@ function paintSeek() {
 }
 
 audio.addEventListener('timeupdate', paintSeek);
+// 首次加载只设了 src 时不会触发 timeupdate，需要靠元数据事件把时长画出来。
+audio.addEventListener('loadedmetadata', paintSeek);
+audio.addEventListener('durationchange', paintSeek);
+audio.addEventListener('emptied', paintSeek);
 audio.addEventListener('ended', () => next(true));
 audio.addEventListener('play', () => {
   state.playing = true;
@@ -1002,6 +1015,7 @@ $('#libSearch').oninput = renderLibrary;
 // --------------------------------------------------------------- online
 
 let onlineTimer = 0;
+let searchSeq = 0;
 
 function renderSkeletons() {
   const list = $('#onlineList');
@@ -1029,11 +1043,23 @@ function renderOnline() {
 async function doSearch() {
   const q = $('#onlineSearch').value.trim();
   if (!q) return;
+  const seq = ++searchSeq;
   ensureGraph();
   renderSkeletons();
   $('#onlineHint').className = 'online-hint';
   $('#onlineHint').textContent = '正在搜索…';
-  const res = await window.lumi.searchOnline({ query: q, source: state.onlineSource });
+  let res;
+  try {
+    res = await window.lumi.searchOnline({ query: q, source: state.onlineSource });
+  } catch (err) {
+    if (seq !== searchSeq) return;
+    $('#onlineList').innerHTML = '';
+    $('#onlineHint').className = 'online-hint error';
+    $('#onlineHint').textContent = '搜索失败，请检查网络后重试。本地音乐不受影响。';
+    return;
+  }
+  // 快速连续搜索时丢弃过期响应，避免旧结果覆盖新结果。
+  if (seq !== searchSeq) return;
   if (!res.ok) {
     $('#onlineList').innerHTML = '';
     $('#onlineHint').className = 'online-hint error';
@@ -1176,7 +1202,9 @@ window.addEventListener('drop', async (e) => {
   veil.classList.remove('show');
   const paths = [];
   for (const f of Array.from(e.dataTransfer.files || [])) {
-    if (f.path) paths.push(f.path);
+    // Electron 37 已移除 File.path，必须通过 preload 的 webUtils 拿真实路径。
+    const p = window.lumi.pathForFile ? window.lumi.pathForFile(f) : '';
+    if (p) paths.push(p);
   }
   if (!paths.length) return;
   const expanded = await window.lumi.scan(paths);
@@ -1339,6 +1367,8 @@ function demoOnline() {
       state.index = state.queue.findIndex((t) => t.id === last.id);
       audio.src = last.stream;
       renderNowPlaying();
+      // 恢复的曲目不会立刻触发 timeupdate，这里主动画一次进度与总时长。
+      paintSeek();
     }
   }
   publish();

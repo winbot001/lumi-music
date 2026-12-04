@@ -1,6 +1,6 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const on = (channel) => (fn) => {
   const handler = (_e, ...args) => fn(...args);
@@ -18,6 +18,14 @@ contextBridge.exposeInMainWorld('lumi', {
   pickFolder: () => ipcRenderer.invoke('library:pick-folder'),
   scan: (paths) => ipcRenderer.invoke('library:scan', paths),
   readMeta: (files) => ipcRenderer.invoke('library:read-meta', files),
+  // Electron 32 起 File.path 被移除，拖拽文件必须经 webUtils 取真实路径。
+  pathForFile: (file) => {
+    try {
+      return file ? webUtils.getPathForFile(file) : '';
+    } catch {
+      return '';
+    }
+  },
 
   searchOnline: (payload) => ipcRenderer.invoke('online:search', payload),
   probeOnline: () => ipcRenderer.invoke('online:probe'),

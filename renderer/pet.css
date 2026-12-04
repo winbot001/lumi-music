@@ -10,7 +10,9 @@
   --glass: rgba(249, 252, 254, 0.8);
   --glass-line: rgba(255, 255, 255, 0.78);
   --ink: #2b353f;
-  --glass-shadow: 0 8px 22px rgba(38, 55, 68, 0.18), 0 1px 2px rgba(38, 55, 68, 0.1);
+  /* 透明窗口上的大半径模糊阴影要整层重新合成，面板又常驻显示，
+     这里收成两层小半径阴影，观感接近但开销低得多。 */
+  --glass-shadow: 0 2px 6px rgba(38, 55, 68, 0.16), 0 1px 1px rgba(38, 55, 68, 0.1);
 }
 
 * {
@@ -87,7 +89,8 @@ body.dragging .pet-svg {
   bottom: 0;
   height: 87px;
   transform-origin: 44px 79px;
-  will-change: transform;
+  /* 不常驻 will-change：常驻会一直占一个合成层，闲置也消耗显存与合成开销。
+     动画只靠 transform/opacity，浏览器本来就能自动提升。 */
 }
 
 .lean-layer {
@@ -117,7 +120,6 @@ body.dragging .pet-svg {
   transform-origin: 140px 58px;
   transform: rotate(var(--antenna-tilt, 0deg));
   transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
-  will-change: transform;
 }
 
 #headLook {
@@ -171,10 +173,14 @@ body.dragging .pet-svg {
 
 .eye-bar,
 .eye-core,
+.eye-halo,
 .core-light,
 .core-ring,
+.core-halo,
 .antenna-tip,
-.base-core {
+.antenna-halo,
+.base-core,
+.base-glare {
   transition: opacity 0.4s ease, transform 0.34s ease;
 }
 
@@ -191,13 +197,13 @@ body.dragging .pet-svg {
   pointer-events: none;
 }
 
+
 .matrix-code {
   fill: #57ff91;
   font-family: "Cascadia Mono", "Consolas", "Courier New", monospace;
   font-size: 7.2px;
   font-weight: 700;
   letter-spacing: 0.75px;
-  filter: drop-shadow(0 0 1.3px rgba(71, 255, 139, 0.76));
   transition: opacity 0.24s ease;
 }
 
@@ -226,7 +232,13 @@ body.dragging .pet-svg {
   opacity: 0.2;
   transform-box: fill-box;
   transform-origin: center top;
-  animation: matrix-column-drift 5.7s steps(5, end) infinite;
+}
+
+/* 只有睡眠时才让屏幕跑字符雨。醒着时整块屏幕 opacity 为 0，
+   若动画仍挂在元素上，浏览器照样每帧计算，纯属空转。 */
+/* 只动 opacity：SVG 内部一旦改 transform，整张矢量图每帧都要重新栅格化。 */
+body.sleeping .matrix-rain-column {
+  animation: matrix-column-drift 5.7s ease-in-out infinite;
 }
 
 .matrix-rain-2,
@@ -254,24 +266,24 @@ body.dragging .pet-svg {
 
 .matrix-rain-column text:last-child {
   fill: #b6ffcb;
-  filter: drop-shadow(0 0 2px rgba(86, 255, 140, 0.9));
 }
 
 .matrix-scan {
-  fill: #87ffad;
-  opacity: 0.06;
-  filter: blur(1.5px);
+  /* 渐变描边替代 SVG blur 滤镜：滤镜在睡眠扫描动画里每帧重算模糊，很贵。 */
+  opacity: 0.1;
 }
 
 .matrix-glint {
   fill: #c5ffd5;
   opacity: 0.12;
-  filter: blur(0.8px);
 }
 
 .matrix-caret {
   fill: #a8ffc1;
   opacity: 0.75;
+}
+
+body.sleeping .matrix-caret {
   animation: matrix-caret 1.2s steps(1, end) infinite;
 }
 
@@ -528,16 +540,13 @@ body.mood-proud #head {
 @keyframes matrix-column-drift {
   0%,
   100% {
-    opacity: 0.14;
-    transform: translateY(-1px);
+    opacity: 0.12;
   }
   35% {
     opacity: 0.28;
-    transform: translateY(0.6px);
   }
   68% {
     opacity: 0.2;
-    transform: translateY(1px);
   }
 }
 
@@ -564,10 +573,6 @@ body.mood-proud #head {
 
 /* --- sleeping ------------------------------------------------ */
 
-body.sleeping .pet-svg {
-  animation: breathe 4.6s ease-in-out infinite;
-}
-
 body.sleeping .eyes {
   visibility: hidden;
   opacity: 0 !important;
@@ -580,6 +585,17 @@ body.sleeping .eye-bar,
 body.sleeping .eye-core {
   visibility: hidden;
   opacity: 0 !important;
+  animation: none !important;
+}
+
+/* 睡眠时表情灯、光圈和侧灯都不可见，继续跑无限动画只是空转。 */
+body.sleeping .expression-dot,
+body.sleeping .expression-brow,
+body.sleeping .core-ring,
+body.sleeping .side-light,
+body.sleeping .core-halo,
+body.sleeping .base-glare,
+body.sleeping .antenna-halo {
   animation: none !important;
 }
 
@@ -598,17 +614,18 @@ body.sleeping .expression-lights {
 }
 
 body.sleeping .core-light,
-body.sleeping .core-ring {
+body.sleeping .core-ring,
+body.sleeping .core-halo {
   opacity: 0.1;
 }
 
-body.sleeping .base-core {
+body.sleeping .base-core,
+body.sleeping .base-glare {
   opacity: 0.14;
 }
 
 body.sleeping #head {
   transform: rotate(-23deg) translate(-7px, 16px);
-  animation: sleepy-head 7.6s ease-in-out infinite;
 }
 
 body.sleeping #antenna {
@@ -619,7 +636,8 @@ body.tracking #antenna {
   transition: transform 0.08s linear;
 }
 
-body.sleeping .antenna-tip {
+body.sleeping .antenna-tip,
+body.sleeping .antenna-halo {
   opacity: 0.14;
 }
 
@@ -639,31 +657,35 @@ body.sleeping #hoverBase {
   transform: translateY(4px) scaleY(0.96);
 }
 
-.sleep-z {
-  overflow: visible;
-  opacity: 0;
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
+/* ZZZ 是 HTML 层：SVG 内部做 transform 动画会逼整张矢量图每帧重绘。 */
+.sleep-zzz {
+  position: absolute;
+  left: 55px;
+  top: 9px;
+  width: 26px;
+  height: 14px;
   pointer-events: none;
-  will-change: transform, opacity;
-  filter: drop-shadow(0 0 2px rgba(73, 214, 226, 0.34));
+  z-index: 1;
 }
 
-.sleep-z path {
-  fill: none;
-  stroke: #5b7381;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.sleep-z circle {
-  fill: var(--cyan);
-  filter: drop-shadow(0 0 2px rgba(92, 236, 240, 0.9));
+.sleep-z {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  font: 700 7px/1 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  color: #5b7381;
+  opacity: 0;
+  transform-origin: 50% 100%;
+  transform: scale(0.3);
 }
 
 body.sleeping .sleep-z {
   animation: sleep-z-rise 3.6s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+
+/* 呼吸挂在 SVG 外层：合成层上的 transform 不需要重建矢量内容。 */
+body.sleeping .dance-layer {
+  animation: breathe 4.6s ease-in-out infinite;
 }
 
 body.sleeping .sleep-z-2 {
@@ -675,57 +697,39 @@ body.sleeping .sleep-z-3 {
 }
 
 @keyframes matrix-scan {
-  0% {
-    transform: translateY(0);
-    opacity: 0;
-  }
-  12%,
-  78% {
-    opacity: 0.14;
-  }
+  0%,
   100% {
-    transform: translateY(54px);
-    opacity: 0;
+    opacity: 0.04;
+  }
+  50% {
+    opacity: 0.2;
   }
 }
 
 @keyframes sleep-z-rise {
   0% {
     opacity: 0;
-    transform: translate(0, 4px) scale(0.32) rotate(-8deg);
+    transform: translate(0, 1.6px) scale(0.32) rotate(-8deg);
   }
   12% {
     opacity: 0.92;
-    transform: translate(0.5px, 0) scale(0.55) rotate(-4deg);
+    transform: translate(0.2px, 0) scale(0.55) rotate(-4deg);
   }
   38% {
     opacity: 0.88;
-    transform: translate(3px, -7px) scale(0.78) rotate(0deg);
+    transform: translate(1.2px, -2.9px) scale(0.78) rotate(0deg);
   }
   64% {
     opacity: 0.62;
-    transform: translate(6px, -15px) scale(1) rotate(4deg);
+    transform: translate(2.4px, -6.1px) scale(1) rotate(4deg);
   }
   84% {
     opacity: 0.24;
-    transform: translate(9px, -23px) scale(1.16) rotate(7deg);
+    transform: translate(3.7px, -9.4px) scale(1.16) rotate(7deg);
   }
   100% {
     opacity: 0;
-    transform: translate(11px, -29px) scale(1.26) rotate(9deg);
-  }
-}
-
-@keyframes sleepy-head {
-  0%,
-  100% {
-    transform: rotate(-23deg) translate(-7px, 16px);
-  }
-  48% {
-    transform: rotate(-21.4deg) translate(-6px, 13.8px);
-  }
-  72% {
-    transform: rotate(-23.8deg) translate(-7.4px, 16.7px);
+    transform: translate(4.5px, -11.8px) scale(1.26) rotate(9deg);
   }
 }
 
@@ -773,6 +777,10 @@ body.blink .eye-bar {
   opacity: 0.28;
 }
 
+body.blink .eye-halo {
+  opacity: 0.22;
+}
+
 body.blink .eye-core {
   opacity: 0;
 }
@@ -795,7 +803,8 @@ body.dancing:not(.mood-happy):not(.mood-curious):not(.mood-surprised):not(.mood-
   transform: rotate(0deg);
 }
 
-body.dancing .core-light {
+body.dancing .core-light,
+body.dancing .core-halo {
   animation: core-pulse 0.92s ease-in-out infinite;
 }
 
@@ -804,7 +813,8 @@ body.dancing .core-ring {
   animation: ring-pulse 0.92s ease-in-out infinite;
 }
 
-body.dancing .base-core {
+body.dancing .base-core,
+body.dancing .base-glare {
   animation: base-pulse 0.92s ease-in-out infinite;
 }
 
@@ -875,7 +885,8 @@ body.beat .pet-svg {
   animation: squash 0.2s cubic-bezier(0.3, 0.8, 0.4, 1);
 }
 
-body.beat .core-light {
+body.beat .core-light,
+body.beat .core-halo {
   animation: core-pop 0.24s ease-out;
 }
 
@@ -938,7 +949,8 @@ body.react .eye-bar {
 
 /* --- happy / hover ------------------------------------------- */
 
-body.happy .core-light {
+body.happy .core-light,
+body.happy .core-halo {
   animation: core-happy 1.3s ease-in-out infinite;
 }
 
@@ -993,11 +1005,11 @@ body.hud-hidden .hud {
   max-width: 136px;
   padding: 4px 9px 4px 7px;
   border-radius: 999px;
-  background: var(--glass);
+  /* 透明窗口里 backdrop-filter 没有真实背景可采样，每帧都要回读合成结果，
+     面板又常驻显示，是空闲 CPU 的主要来源。改用接近不透明的实色近似原观感。 */
+  background: rgba(250, 253, 255, 0.94);
   border: 1px solid var(--glass-line);
   box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(16px) saturate(1.5);
-  -webkit-backdrop-filter: blur(16px) saturate(1.5);
 }
 
 .status-dot {
@@ -1051,11 +1063,9 @@ body.sleeping .status-dot {
   gap: 1px;
   padding: 2px;
   border-radius: 999px;
-  background: rgba(249, 252, 254, 0.76);
+  background: rgba(250, 253, 255, 0.94);
   border: 1px solid var(--glass-line);
   box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(16px) saturate(1.5);
-  -webkit-backdrop-filter: blur(16px) saturate(1.5);
 }
 
 .pbtn {
@@ -1140,17 +1150,10 @@ body.sleeping .status-dot {
   height: 100%;
   fill: currentColor;
   display: block;
-  filter: drop-shadow(0 2px 3px rgba(43, 76, 94, 0.22));
 }
 
 .particle.note {
   --c: #49e2ea;
-}
-
-.particle.note svg {
-  filter:
-    drop-shadow(0 0 3px rgba(73, 219, 229, 0.72))
-    drop-shadow(0 2px 3px rgba(43, 76, 94, 0.22));
 }
 
 .particle.note.alt {
@@ -1248,11 +1251,16 @@ body.tracking #headLook {
   #forearmL,
   #forearmR,
   .sleep-z,
+  .sleep-zzz,
   .eye-bar,
+  .eye-halo,
   .core-light,
+  .core-halo,
   .core-ring,
   .antenna-tip,
+  .antenna-halo,
   .base-core,
+  .base-glare,
   .matrix-rain-column,
   .particle,
   .hud,

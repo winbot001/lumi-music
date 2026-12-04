@@ -21,12 +21,15 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
 const { Store } = require('./lib/store');
-const { readTrackMeta } = require('./lib/metadata');
+const { readTrackMeta, readTrackMetaAsync } = require('./lib/metadata');
 const { repairText, repairTrack } = require('./lib/text-repair');
 const online = require('./lib/online');
 
 const ROOT = __dirname;
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.aiff', '.aif']);
+// lumi:// 允许对外暴露的扩展名：仅媒体与图片，避免变成任意本地文件读取通道。
+const SERVED_EXT = new Set([...AUDIO_EXT, '.mp4', '.jpg', '.jpeg', '.png', '.webp', '.gif']);
+const SERVED_IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 const IS_SNAPSHOT = process.argv.includes('--snapshot');
 const IS_PET_PREVIEW = process.argv.includes('--pet-preview');
 const IS_DEV = !app.isPackaged;
@@ -127,10 +130,18 @@ function registerProtocol() {
         if (/^[a-zA-Z]:/.test(filePath) === false && /^[A-Za-z]:/.test(decodeURIComponent(url.pathname).slice(1))) {
           filePath = decodeURIComponent(url.pathname).slice(1);
         }
+        filePath = path.normalize(filePath);
+        // 只允许播放媒体和封面，避免这个协议被当成任意本地文件读取通道。
+        if (!path.isAbsolute(filePath) || !SERVED_EXT.has(path.extname(filePath).toLowerCase())) {
+          return new Response('Forbidden', { status: 403 });
+        }
       } else if (url.hostname === 'cover') {
         filePath = path.join(coverDir(), path.basename(url.pathname));
-      } else if (url.hostname === 'app') {
-        filePath = path.join(ROOT, decodeURIComponent(url.pathname));
+        if (!SERVED_IMAGE_EXT.has(path.extname(filePath).toLowerCase())) {
+          return new Response('Forbidden', { status: 403 });
+        }
+      } else {
+        return new Response('Not Found', { status: 404 });
       }
 
       const stat = await fsp.stat(filePath);
@@ -402,7 +413,8 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      backgroundThrottling: false,
+      // 播放器窗口允许 Chromium 在隐藏时降频；桌宠窗口保持全速，
+      // 否则睡眠/跳舞动画会卡顿。
     },
   });
 
@@ -418,10 +430,11 @@ function createMainWindow() {
   });
 
   mainWindow.on('resize', () => {
-    if (mainWindow && !isMini && !windowResize) store.set('windowBounds', mainWindow.getBounds());
+    if (mainWindow && !isMini && !windowResize) store.setDeferred('windowBounds', mainWindow.getBounds());
   });
   mainWindow.on('move', () => {
-    if (mainWindow && !isMini && !windowDrag) store.set('windowBounds', mainWindow.getBounds());
+    // move 在高 DPI 拖动时会连续触发几十次，落盘必须防抖，否则每次都要同步写整份 JSON。
+    if (mainWindow && !isMini && !windowDrag) store.setDeferred('windowBounds', mainWindow.getBounds());
   });
 
   mainWindow.on('focus', () => {
@@ -507,7 +520,8 @@ function createPetWindow() {
   petWindow.on('move', () => {
     if (petWindow && !IS_SNAPSHOT) {
       const b = petWindow.getBounds();
-      store.set('petPos', { x: b.x, y: b.y });
+      // 拖动时 setPosition 约每 45ms 一次，这里只更新内存并延后落盘。
+      store.setDeferred('petPos', { x: b.x, y: b.y });
     }
   });
 
@@ -533,9 +547,16 @@ function syncPet() {
 
 function loadPetBounds() {
   const saved = store.get('petPos');
-  const area = screen.getPrimaryDisplay().workArea;
+  const primary = screen.getPrimaryDisplay().workArea;
   if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-    // 确保仍在屏幕内
+    // 用保存位置所在的显示器判断，否则放在副屏上的宠物重启后会被拽回主屏。
+    const display = screen.getDisplayMatching({
+      x: Math.round(saved.x),
+      y: Math.round(saved.y),
+      width: PET_SIZE.width,
+      height: PET_SIZE.height,
+    });
+    const area = display.workArea;
     const visible =
       saved.x > area.x - PET_SIZE.width + 80 &&
       saved.y > area.y - PET_SIZE.height + 80 &&
@@ -544,8 +565,8 @@ function loadPetBounds() {
     if (visible) return { x: Math.round(saved.x), y: Math.round(saved.y) };
   }
   return {
-    x: area.x + area.width - PET_SIZE.width - 24,
-    y: area.y + area.height - PET_SIZE.height - 12,
+    x: primary.x + primary.width - PET_SIZE.width - 24,
+    y: primary.y + primary.height - PET_SIZE.height - 12,
   };
 }
 
@@ -746,7 +767,8 @@ function setupIpc() {
     const results = [];
     for (const f of arr) {
       try {
-        const meta = readTrackMeta(f);
+        // 异步读取：上千首的批量导入不再阻塞主进程（桌宠动画不会因此卡住）。
+        const meta = await readTrackMetaAsync(f);
         let coverUrl = '';
         if (meta.picture && meta.picture.data) {
           const hash = crypto
@@ -772,7 +794,7 @@ function setupIpc() {
           year: meta.year,
           cover: coverUrl,
           tagSource: meta.source,
-          size: await fsp.stat(f).then((s) => s.size).catch(() => 0),
+          size: meta.size || (await fsp.stat(f).then((s) => s.size).catch(() => 0)),
         });
       } catch {
         /* skip */
@@ -980,6 +1002,8 @@ if (!gotLock) {
     stopWindowDrag();
     stopCursorTracking();
     globalShortcut.unregisterAll();
+    // 位置类改动是防抖落盘的，退出前补写一次，避免丢掉最后一次拖动。
+    if (store) store.flushNow();
   });
 
   app.on('window-all-closed', () => {

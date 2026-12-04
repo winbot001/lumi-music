@@ -6,10 +6,7 @@ assets/preview/
 .DS_Store
 Thumbs.db
 
+.agent-progress/
+
 # Local debris from an earlier tooling session
-({cmd
-({title
-$null
-e.className)
-x.dataset.cmd))
 pet-verify.png
