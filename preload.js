@@ -1,0 +1,54 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+const on = (channel) => (fn) => {
+  const handler = (_e, ...args) => fn(...args);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+};
+
+contextBridge.exposeInMainWorld('lumi', {
+  info: () => ipcRenderer.invoke('app:info'),
+
+  loadState: () => ipcRenderer.invoke('state:load'),
+  saveState: (patch) => ipcRenderer.invoke('state:save', patch),
+
+  pickFiles: () => ipcRenderer.invoke('library:pick-files'),
+  pickFolder: () => ipcRenderer.invoke('library:pick-folder'),
+  scan: (paths) => ipcRenderer.invoke('library:scan', paths),
+  readMeta: (files) => ipcRenderer.invoke('library:read-meta', files),
+
+  searchOnline: (payload) => ipcRenderer.invoke('online:search', payload),
+  probeOnline: () => ipcRenderer.invoke('online:probe'),
+
+  openExternal: (url) => ipcRenderer.invoke('shell:open', url),
+  revealFile: (p) => ipcRenderer.invoke('shell:reveal', p),
+
+  minimize: () => ipcRenderer.invoke('win:minimize'),
+  close: () => ipcRenderer.invoke('win:close'),
+  enterMini: () => ipcRenderer.invoke('win:enter-mini'),
+  exitMini: () => ipcRenderer.invoke('win:exit-mini'),
+  toggleMax: () => ipcRenderer.invoke('win:toggle-max'),
+  resizeStart: (direction) => ipcRenderer.send('win:resize-start', direction),
+  resizeEnd: () => ipcRenderer.send('win:resize-end'),
+  dragStart: () => ipcRenderer.send('win:drag-start'),
+  dragEnd: () => ipcRenderer.send('win:drag-end'),
+
+  publishState: (state) => ipcRenderer.send('player:state', state),
+  publishBeat: (beat) => ipcRenderer.send('player:beat', beat),
+
+  petCommand: (cmd) => ipcRenderer.send('pet:command', cmd),
+  petOpenPlayer: () => ipcRenderer.send('pet:open-player'),
+  petQuit: () => ipcRenderer.send('pet:quit'),
+  petContextMenu: () => ipcRenderer.send('pet:context-menu'),
+  petInteractive: (on) => ipcRenderer.send('pet:interactive', !!on),
+  petDragStart: (start) => ipcRenderer.send('pet:drag-start', start),
+  petDragEnd: () => ipcRenderer.send('pet:drag-end'),
+
+  onMode: on('app:mode'),
+  onHotkey: on('hotkey'),
+  onState: on('player:state'),
+  onBeat: on('player:beat'),
+  onCursor: on('cursor:pos'),
+});

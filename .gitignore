@@ -1,0 +1,15 @@
+node_modules/
+outputs/
+assets/preview/
+*.log
+.state/
+.DS_Store
+Thumbs.db
+
+# Local debris from an earlier tooling session
+({cmd
+({title
+$null
+e.className)
+x.dataset.cmd))
+pet-verify.png

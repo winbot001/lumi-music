@@ -1,0 +1,1263 @@
+/* ---------------------------------------------------------------
+   Lumi · desktop robot
+   Transparent desktop pet. The scene keeps its original 88 x 120 layout
+   and scales by 4/3 inside the larger physical window.
+----------------------------------------------------------------*/
+
+:root {
+  --cyan: #5cecf0;
+  --cyan-deep: #22b9cc;
+  --glass: rgba(249, 252, 254, 0.8);
+  --glass-line: rgba(255, 255, 255, 0.78);
+  --ink: #2b353f;
+  --glass-shadow: 0 8px 22px rgba(38, 55, 68, 0.18), 0 1px 2px rgba(38, 55, 68, 0.1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  font-family: -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
+    "Microsoft YaHei UI", sans-serif;
+  color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Snapshot-only backdrop: transparent PNG previews otherwise show
+   banded near-zero alpha next to the glow. */
+body.snap {
+  background: radial-gradient(circle at 50% 46%, #f8fbfd 0%, #e8eff4 60%, #dbe5ec 100%);
+}
+
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.scene {
+  position: absolute;
+  left: 46.5px;
+  top: 54px;
+  width: 88px;
+  height: 120px;
+  transform: scale(1.333333);
+  transform-origin: left top;
+}
+
+/* --------------------------------------------------------------- pet body */
+
+.pet-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  cursor: grab;
+  outline: none;
+}
+
+.pet-wrap:focus-visible .pet-svg {
+  filter: drop-shadow(0 0 3px rgba(92, 236, 240, 0.68));
+}
+
+body.dragging .pet-wrap,
+body.dragging .pet-svg {
+  cursor: grabbing;
+}
+
+.lean-layer,
+.dance-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 87px;
+  transform-origin: 44px 79px;
+  will-change: transform;
+}
+
+.lean-layer {
+  transition: transform 0.5s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.pet-svg {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 87px;
+  width: 100%;
+  overflow: visible;
+  transform-origin: 44px 87px;
+  transition: transform 0.4s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* --- mechanical head + eye rig ------------------------------- */
+
+#head {
+  transform-origin: 140px 150px;
+  transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
+}
+
+#antenna {
+  transform-origin: 140px 58px;
+  transform: rotate(var(--antenna-tilt, 0deg));
+  transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
+  will-change: transform;
+}
+
+#headLook {
+  transform: rotate(var(--look-turn, 0deg));
+  transform-origin: 140px 105px;
+  transform-box: view-box;
+  transition: transform 90ms ease-out;
+}
+
+#neck {
+  transform-origin: 140px 157px;
+  transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
+}
+
+#armL {
+  transform-origin: 92px 177px;
+  transform: rotate(0deg) translateY(0);
+  transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
+}
+
+#armR {
+  transform-origin: 188px 177px;
+  transform: rotate(0deg) translateY(0);
+  transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
+}
+
+#forearmL,
+#forearmR {
+  transform-box: view-box;
+  transition: transform 0.18s cubic-bezier(0.22, 0.8, 0.36, 1);
+}
+
+#forearmL {
+  transform-origin: 79px 214px;
+}
+
+#forearmR {
+  transform-origin: 201px 214px;
+}
+
+#hoverBase {
+  transform-origin: 140px 250px;
+}
+
+.eyes {
+  transform: translate(var(--eye-x, 0px), var(--eye-y, 0px));
+  transition:
+    transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 0.42s ease;
+}
+
+.eye-bar,
+.eye-core,
+.core-light,
+.core-ring,
+.antenna-tip,
+.base-core {
+  transition: opacity 0.4s ease, transform 0.34s ease;
+}
+
+.eye-bar {
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+/* --- sleeping screen ----------------------------------------- */
+
+.matrix-screen {
+  opacity: 0;
+  transition: opacity 0.38s ease;
+  pointer-events: none;
+}
+
+.matrix-code {
+  fill: #57ff91;
+  font-family: "Cascadia Mono", "Consolas", "Courier New", monospace;
+  font-size: 7.2px;
+  font-weight: 700;
+  letter-spacing: 0.75px;
+  filter: drop-shadow(0 0 1.3px rgba(71, 255, 139, 0.76));
+  transition: opacity 0.24s ease;
+}
+
+.matrix-code-1 {
+  opacity: 0.42;
+}
+
+.matrix-code-2 {
+  fill: #9bffb8;
+  opacity: 0.88;
+}
+
+.matrix-code-3 {
+  opacity: 0.58;
+}
+
+.matrix-code-4 {
+  opacity: 0.3;
+}
+
+.matrix-rain-column {
+  fill: #41e57a;
+  font-family: "Cascadia Mono", "Consolas", "Courier New", monospace;
+  font-size: 5.2px;
+  font-weight: 700;
+  opacity: 0.2;
+  transform-box: fill-box;
+  transform-origin: center top;
+  animation: matrix-column-drift 5.7s steps(5, end) infinite;
+}
+
+.matrix-rain-2,
+.matrix-rain-6 {
+  animation-delay: -1.5s;
+  animation-duration: 6.4s;
+}
+
+.matrix-rain-3,
+.matrix-rain-7 {
+  animation-delay: -3.1s;
+  animation-duration: 5.2s;
+}
+
+.matrix-rain-4,
+.matrix-rain-8 {
+  animation-delay: -4.2s;
+  animation-duration: 6.9s;
+}
+
+.matrix-rain-5 {
+  animation-delay: -2.4s;
+  animation-duration: 6.1s;
+}
+
+.matrix-rain-column text:last-child {
+  fill: #b6ffcb;
+  filter: drop-shadow(0 0 2px rgba(86, 255, 140, 0.9));
+}
+
+.matrix-scan {
+  fill: #87ffad;
+  opacity: 0.06;
+  filter: blur(1.5px);
+}
+
+.matrix-glint {
+  fill: #c5ffd5;
+  opacity: 0.12;
+  filter: blur(0.8px);
+}
+
+.matrix-caret {
+  fill: #a8ffc1;
+  opacity: 0.75;
+  animation: matrix-caret 1.2s steps(1, end) infinite;
+}
+
+.expression-lights {
+  opacity: 0;
+  transition: opacity 0.26s ease;
+}
+
+.expression-tick {
+  fill: none;
+  stroke: #6cf6f4;
+  stroke-width: 2;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 2px rgba(92, 236, 240, 0.9));
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.expression-dot {
+  fill: #baffff;
+  filter: drop-shadow(0 0 3px rgba(92, 236, 240, 0.95));
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.expression-brow {
+  fill: none;
+  stroke: #74f4f2;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-opacity: 0.74;
+  filter: drop-shadow(0 0 1.8px rgba(92, 236, 240, 0.78));
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* --- awake moods -------------------------------------------- */
+
+body.mood-idle .eye-left,
+body.mood-idle .eye-right {
+  transform: scaleY(1);
+}
+
+body.mood-happy .eye-left,
+body.mood-happy .eye-right {
+  transform: translateY(4px) scaleY(0.68);
+}
+
+body.mood-happy .expression-lights {
+  opacity: 0.9;
+}
+
+body.mood-happy .expression-dot {
+  animation: expression-joy 1.15s ease-in-out infinite;
+}
+
+body.mood-happy .expression-brow {
+  opacity: 0.9;
+  animation: brow-happy 1.6s ease-in-out infinite;
+}
+
+body.mood-curious .eye-left {
+  transform: translate(-1px, -2px) scaleY(1.08);
+}
+
+body.mood-curious .eye-right {
+  transform: translate(1px, 3px) scaleY(0.76);
+}
+
+body.mood-curious .side-light-left {
+  opacity: 1;
+}
+
+body.mood-curious .side-light-right {
+  opacity: 0.35;
+}
+
+body.mood-curious .expression-lights {
+  opacity: 0.42;
+}
+
+body.mood-curious .brow-left {
+  transform: translate(-1px, -1px) rotate(-5deg);
+}
+
+body.mood-curious .brow-right {
+  transform: translate(1px, 1px) rotate(4deg);
+}
+
+body.mood-listen .eye-left {
+  transform: translate(-1px, 1px) scaleY(1.14);
+}
+
+body.mood-listen .eye-right {
+  transform: translate(1px, 4px) scaleY(0.66);
+}
+
+body.mood-listen .expression-lights {
+  opacity: 0.58;
+}
+
+body.mood-listen .brow-left {
+  transform: translateY(-1px) rotate(-4deg);
+}
+
+body.mood-thinking .eye-left,
+body.mood-thinking .eye-right {
+  transform: translateY(3px) scaleY(0.7);
+}
+
+body.mood-thinking .side-light-left {
+  opacity: 0.38;
+  animation: focus-side-light 1.15s steps(2, end) infinite;
+}
+
+body.mood-thinking .side-light-right {
+  opacity: 1;
+}
+
+body.mood-thinking .expression-lights {
+  opacity: 0.28;
+}
+
+body.mood-surprised .eye-left {
+  transform: translateX(-2px) scaleY(1.16);
+}
+
+body.mood-surprised .eye-right {
+  transform: translateX(2px) scaleY(1.16);
+}
+
+body.mood-surprised .expression-lights {
+  opacity: 0.76;
+}
+
+body.mood-surprised .expression-brow {
+  transform: translateY(-2px) scaleX(1.18);
+}
+
+body.mood-focus .eye-left,
+body.mood-focus .eye-right {
+  transform: scaleY(0.76);
+}
+
+body.mood-focus .core-ring {
+  opacity: 0.92;
+  animation: focus-ring 1.6s ease-in-out infinite;
+}
+
+body.mood-focus .side-light-left,
+body.mood-focus .side-light-right {
+  animation: focus-side-light 1.35s steps(2, end) infinite;
+}
+
+body.mood-focus .expression-lights {
+  opacity: 0.34;
+}
+
+body.mood-wink .eye-left {
+  transform: scaleY(1);
+}
+
+body.mood-wink .eye-right {
+  transform: translateY(6px) scaleY(0.38);
+}
+
+body.mood-wink .expression-lights {
+  opacity: 0.72;
+}
+
+body.mood-wink .expression-dot {
+  transform: translateX(3px);
+}
+
+body.mood-proud .eye-left,
+body.mood-proud .eye-right {
+  transform: translateY(3px) scaleY(0.62);
+}
+
+body.mood-proud .expression-lights {
+  opacity: 0.82;
+}
+
+body.mood-proud .expression-brow {
+  transform: translateY(-1px) rotate(-2deg);
+}
+
+body.mood-idle #head {
+  transform: rotate(var(--head-tilt, 0deg)) translateY(var(--head-rise, 0px));
+}
+
+body.mood-happy #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + 1.5deg)) translateY(-1px);
+}
+
+body.mood-curious #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) - 2deg)) translateY(1px);
+}
+
+body.mood-listen #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) - 4deg)) translateY(1px);
+}
+
+body.mood-thinking #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + 3deg)) translateY(1px);
+}
+
+body.mood-surprised #head {
+  transform: rotate(var(--head-tilt, 0deg)) translateY(-2px);
+}
+
+body.mood-focus #head {
+  transform: rotate(var(--head-tilt, 0deg)) translateY(1px);
+}
+
+body.mood-wink #head,
+body.mood-proud #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + 2deg)) translateY(-1px);
+}
+
+@keyframes expression-joy {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.28);
+  }
+}
+
+@keyframes brow-happy {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes matrix-caret {
+  0%,
+  52% {
+    opacity: 0.8;
+  }
+  53%,
+  100% {
+    opacity: 0.12;
+  }
+}
+
+@keyframes matrix-column-drift {
+  0%,
+  100% {
+    opacity: 0.14;
+    transform: translateY(-1px);
+  }
+  35% {
+    opacity: 0.28;
+    transform: translateY(0.6px);
+  }
+  68% {
+    opacity: 0.2;
+    transform: translateY(1px);
+  }
+}
+
+@keyframes focus-ring {
+  0%,
+  100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes focus-side-light {
+  0%,
+  45% {
+    opacity: 0.38;
+  }
+  46%,
+  100% {
+    opacity: 1;
+  }
+}
+
+/* --- sleeping ------------------------------------------------ */
+
+body.sleeping .pet-svg {
+  animation: breathe 4.6s ease-in-out infinite;
+}
+
+body.sleeping .eyes {
+  visibility: hidden;
+  opacity: 0 !important;
+  transition: none;
+  animation: none !important;
+}
+
+body.sleeping .eyes *,
+body.sleeping .eye-bar,
+body.sleeping .eye-core {
+  visibility: hidden;
+  opacity: 0 !important;
+  animation: none !important;
+}
+
+body.sleeping .matrix-screen {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.18s ease;
+}
+
+body.sleeping .matrix-scan {
+  animation: matrix-scan 2.9s linear infinite;
+}
+
+body.sleeping .expression-lights {
+  opacity: 0;
+}
+
+body.sleeping .core-light,
+body.sleeping .core-ring {
+  opacity: 0.1;
+}
+
+body.sleeping .base-core {
+  opacity: 0.14;
+}
+
+body.sleeping #head {
+  transform: rotate(-23deg) translate(-7px, 16px);
+  animation: sleepy-head 7.6s ease-in-out infinite;
+}
+
+body.sleeping #antenna {
+  transform: rotate(-8deg) scaleY(0.94);
+}
+
+body.tracking #antenna {
+  transition: transform 0.08s linear;
+}
+
+body.sleeping .antenna-tip {
+  opacity: 0.14;
+}
+
+body.sleeping #neck {
+  transform: translate(-1px, 5px) rotate(-7deg) scaleY(0.64);
+}
+
+body.sleeping #armL {
+  transform: rotate(3deg) translateY(4px);
+}
+
+body.sleeping #armR {
+  transform: rotate(-3deg) translateY(4px);
+}
+
+body.sleeping #hoverBase {
+  transform: translateY(4px) scaleY(0.96);
+}
+
+.sleep-z {
+  overflow: visible;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  pointer-events: none;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 0 2px rgba(73, 214, 226, 0.34));
+}
+
+.sleep-z path {
+  fill: none;
+  stroke: #5b7381;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sleep-z circle {
+  fill: var(--cyan);
+  filter: drop-shadow(0 0 2px rgba(92, 236, 240, 0.9));
+}
+
+body.sleeping .sleep-z {
+  animation: sleep-z-rise 3.6s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+
+body.sleeping .sleep-z-2 {
+  animation-delay: -1.2s;
+}
+
+body.sleeping .sleep-z-3 {
+  animation-delay: -2.4s;
+}
+
+@keyframes matrix-scan {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  12%,
+  78% {
+    opacity: 0.14;
+  }
+  100% {
+    transform: translateY(54px);
+    opacity: 0;
+  }
+}
+
+@keyframes sleep-z-rise {
+  0% {
+    opacity: 0;
+    transform: translate(0, 4px) scale(0.32) rotate(-8deg);
+  }
+  12% {
+    opacity: 0.92;
+    transform: translate(0.5px, 0) scale(0.55) rotate(-4deg);
+  }
+  38% {
+    opacity: 0.88;
+    transform: translate(3px, -7px) scale(0.78) rotate(0deg);
+  }
+  64% {
+    opacity: 0.62;
+    transform: translate(6px, -15px) scale(1) rotate(4deg);
+  }
+  84% {
+    opacity: 0.24;
+    transform: translate(9px, -23px) scale(1.16) rotate(7deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(11px, -29px) scale(1.26) rotate(9deg);
+  }
+}
+
+@keyframes sleepy-head {
+  0%,
+  100% {
+    transform: rotate(-23deg) translate(-7px, 16px);
+  }
+  48% {
+    transform: rotate(-21.4deg) translate(-6px, 13.8px);
+  }
+  72% {
+    transform: rotate(-23.8deg) translate(-7.4px, 16.7px);
+  }
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: translateY(1px) scale(1, 1);
+  }
+  50% {
+    transform: translateY(2.5px) scale(1.01, 0.99);
+  }
+}
+
+/* --- awake: look at cursor ----------------------------------- */
+
+body.awake:not(.dancing) .lean-layer {
+  transform: rotate(var(--lean, 0deg));
+}
+
+body.awake:not(.mood-happy):not(.mood-curious):not(.mood-surprised):not(.mood-focus):not(.mood-listen):not(.mood-thinking):not(.mood-wink):not(.mood-proud) #head {
+  transform: rotate(var(--head-tilt, 0deg)) translateY(var(--head-rise, 0px));
+}
+
+body.awake .eye-bar {
+  animation: eye-boot 0.45s ease-out;
+}
+
+@keyframes eye-boot {
+  0% {
+    transform: scaleY(0.25);
+    opacity: 0.3;
+  }
+  60% {
+    transform: scaleY(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+/* --- scanning blink ------------------------------------------ */
+
+body.blink .eye-bar {
+  opacity: 0.28;
+}
+
+body.blink .eye-core {
+  opacity: 0;
+}
+
+/* --- dancing ------------------------------------------------ */
+
+body.dancing .pet-svg {
+  animation: breathe 2.8s ease-in-out infinite;
+}
+
+body.dancing .dance-layer {
+  animation: dance-bounce 0.92s cubic-bezier(0.36, 0.07, 0.3, 0.97) infinite;
+}
+
+body.dancing .lean-layer {
+  animation: sway 1.84s ease-in-out infinite;
+}
+
+body.dancing:not(.mood-happy):not(.mood-curious):not(.mood-surprised):not(.mood-focus):not(.mood-listen):not(.mood-thinking):not(.mood-wink):not(.mood-proud) #head {
+  transform: rotate(0deg);
+}
+
+body.dancing .core-light {
+  animation: core-pulse 0.92s ease-in-out infinite;
+}
+
+body.dancing .core-ring {
+  opacity: 1;
+  animation: ring-pulse 0.92s ease-in-out infinite;
+}
+
+body.dancing .base-core {
+  animation: base-pulse 0.92s ease-in-out infinite;
+}
+
+@keyframes dance-bounce {
+  0% {
+    transform: translateY(0) scale(1.015, 0.99);
+  }
+  30% {
+    transform: translateY(-4px) scale(0.99, 1.012);
+  }
+  62% {
+    transform: translateY(-1px) scale(1.008, 0.996);
+  }
+  100% {
+    transform: translateY(0) scale(1.015, 0.99);
+  }
+}
+
+@keyframes sway {
+  0%,
+  100% {
+    transform: rotate(-2.2deg) translateX(-1px);
+  }
+  50% {
+    transform: rotate(2.2deg) translateX(1px);
+  }
+}
+
+@keyframes core-pulse {
+  0%,
+  100% {
+    opacity: 0.85;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes ring-pulse {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes base-pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scaleX(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleX(1.08);
+  }
+}
+
+/* --- beat squash / stretch ----------------------------------- */
+
+body.beat .pet-svg {
+  animation: squash 0.2s cubic-bezier(0.3, 0.8, 0.4, 1);
+}
+
+body.beat .core-light {
+  animation: core-pop 0.24s ease-out;
+}
+
+@keyframes squash {
+  0% {
+    transform: scale(1.045, 0.955) translateY(1px);
+  }
+  55% {
+    transform: scale(0.98, 1.035) translateY(-1px);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+@keyframes core-pop {
+  0% {
+    transform: scale(1.25);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* --- wake reactions ------------------------------------------ */
+
+body.react .lean-layer {
+  animation: perk 0.62s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+body.react .eye-bar {
+  animation: eye-snap 0.5s ease-out;
+}
+
+@keyframes perk {
+  0% {
+    transform: translateY(3px) scale(0.95);
+  }
+  45% {
+    transform: translateY(-4px) scale(1.025);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes eye-snap {
+  0% {
+    transform: scaleY(0.1);
+    opacity: 0.2;
+  }
+  38% {
+    transform: scaleY(1.16);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+/* --- happy / hover ------------------------------------------- */
+
+body.happy .core-light {
+  animation: core-happy 1.3s ease-in-out infinite;
+}
+
+
+@keyframes core-happy {
+  0%,
+  100% {
+    opacity: 0.88;
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.07);
+  }
+}
+
+/* --------------------------------------------------------------- HUD */
+
+.hud {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.5px;
+  opacity: 0;
+  transform: translateY(-4px) scale(1.42);
+  transform-origin: 50% 0;
+  transition: opacity 0.3s ease, transform 0.34s cubic-bezier(0.22, 1.2, 0.36, 1);
+  pointer-events: none;
+}
+
+body.hud-on .hud {
+  opacity: 1;
+  transform: translateY(0) scale(1.42);
+  pointer-events: auto;
+}
+
+body.hud-hidden .hud {
+  opacity: 0;
+  transform: translateY(-4px) scale(1.38);
+  transition: none;
+  pointer-events: none;
+}
+
+.bubble {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 136px;
+  padding: 4px 9px 4px 7px;
+  border-radius: 999px;
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+}
+
+.status-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #55dfe6;
+  box-shadow: 0 0 0 2px rgba(85, 223, 230, 0.2);
+  transition: background 0.3s ease, box-shadow 0.3s ease;
+}
+
+body.dancing .status-dot {
+  background: #55e6bf;
+  box-shadow: 0 0 0 2px rgba(85, 230, 191, 0.2);
+  animation: dot-pulse 1.1s ease-in-out infinite;
+}
+
+body.sleeping .status-dot {
+  background: #a9b7c1;
+  box-shadow: 0 0 0 2px rgba(169, 183, 193, 0.18);
+}
+
+@keyframes dot-pulse {
+  0%,
+  100% {
+    opacity: 0.75;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.bubble-text {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #40525f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-note {
+  color: #18b7c9;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(249, 252, 254, 0.76);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+}
+
+.pbtn {
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #51636f;
+  cursor: pointer;
+  transition: background 0.18s ease, transform 0.18s ease, color 0.18s ease;
+}
+
+.pbtn svg {
+  width: 10px;
+  height: 10px;
+  fill: currentColor;
+}
+
+.pbtn:hover {
+  background: rgba(255, 255, 255, 0.95);
+  color: #0f8d9f;
+}
+
+.pbtn:active {
+  transform: scale(0.9);
+}
+
+.pbtn.main {
+  width: 23px;
+  height: 23px;
+  margin: 0 1px;
+  color: #fff;
+  background: linear-gradient(160deg, #5be4e9, #20a9bf);
+  box-shadow: 0 4px 10px rgba(32, 169, 191, 0.32);
+}
+
+.pbtn.main svg {
+  width: 11px;
+  height: 11px;
+}
+
+.pbtn.main:hover {
+  color: #fff;
+  background: linear-gradient(160deg, #74eff2, #25b6cb);
+}
+
+.divider {
+  width: 1px;
+  height: 11px;
+  margin: 0 2px;
+  background: rgba(94, 118, 132, 0.24);
+}
+
+/* --------------------------------------------------------------- particles */
+
+.particles {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.particle {
+  position: absolute;
+  left: var(--l);
+  top: var(--t);
+  width: var(--s);
+  height: var(--s);
+  color: var(--c);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: float-up var(--dur) cubic-bezier(0.22, 0.6, 0.36, 1) var(--delay) forwards;
+}
+
+.particle svg {
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+  display: block;
+  filter: drop-shadow(0 2px 3px rgba(43, 76, 94, 0.22));
+}
+
+.particle.note {
+  --c: #49e2ea;
+}
+
+.particle.note svg {
+  filter:
+    drop-shadow(0 0 3px rgba(73, 219, 229, 0.72))
+    drop-shadow(0 2px 3px rgba(43, 76, 94, 0.22));
+}
+
+.particle.note.alt {
+  --c: #49c9e8;
+}
+.particle.spark {
+  --c: #8ceff3;
+}
+.particle.star {
+  --c: #f2c66b;
+}
+
+@keyframes float-up {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.25) rotate(-12deg);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(calc(var(--dx) * 0.16), calc(var(--dy) * 0.16)) scale(1) rotate(6deg);
+  }
+  70% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) scale(var(--sc)) rotate(var(--rot));
+  }
+}
+
+body.freeze .particle,
+body.freeze .pet-svg,
+body.freeze .lean-layer,
+body.freeze .dance-layer,
+body.freeze #head {
+  animation-play-state: paused;
+}
+
+/* --------------------------------------------------------------- hint */
+
+.hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 1px;
+  z-index: 7;
+  text-align: center;
+  font-size: 4px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: rgba(62, 81, 94, 0.56);
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.78);
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  pointer-events: none;
+}
+
+body.show-hint .hint {
+  opacity: 1;
+}
+
+/* --------------------------------------------------------------- eye contact
+   While the cursor rests on Lumi the body holds still: no sway, no nod, no
+   idle head wander. Only the look rig follows the pointer. */
+
+body.tracking .lean-layer,
+body.tracking .dance-layer {
+  animation: none !important;
+  transform: none !important;
+  transition: none;
+}
+
+body.tracking #head {
+  animation: none !important;
+  transform: rotate(var(--head-tilt, 0deg)) translateY(var(--head-rise, 0px)) !important;
+  transition: transform 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+body.tracking #headLook {
+  transition: transform 0.16s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+/* --------------------------------------------------------------- motion */
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-svg,
+  .lean-layer,
+  .dance-layer,
+  .eyes,
+  #head,
+  #headLook,
+  #antenna,
+  #armL,
+  #armR,
+  #forearmL,
+  #forearmR,
+  .sleep-z,
+  .eye-bar,
+  .core-light,
+  .core-ring,
+  .antenna-tip,
+  .base-core,
+  .matrix-rain-column,
+  .particle,
+  .hud,
+  .pbtn {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}

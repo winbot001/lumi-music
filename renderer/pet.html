@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';"
+    />
+    <title>Lumi</title>
+    <link rel="stylesheet" href="pet.css" />
+  </head>
+  <body class="sleeping">
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="p-play" viewBox="0 0 24 24"><path d="M8.2 5.3v13.4a1 1 0 0 0 1.53.85l10.1-6.7a1 1 0 0 0 0-1.7L9.73 4.45A1 1 0 0 0 8.2 5.3z"/></symbol>
+      <symbol id="p-pause" viewBox="0 0 24 24"><rect x="6.4" y="5" width="3.9" height="14" rx="1.5"/><rect x="13.7" y="5" width="3.9" height="14" rx="1.5"/></symbol>
+      <symbol id="p-prev" viewBox="0 0 24 24"><path d="M18.3 5.5v13a1 1 0 0 1-1.53.85l-8.8-5.6a1 1 0 0 1 0-1.7l8.8-5.6a1 1 0 0 1 1.53.85z"/><rect x="4.6" y="5" width="2" height="14" rx="1"/></symbol>
+      <symbol id="p-next" viewBox="0 0 24 24"><path d="M5.7 5.5v13a1 1 0 0 0 1.53.85l8.8-5.6a1 1 0 0 0 0-1.7l-8.8-5.6A1 1 0 0 0 5.7 5.5z"/><rect x="17.4" y="5" width="2" height="14" rx="1"/></symbol>
+      <symbol id="p-open" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3.8 9h16.4" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="6.7" cy="7" r=".85" fill="currentColor"/><circle cx="9.4" cy="7" r=".85" fill="currentColor"/></symbol>
+      <symbol id="p-note" viewBox="0 0 24 24"><path d="M9 17.2V6.1l9.4-2.2v10.7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="6.5" cy="17.4" rx="3.1" ry="2.7" transform="rotate(-14 6.5 17.4)" fill="currentColor"/><ellipse cx="15.9" cy="14.8" rx="3.1" ry="2.7" transform="rotate(-14 15.9 14.8)" fill="currentColor"/></symbol>
+      <symbol id="p-star" viewBox="0 0 24 24"><path d="M12 2.6c.6 5.2 3.9 8.5 9.1 9.1-5.2.6-8.5 3.9-9.1 9.1-.6-5.2-3.9-8.5-9.1-9.1 5.2-.6 8.5-3.9 9.1-9.1z" fill="currentColor"/></symbol>
+    </svg>
+
+    <div class="hud" id="hud">
+      <div class="bubble" id="bubble">
+        <span class="status-dot"></span>
+        <span class="bubble-text" id="statusText">待机中</span>
+      </div>
+      <div class="controls">
+        <button class="pbtn" data-cmd="prev" title="上一首" aria-label="上一首"><svg><use href="#p-prev"/></svg></button>
+        <button class="pbtn main" id="playBtn" title="播放" aria-label="播放"><svg><use href="#p-play"/></svg></button>
+        <button class="pbtn" data-cmd="next" title="下一首" aria-label="下一首"><svg><use href="#p-next"/></svg></button>
+        <span class="divider"></span>
+        <button class="pbtn" id="openBtn" title="打开播放器" aria-label="打开播放器"><svg><use href="#p-open"/></svg></button>
+      </div>
+    </div>
+
+    <div class="scene" id="scene">
+      <div
+        class="pet-wrap"
+        id="petWrap"
+        role="button"
+        tabindex="0"
+        aria-label="Lumi 机器人。单击播放或暂停，双击打开播放器，按回车键切换播放。"
+      >
+        <div class="lean-layer">
+          <div class="dance-layer">
+            <svg class="pet-svg" id="petSvg" viewBox="0 0 280 300" aria-hidden="true">
+              <defs>
+                <linearGradient id="shellGrad" x1="86" y1="60" x2="194" y2="250" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#FBFDFE" />
+                  <stop offset="0.32" stop-color="#E4EAF0" />
+                  <stop offset="0.68" stop-color="#C6D0DA" />
+                  <stop offset="1" stop-color="#A8B5C1" />
+                </linearGradient>
+                <linearGradient id="shellSide" x1="94" y1="168" x2="186" y2="242" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#DDE4EA" />
+                  <stop offset="1" stop-color="#9FACB8" />
+                </linearGradient>
+                <linearGradient id="visorGrad" x1="100" y1="80" x2="180" y2="142" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#2A343E" />
+                  <stop offset="0.5" stop-color="#161C22" />
+                  <stop offset="1" stop-color="#0B0F13" />
+                </linearGradient>
+                <linearGradient id="cyanGrad" x1="120" y1="92" x2="120" y2="126" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#D6FFFF" />
+                  <stop offset="0.36" stop-color="#6DF3F5" />
+                  <stop offset="1" stop-color="#22B9CC" />
+                </linearGradient>
+                <radialGradient id="coreGrad" cx="0" cy="0" r="1" gradientTransform="translate(140 196) scale(15)" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#F2FFFF" />
+                  <stop offset="0.42" stop-color="#7AF6F7" />
+                  <stop offset="1" stop-color="#1FA5BC" />
+                </radialGradient>
+                <linearGradient id="armGrad" x1="70" y1="172" x2="210" y2="232" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#D4DCE4" />
+                  <stop offset="1" stop-color="#96A3AF" />
+                </linearGradient>
+                <linearGradient id="baseGrad" x1="108" y1="246" x2="172" y2="268" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#5A6672" />
+                  <stop offset="1" stop-color="#242B33" />
+                </linearGradient>
+                <filter id="softGlow" x="-180%" y="-180%" width="460%" height="460%">
+                  <feGaussianBlur stdDeviation="3.2" result="b" />
+                  <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+                </filter>
+                <filter id="wideGlow" x="-200%" y="-200%" width="500%" height="500%">
+                  <feGaussianBlur stdDeviation="7" />
+                </filter>
+                <clipPath id="visorClip">
+                  <rect x="84" y="76" width="112" height="66" rx="22" />
+                </clipPath>
+              </defs>
+
+              <g id="hoverBase">
+                <path d="M107 249 H173 L165 260 C161 264 152 266 140 266 C128 266 119 264 115 260 Z" fill="url(#baseGrad)" />
+                <ellipse cx="140" cy="249" rx="33" ry="7.2" fill="#66727E" />
+                <ellipse cx="140" cy="249" rx="23" ry="4.8" fill="#151A20" />
+                <ellipse class="base-core" cx="140" cy="249.4" rx="12" ry="2.8" fill="#6EF4F6" filter="url(#softGlow)" />
+              </g>
+
+              <g id="body">
+                <path d="M104 159 C112 154 168 154 176 159 L186 214 C187 230 168 241 140 241 C112 241 93 230 94 214 Z"
+                  fill="url(#shellGrad)" stroke="#94A1AD" stroke-width="1.3" />
+                <path d="M100 166 C108 160 118 158 132 158" fill="none" stroke="#FFFFFF" stroke-opacity=".72" stroke-width="4" stroke-linecap="round" />
+                <path d="M182 214 C182 226 168 234 156 236" fill="none" stroke="#7E8B97" stroke-opacity=".5" stroke-width="2" stroke-linecap="round" />
+                <circle cx="140" cy="196" r="25" fill="#262E37" stroke="#717E8A" stroke-width="1.4" />
+                <circle cx="140" cy="196" r="19.5" fill="#11161B" />
+                <circle class="core-ring" cx="140" cy="196" r="15.5" fill="none" stroke="#56E6EC" stroke-width="2" opacity=".72" />
+                <circle class="core-light" cx="140" cy="196" r="7.5" fill="url(#coreGrad)" filter="url(#softGlow)" />
+                <circle cx="140" cy="196" r="2.2" fill="#F4FFFF" />
+                <circle cx="112" cy="224" r="2" fill="#6D7A86" />
+                <circle cx="168" cy="224" r="2" fill="#6D7A86" />
+              </g>
+
+              <g id="armL">
+                <g class="arm-pose">
+                  <path d="M90 178 C84 190 80 202 79 214" fill="none" stroke="url(#armGrad)" stroke-width="12" stroke-linecap="round" />
+                  <g id="forearmL">
+                    <circle cx="79" cy="214" r="6.6" fill="#3C4650" stroke="#76838F" stroke-width="1.2" />
+                    <path d="M79 214 C78 222 78 228 78 234" fill="none" stroke="#C4CED8" stroke-width="9.5" stroke-linecap="round" />
+                    <rect x="68.5" y="230" width="19" height="15" rx="7.5" fill="#E8EEF3" stroke="#94A1AD" stroke-width="1.1" />
+                  </g>
+                </g>
+              </g>
+              <g id="armR">
+                <g class="arm-pose">
+                  <path d="M190 178 C196 190 200 202 201 214" fill="none" stroke="url(#armGrad)" stroke-width="12" stroke-linecap="round" />
+                  <g id="forearmR">
+                    <circle cx="201" cy="214" r="6.6" fill="#3C4650" stroke="#76838F" stroke-width="1.2" />
+                    <path d="M201 214 C202 222 202 228 202 234" fill="none" stroke="#C4CED8" stroke-width="9.5" stroke-linecap="round" />
+                    <rect x="191.5" y="230" width="19" height="15" rx="7.5" fill="#E8EEF3" stroke="#94A1AD" stroke-width="1.1" />
+                  </g>
+                </g>
+              </g>
+
+              <g id="shoulderL">
+                <rect x="80" y="164" width="22" height="30" rx="10" fill="#3D4751" stroke="#727F8B" stroke-width="1" />
+                <circle cx="88" cy="179" r="4" fill="#7C8995" />
+              </g>
+              <g id="shoulderR">
+                <rect x="178" y="164" width="22" height="30" rx="10" fill="#3D4751" stroke="#727F8B" stroke-width="1" />
+                <circle cx="192" cy="179" r="4" fill="#7C8995" />
+              </g>
+
+              <g id="neck">
+                <rect x="121" y="148" width="38" height="14" rx="5" fill="#3B444E" />
+                <rect x="116" y="155" width="48" height="9" rx="4.5" fill="#596570" stroke="#8996A2" stroke-width=".8" />
+              </g>
+
+              <g id="head">
+                <g id="antenna">
+                  <path d="M140 59 V41" stroke="#8D9AA6" stroke-width="6" stroke-linecap="round" />
+                  <path d="M140 41 V32" stroke="#B7C3CE" stroke-width="3" stroke-linecap="round" opacity=".72" />
+                  <rect x="132.5" y="21" width="15" height="21" rx="7.5" fill="url(#shellSide)" stroke="#8D9AA6" stroke-width="1" />
+                  <circle class="antenna-tip" cx="140" cy="30" r="4.6" fill="#7DF7F8" filter="url(#softGlow)" />
+                </g>
+                <g id="headLook">
+                <rect x="69" y="57" width="142" height="103" rx="35" fill="#8E9BA7" opacity=".38" transform="translate(0 3)" />
+                <rect x="69" y="55" width="142" height="103" rx="35" fill="url(#shellGrad)" stroke="#9AA7B3" stroke-width="1.4" />
+                <path d="M80 82 C87 65 103 58 122 58 H158 C177 58 193 65 200 82" fill="none" stroke="#FFFFFF" stroke-opacity=".68" stroke-width="3.4" stroke-linecap="round" />
+                <path d="M76 128 C80 140 92 150 106 153" fill="none" stroke="#7E8B97" stroke-opacity=".45" stroke-width="2" stroke-linecap="round" />
+
+                <rect x="60" y="90" width="13" height="36" rx="6.5" fill="#39434D" stroke="#677480" stroke-width="1" />
+                <rect x="207" y="90" width="13" height="36" rx="6.5" fill="#39434D" stroke="#677480" stroke-width="1" />
+                <circle class="side-light side-light-left" cx="66.5" cy="108" r="2.3" fill="#67EFF2" />
+                <circle class="side-light side-light-right" cx="213.5" cy="108" r="2.3" fill="#67EFF2" />
+
+                <rect x="83" y="75" width="114" height="68" rx="23" fill="url(#visorGrad)" stroke="#080B0E" stroke-width="1.6" />
+                <path d="M96 83 C111 78 169 78 184 83" fill="none" stroke="#FFFFFF" stroke-opacity=".13" stroke-width="2.4" stroke-linecap="round" />
+
+                <g class="matrix-screen" clip-path="url(#visorClip)" aria-hidden="true">
+                  <rect x="84" y="76" width="112" height="66" fill="#020A08" />
+                  <text class="matrix-code matrix-code-1" x="91" y="91">1011 010</text>
+                  <text class="matrix-code matrix-code-2" x="99" y="105">0101 10</text>
+                  <text class="matrix-code matrix-code-3" x="93" y="119">110 0010</text>
+                  <text class="matrix-code matrix-code-4" x="101" y="133">0010 111</text>
+                  <g class="matrix-rain-column matrix-rain-1" data-rain-column>
+                    <text x="89" y="78" data-matrix>0</text><text x="89" y="85" data-matrix>1</text>
+                    <text x="89" y="92" data-matrix>A</text><text x="89" y="99" data-matrix>0</text>
+                    <text x="89" y="106" data-matrix>1</text><text x="89" y="113" data-matrix>#</text>
+                    <text x="89" y="120" data-matrix>0</text><text x="89" y="127" data-matrix>1</text>
+                    <text x="89" y="134" data-matrix>0</text>
+                  </g>
+                  <g class="matrix-rain-column matrix-rain-2" data-rain-column>
+                    <text x="103" y="78" data-matrix>1</text><text x="103" y="85" data-matrix>Σ</text>
+                    <text x="103" y="92" data-matrix>0</text><text x="103" y="99" data-matrix>1</text>
+                    <text x="103" y="106" data-matrix>1</text><text x="103" y="113" data-matrix>0</text>
+                    <text x="103" y="120" data-matrix>/</text><text x="103" y="127" data-matrix>1</text>
+                    <text x="103" y="134" data-matrix>0</text>
+                  </g>
+                  <g class="matrix-rain-column matrix-rain-3 matrix-column-delay" data-rain-column>
+                    <text x="117" y="78" data-matrix>0</text><text x="117" y="85" data-matrix>1</text>
+                    <text x="117" y="92" data-matrix>1</text><text x="117" y="99" data-matrix>0</text>
+                    <text x="117" y="106" data-matrix>F</text><text x="117" y="113" data-matrix>0</text>
+                    <text x="117" y="120" data-matrix>1</text><text x="117" y="127" data-matrix>:</text>
+                    <text x="117" y="134" data-matrix>0</text>
+                  </g>
+                  <g class="matrix-rain-column matrix-rain-4 matrix-column-delay-2" data-rain-column>
+                    <text x="131" y="78" data-matrix>1</text><text x="131" y="85" data-matrix>0</text>
+                    <text x="131" y="92" data-matrix>#</text><text x="131" y="99" data-matrix>1</text>
+                    <text x="131" y="106" data-matrix>0</text><text x="131" y="113" data-matrix>1</text>
+                    <text x="131" y="120" data-matrix>E</text><text x="131" y="127" data-matrix>0</text>
+                    <text x="131" y="134" data-matrix>1</text>
+                  </g>
+                  <g class="matrix-rain-column matrix-rain-5 matrix-column-delay" data-rain-column>
+                    <text x="145" y="78" data-matrix>0</text><text x="145" y="85" data-matrix>1</text>
+                    <text x="145" y="92" data-matrix>0</text><text x="145" y="99" data-matrix>Σ</text>
+                    <text x="145" y="106" data-matrix>1</text><text x="145" y="113" data-matrix>0</text>
+                    <text x="145" y="120" data-matrix>1</text><text x="145" y="127" data-matrix>0</text>
+                    <text x="145" y="134" data-matrix>/</text>
+                  </g>
+                  <g class="matrix-rain-column matrix-rain-6 matrix-column-delay-2" data-rain-column>
+                    <text x="159" y="78" data-matrix>1</text><text x="159" y="85" data-matrix>0</text>
+                    <text x="159" y="92" data-matrix>1</text><text x="159" y="99" data-matrix>0</text>
+                    <text x="159" y="106" data-matrix>A</text><text x="159" y="113" data-matrix>1</text>
+                    <text x="159" y="120" data-matrix>0</text><text x="159" y="127" data-matrix>#</text>
+                    <text x="159" y="134" data-matrix>1</text>
+                  </g>
+                  <g class="matrix-rain-column matrix-rain-7" data-rain-column>
+                    <text x="173" y="78" data-matrix>0</text><text x="173" y="85" data-matrix>1</text>
+                    <text x="173" y="92" data-matrix>0</text><text x="173" y="99" data-matrix>1</text>
+                    <text x="173" y="106" data-matrix>0</text><text x="173" y="113" data-matrix>1</text>
+                    <text x="173" y="120" data-matrix>F</text><text x="173" y="127" data-matrix>0</text>
+                    <text x="173" y="134" data-matrix>1</text>
+                  </g>
+                  <g class="matrix-rain-column matrix-rain-8 matrix-column-delay" data-rain-column>
+                    <text x="181" y="78" data-matrix>1</text><text x="181" y="85" data-matrix>0</text>
+                    <text x="181" y="92" data-matrix>1</text><text x="181" y="99" data-matrix>1</text>
+                    <text x="181" y="106" data-matrix>0</text><text x="181" y="113" data-matrix>E</text>
+                    <text x="181" y="120" data-matrix>0</text><text x="181" y="127" data-matrix>1</text>
+                    <text x="181" y="134" data-matrix>0</text>
+                  </g>
+                  <rect class="matrix-scan" x="88" y="82" width="104" height="7" rx="3.5" />
+                  <rect class="matrix-glint" x="88" y="100" width="104" height="1" />
+                  <rect class="matrix-caret" x="94" y="137" width="5" height="2" rx="1" />
+                </g>
+
+                <g class="eyes">
+                  <rect class="eye-bar eye-left" x="115" y="91" width="10" height="36" rx="5" fill="url(#cyanGrad)" filter="url(#softGlow)" />
+                  <rect class="eye-bar eye-right" x="155" y="91" width="10" height="36" rx="5" fill="url(#cyanGrad)" filter="url(#softGlow)" />
+                  <rect class="eye-core" x="118.2" y="94" width="3.6" height="27" rx="1.8" fill="#F4FFFF" opacity=".9" />
+                  <rect class="eye-core" x="158.2" y="94" width="3.6" height="27" rx="1.8" fill="#F4FFFF" opacity=".9" />
+                </g>
+
+                <g class="expression-lights">
+                  <path class="expression-tick tick-left" d="M97 109h9" />
+                  <path class="expression-tick tick-right" d="M174 109h9" />
+                  <path class="expression-brow brow-left" d="M114 86l5-2" />
+                  <path class="expression-brow brow-right" d="M161 84l5 2" />
+                  <circle class="expression-dot" cx="140" cy="132" r="1.7" />
+                </g>
+
+                <circle cx="86" cy="65" r="2.1" fill="#7C8995" />
+                <circle cx="194" cy="65" r="2.1" fill="#7C8995" />
+                <circle cx="86" cy="148" r="2.1" fill="#7C8995" />
+                <circle cx="194" cy="148" r="2.1" fill="#7C8995" />
+
+                <g id="sleepZ" transform="translate(176 25) scale(1.4)" aria-hidden="true">
+                  <g transform="translate(5 13)">
+                    <g class="sleep-z sleep-z-1">
+                      <path d="M0 0h8.5l-8.5 10h8.5" />
+                    </g>
+                  </g>
+                  <g transform="translate(5 13)">
+                    <g class="sleep-z sleep-z-2">
+                      <path d="M0 0h8.5l-8.5 10h8.5" />
+                    </g>
+                  </g>
+                  <g transform="translate(5 13)">
+                    <g class="sleep-z sleep-z-3">
+                      <path d="M0 0h8.5l-8.5 10h8.5" />
+                    </g>
+                  </g>
+                </g>
+                </g>
+              </g>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="particles" id="particles" aria-hidden="true"></div>
+      <div class="hint" id="hint">拖动 · 单击播放 · 双击打开</div>
+    </div>
+
+    <script src="pet-motion.js"></script>
+    <script src="pet.js"></script>
+  </body>
+</html>

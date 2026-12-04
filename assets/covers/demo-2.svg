@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Demo cover 2">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3a2230"/>
+      <stop offset="0.6" stop-color="#9c5f7a"/>
+      <stop offset="1" stop-color="#3a2230"/>
+    </linearGradient>
+    <radialGradient id="g1" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffd4b0" stop-opacity=".95"/>
+      <stop offset="1" stop-color="#ffd4b0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vig1" cx="0.5" cy="0.45" r="0.75">
+      <stop offset="0.55" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".38"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg1)"/>
+  <g fill="none" stroke="#ffd4b0" stroke-opacity=".55" stroke-width="2.4">
+       <circle cx="256" cy="256" r="168"/><circle cx="256" cy="256" r="132"/>
+       <circle cx="256" cy="256" r="96"/><circle cx="256" cy="256" r="60"/>
+     </g>
+     <circle cx="256" cy="256" r="30" fill="#ffd4b0" opacity=".8"/>
+  <rect width="512" height="512" fill="url(#vig1)"/>
+</svg>

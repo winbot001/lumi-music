@@ -1,0 +1,988 @@
+'use strict';
+
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  protocol,
+  net,
+  screen,
+  shell,
+  Tray,
+  Menu,
+  nativeImage,
+  globalShortcut,
+} = require('electron');
+const path = require('node:path');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+
+const { Store } = require('./lib/store');
+const { readTrackMeta } = require('./lib/metadata');
+const { repairText, repairTrack } = require('./lib/text-repair');
+const online = require('./lib/online');
+
+const ROOT = __dirname;
+const AUDIO_EXT = new Set(['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.aiff', '.aif']);
+const IS_SNAPSHOT = process.argv.includes('--snapshot');
+const IS_PET_PREVIEW = process.argv.includes('--pet-preview');
+const IS_DEV = !app.isPackaged;
+
+const PLAYER_SIZE = { width: 408, height: 700 };
+// The robot keeps its 117 x 160 visual size. The extra space gives the
+// doubled mini-player HUD room above it without enlarging the character.
+const PET_SIZE = { width: 210, height: 214 };
+
+let store;
+let mainWindow = null;
+let petWindow = null;
+let tray = null;
+let isMini = false;
+let cursorTimer = null;
+let lastCursor = { x: 0, y: 0 };
+let lastPlayerState = { playing: false, title: '', artist: '', cover: '', beat: 0.6, hasTrack: false };
+let lastBeat = null;
+let petDrag = null;
+let quiting = false;
+let doubleClickDelay = 500;
+let windowResize = null;
+let windowDrag = null;
+
+function repairStoredTrackText() {
+  const patch = {};
+  for (const key of ['library', 'queue']) {
+    const items = store.get(key);
+    if (!Array.isArray(items)) continue;
+    let changed = false;
+    const repaired = items.map((track) => {
+      const next = repairTrack(track);
+      if (next !== track) changed = true;
+      return next;
+    });
+    if (changed) patch[key] = repaired;
+  }
+
+  const current = repairTrack(store.get('current'));
+  if (current !== store.get('current')) patch.current = current;
+  if (Object.keys(patch).length) store.merge(patch);
+}
+
+// Windows 的双击间隔由系统设置决定。宠物需要同时支持单击播放和双击
+// 打开播放器，因此单击动作必须等待完整系统窗口，避免较慢的双击误触。
+function readWindowsDoubleClickDelay() {
+  if (process.platform !== 'win32') return 500;
+  try {
+    const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+    const output = execFileSync(path.join(systemRoot, 'System32', 'reg.exe'), [
+      'query',
+      'HKCU\\Control Panel\\Mouse',
+      '/v',
+      'DoubleClickSpeed',
+    ], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 1500,
+    });
+    const match = output.match(/DoubleClickSpeed\s+REG_\w+\s+(\d+)/i);
+    const value = match ? Number(match[1]) : NaN;
+    return Number.isFinite(value) ? Math.max(220, Math.min(900, value)) : 500;
+  } catch {
+    return 500;
+  }
+}
+
+// ---------------------------------------------------------------- storage
+
+function userDir() {
+  return path.join(app.getPath('userData'));
+}
+
+function coverDir() {
+  const dir = path.join(userDir(), 'covers');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+// ---------------------------------------------------------------- protocol
+
+// 自定义协议：媒体与封面统一走 lumi://，便于 WebAudio 分析（带 CORS 头）
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'lumi',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, bypassCSP: true, corsEnabled: true },
+  },
+]);
+
+function registerProtocol() {
+  protocol.handle('lumi', async (request) => {
+    try {
+      const url = new URL(request.url);
+      let filePath = '';
+      if (url.hostname === 'file') {
+        filePath = decodeURIComponent(url.pathname).replace(/^\//, '');
+        // Windows 盘符路径：/F:/xxx
+        if (/^[a-zA-Z]:/.test(filePath) === false && /^[A-Za-z]:/.test(decodeURIComponent(url.pathname).slice(1))) {
+          filePath = decodeURIComponent(url.pathname).slice(1);
+        }
+      } else if (url.hostname === 'cover') {
+        filePath = path.join(coverDir(), path.basename(url.pathname));
+      } else if (url.hostname === 'app') {
+        filePath = path.join(ROOT, decodeURIComponent(url.pathname));
+      }
+
+      const stat = await fsp.stat(filePath);
+      if (!stat.isFile()) return new Response('Not Found', { status: 404 });
+
+      const headers = {
+        'Access-Control-Allow-Origin': '*',
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'no-cache',
+      };
+
+      // 音频播放需要 Range 支持，才能拖动进度条
+      const range = request.headers.get('range');
+      const type = mimeOf(filePath);
+      if (range) {
+        const m = /bytes=(\d*)-(\d*)/.exec(range);
+        let start = m && m[1] ? parseInt(m[1], 10) : 0;
+        let end = m && m[2] ? parseInt(m[2], 10) : stat.size - 1;
+        if (Number.isNaN(start)) start = 0;
+        if (Number.isNaN(end) || end >= stat.size) end = stat.size - 1;
+        if (start > end) start = 0;
+        const stream = fs.createReadStream(filePath, { start, end });
+        return new Response(streamToWeb(stream), {
+          status: 206,
+          headers: {
+            ...headers,
+            'Content-Type': type,
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Content-Length': String(end - start + 1),
+          },
+        });
+      }
+
+      const stream = fs.createReadStream(filePath);
+      return new Response(streamToWeb(stream), {
+        status: 200,
+        headers: { ...headers, 'Content-Type': type, 'Content-Length': String(stat.size) },
+      });
+    } catch (err) {
+      return new Response('Not Found: ' + err.message, { status: 404 });
+    }
+  });
+}
+
+function streamToWeb(nodeStream) {
+  return new ReadableStream({
+    start(controller) {
+      nodeStream.on('data', (chunk) => controller.enqueue(new Uint8Array(chunk)));
+      nodeStream.on('end', () => {
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
+      });
+      nodeStream.on('error', (err) => {
+        try {
+          controller.error(err);
+        } catch {
+          /* ignore */
+        }
+      });
+    },
+    cancel() {
+      nodeStream.destroy();
+    },
+  });
+}
+
+function mimeOf(file) {
+  const ext = path.extname(file).toLowerCase();
+  return (
+    {
+      '.mp3': 'audio/mpeg',
+      '.m4a': 'audio/mp4',
+      '.aac': 'audio/aac',
+      '.flac': 'audio/flac',
+      '.wav': 'audio/wav',
+      '.ogg': 'audio/ogg',
+      '.oga': 'audio/ogg',
+      '.opus': 'audio/ogg',
+      '.wma': 'audio/x-ms-wma',
+      '.aiff': 'audio/aiff',
+      '.aif': 'audio/aiff',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.svg': 'image/svg+xml',
+      '.css': 'text/css',
+      '.js': 'text/javascript',
+      '.html': 'text/html',
+    }[ext] || 'application/octet-stream'
+  );
+}
+
+// ---------------------------------------------------------------- windows
+
+const RESIZE_MIN = { width: 240, height: 500 };
+const RESIZE_DIRECTIONS = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
+
+function startWindowResize(direction) {
+  if (!mainWindow || mainWindow.isDestroyed() || isMini) return;
+  if (!RESIZE_DIRECTIONS.has(direction)) return;
+  stopWindowResize();
+
+  if (mainWindow.isMaximized()) mainWindow.unmaximize();
+
+  windowResize = {
+    direction,
+    startBounds: mainWindow.getBounds(),
+    startCursor: screen.getCursorScreenPoint(),
+    area: screen.getDisplayMatching(mainWindow.getBounds()).workArea,
+  };
+
+  windowResize.timer = setInterval(applyWindowResize, 16);
+}
+
+function applyWindowResize() {
+  if (!windowResize || !mainWindow || mainWindow.isDestroyed()) {
+    stopWindowResize();
+    return;
+  }
+
+  const { direction, startBounds, startCursor, area } = windowResize;
+  const cursor = screen.getCursorScreenPoint();
+  const dx = cursor.x - startCursor.x;
+  const dy = cursor.y - startCursor.y;
+  // 只是按住边缘还没真正拖动时不要动窗口，避免高 DPI 下的一两像素抖动
+  // 被当成缩放，出现"一按住窗口就变大"。
+  if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+  let left = startBounds.x;
+  let top = startBounds.y;
+  let right = startBounds.x + startBounds.width;
+  let bottom = startBounds.y + startBounds.height;
+
+  if (direction.includes('e')) right = startBounds.x + startBounds.width + dx;
+  if (direction.includes('s')) bottom = startBounds.y + startBounds.height + dy;
+  if (direction.includes('w')) left = startBounds.x + dx;
+  if (direction.includes('n')) top = startBounds.y + dy;
+
+  right = Math.min(area.x + area.width, Math.max(left + RESIZE_MIN.width, right));
+  bottom = Math.min(area.y + area.height, Math.max(top + RESIZE_MIN.height, bottom));
+  left = Math.max(area.x, Math.min(right - RESIZE_MIN.width, left));
+  top = Math.max(area.y, Math.min(bottom - RESIZE_MIN.height, top));
+
+  mainWindow.setBounds({
+    x: Math.round(left),
+    y: Math.round(top),
+    width: Math.round(right - left),
+    height: Math.round(bottom - top),
+  });
+}
+
+function stopWindowResize() {
+  if (!windowResize) return;
+  clearInterval(windowResize.timer);
+  windowResize = null;
+  if (mainWindow && !mainWindow.isDestroyed() && !isMini) {
+    store.set('windowBounds', mainWindow.getBounds());
+  }
+}
+
+// frameless 窗口在部分 Windows 缩放下会丢失原生拖动区域，这里改用屏幕
+// 鼠标坐标驱动窗口移动，拖动时不会受渲染进程鼠标事件边界影响。
+function startWindowDrag() {
+  if (!mainWindow || mainWindow.isDestroyed() || isMini) return;
+  stopWindowDrag();
+  if (mainWindow.isMaximized()) return;
+  windowDrag = {
+    startBounds: mainWindow.getBounds(),
+    startCursor: screen.getCursorScreenPoint(),
+    area: screen.getDisplayMatching(mainWindow.getBounds()).workArea,
+  };
+  windowDrag.timer = setInterval(applyWindowDrag, 16);
+}
+
+function applyWindowDrag() {
+  if (!windowDrag || !mainWindow || mainWindow.isDestroyed()) {
+    stopWindowDrag();
+    return;
+  }
+  const { startBounds, startCursor, area } = windowDrag;
+  const cursor = screen.getCursorScreenPoint();
+  const minVisibleX = 110;
+  const minVisibleY = 48;
+  const x = Math.max(
+    area.x - startBounds.width + minVisibleX,
+    Math.min(area.x + area.width - minVisibleX, startBounds.x + cursor.x - startCursor.x)
+  );
+  const y = Math.max(
+    area.y,
+    Math.min(area.y + area.height - minVisibleY, startBounds.y + cursor.y - startCursor.y)
+  );
+  // 按住但还没移动时不改窗口，避免系统把按下当成一次缩放。
+  if (
+    Math.abs(cursor.x - startCursor.x) < 2 &&
+    Math.abs(cursor.y - startCursor.y) < 2
+  ) {
+    return;
+  }
+  // 只挪位置、不写入宽高：setBounds 每帧带尺寸会在高 DPI 下被系统反复
+  // 取整，逐渐把窗口撑大。setPosition 完全不碰尺寸。
+  mainWindow.setPosition(Math.round(x), Math.round(y));
+}
+
+function stopWindowDrag() {
+  if (!windowDrag) return;
+  clearInterval(windowDrag.timer);
+  windowDrag = null;
+  if (mainWindow && !mainWindow.isDestroyed() && !isMini) {
+    store.set('windowBounds', mainWindow.getBounds());
+  }
+}
+
+function hideMainToTray() {
+  stopWindowResize();
+  stopWindowDrag();
+  ensurePet();
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
+  if (petWindow && !petWindow.isDestroyed()) {
+    petWindow.showInactive();
+    raisePet();
+  }
+  startCursorTracking();
+}
+
+function clampBoundsToWorkArea(bounds) {
+  const width = Math.max(RESIZE_MIN.width, Math.round(bounds.width || PLAYER_SIZE.width));
+  const height = Math.max(RESIZE_MIN.height, Math.round(bounds.height || PLAYER_SIZE.height));
+  const display = screen.getDisplayMatching({
+    x: Math.round(bounds.x || 0),
+    y: Math.round(bounds.y || 0),
+    width,
+    height,
+  });
+  const area = display.workArea;
+  const x = Math.max(area.x, Math.min(area.x + area.width - width, Math.round(bounds.x || area.x)));
+  const y = Math.max(area.y, Math.min(area.y + area.height - height, Math.round(bounds.y || area.y)));
+  return { x, y, width: Math.min(width, area.width), height: Math.min(height, area.height) };
+}
+
+function createMainWindow() {
+  const area = screen.getPrimaryDisplay().workArea;
+  const targetHeight = Math.min(PLAYER_SIZE.height, area.height);
+  const startBounds = {
+    width: PLAYER_SIZE.width,
+    height: targetHeight,
+    x: Math.round(area.x + (area.width - PLAYER_SIZE.width) / 2),
+    y: Math.round(area.y + Math.max(0, (area.height - targetHeight) / 2)),
+  };
+  mainWindow = new BrowserWindow({
+    ...startBounds,
+    minWidth: 240,
+    minHeight: 500,
+    show: false,
+    frame: false,
+    transparent: false,
+    backgroundColor: '#0d0c12',
+    titleBarStyle: 'hidden',
+    trafficLightPosition: { x: 16, y: 18 },
+    resizable: true,
+    maximizable: false,
+    fullscreenable: false,
+    icon: path.join(ROOT, 'assets', 'icon.png'),
+    webPreferences: {
+      preload: path.join(ROOT, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      backgroundThrottling: false,
+    },
+  });
+
+  mainWindow.loadFile(path.join(ROOT, 'renderer', 'index.html'));
+  mainWindow.once('ready-to-show', () => {
+    if (!IS_SNAPSHOT && !IS_PET_PREVIEW) {
+      mainWindow.show();
+      const bounds = store.get('windowBounds');
+      if (bounds && bounds.width >= 240) {
+        mainWindow.setBounds(clampBoundsToWorkArea(bounds));
+      }
+    }
+  });
+
+  mainWindow.on('resize', () => {
+    if (mainWindow && !isMini && !windowResize) store.set('windowBounds', mainWindow.getBounds());
+  });
+  mainWindow.on('move', () => {
+    if (mainWindow && !isMini && !windowDrag) store.set('windowBounds', mainWindow.getBounds());
+  });
+
+  mainWindow.on('focus', () => {
+    // 播放器每次获得焦点都重新抬升桌宠，避免被 Windows 重新排序后压到下面。
+    setTimeout(raisePet, 30);
+  });
+
+  mainWindow.on('close', (evt) => {
+    if (!quiting) {
+      evt.preventDefault();
+      enterMini();
+      mainWindow.webContents.send('app:mode', 'mini');
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    stopWindowResize();
+    mainWindow = null;
+  });
+}
+
+function createPetWindow() {
+  const petBounds = loadPetBounds();
+
+  petWindow = new BrowserWindow({
+    ...petBounds,
+    width: PET_SIZE.width,
+    height: PET_SIZE.height,
+    x: petBounds.x,
+    y: petBounds.y,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: true,
+    acceptFirstMouse: true,
+    roundedCorners: false,
+    title: 'Lumi',
+    webPreferences: {
+      preload: path.join(ROOT, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      backgroundThrottling: false,
+    },
+  });
+
+  petWindow.setAlwaysOnTop(true, 'screen-saver');
+  petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  petWindow.loadFile(path.join(ROOT, 'renderer', 'pet.html'));
+  petWindow.webContents.on('did-finish-load', () => {
+    syncPet();
+    try {
+      petWindow.setIgnoreMouseEvents(true, { forward: true });
+    } catch {
+      /* older electron */
+    }
+    // The desktop pet is part of the app shell: it lives for as long as the
+    // app runs, regardless of whether the player window is open.
+    if (!IS_SNAPSHOT) {
+      petWindow.showInactive();
+      startCursorTracking();
+    }
+  });
+
+  petWindow.on('show', () => {
+    startCursorTracking();
+    syncPet();
+  });
+  petWindow.on('hide', () => {
+    stopCursorTracking();
+    petDrag = null;
+  });
+
+  petWindow.on('move', () => {
+    if (petWindow && !IS_SNAPSHOT) {
+      const b = petWindow.getBounds();
+      store.set('petPos', { x: b.x, y: b.y });
+    }
+  });
+
+  petWindow.on('closed', () => {
+    petWindow = null;
+    stopCursorTracking();
+    petDrag = null;
+  });
+}
+
+function syncPet() {
+  if (!petWindow || petWindow.isDestroyed()) return;
+  try {
+    const b = petWindow.getBounds();
+    const p = screen.getCursorScreenPoint();
+    petWindow.webContents.send('player:state', lastPlayerState);
+    if (lastBeat) petWindow.webContents.send('player:beat', lastBeat);
+    petWindow.webContents.send('cursor:pos', { x: p.x - b.x, y: p.y - b.y, screenX: p.x, screenY: p.y });
+  } catch {
+    /* window may still be loading */
+  }
+}
+
+function loadPetBounds() {
+  const saved = store.get('petPos');
+  const area = screen.getPrimaryDisplay().workArea;
+  if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+    // 确保仍在屏幕内
+    const visible =
+      saved.x > area.x - PET_SIZE.width + 80 &&
+      saved.y > area.y - PET_SIZE.height + 80 &&
+      saved.x < area.x + area.width - 80 &&
+      saved.y < area.y + area.height - 60;
+    if (visible) return { x: Math.round(saved.x), y: Math.round(saved.y) };
+  }
+  return {
+    x: area.x + area.width - PET_SIZE.width - 24,
+    y: area.y + area.height - PET_SIZE.height - 12,
+  };
+}
+
+function ensurePet() {
+  if (!petWindow || petWindow.isDestroyed()) createPetWindow();
+}
+
+function raisePet() {
+  if (!petWindow || petWindow.isDestroyed() || !petWindow.isVisible()) return;
+  petWindow.setAlwaysOnTop(true, 'screen-saver');
+  petWindow.moveTop();
+}
+
+function enterMini() {
+  stopWindowResize();
+  ensurePet();
+  isMini = true;
+  if (mainWindow) mainWindow.hide();
+  if (petWindow) {
+    petWindow.showInactive();
+    raisePet();
+    petWindow.webContents.send('app:mode', 'mini');
+  }
+  startCursorTracking();
+}
+
+function exitMini() {
+  isMini = false;
+  if (petWindow) {
+    const b = petWindow.getBounds();
+    store.set('petPos', { x: b.x, y: b.y });
+    // Keep the pet visible while the player is open, and keep the pet above
+    // the player window after it regains focus.
+    petWindow.showInactive();
+    raisePet();
+    petWindow.webContents.send('app:mode', 'normal');
+  }
+  if (mainWindow) {
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send('app:mode', 'normal');
+    // Windows 在播放器抢到焦点后可能重排 Z 序，抬升一次宠物保证它仍在最上层。
+    setTimeout(raisePet, 60);
+  }
+  startCursorTracking();
+}
+
+// ---------------------------------------------------------------- cursor tracking
+
+function startCursorTracking() {
+  if (cursorTimer) return;
+  cursorTimer = setInterval(() => {
+    if (!petWindow || petWindow.isDestroyed()) return;
+    const p = screen.getCursorScreenPoint();
+    if (petDrag) {
+      petWindow.setPosition(
+        Math.round(petDrag.winX + p.x - petDrag.startX),
+        Math.round(petDrag.winY + p.y - petDrag.startY)
+      );
+      lastCursor = p;
+    }
+    if (Math.abs(p.x - lastCursor.x) < 2 && Math.abs(p.y - lastCursor.y) < 2) return;
+    lastCursor = p;
+    try {
+      const b = petWindow.getBounds();
+      petWindow.webContents.send('cursor:pos', {
+        x: p.x - b.x,
+        y: p.y - b.y,
+        screenX: p.x,
+        screenY: p.y,
+      });
+    } catch {
+      /* window may be closing */
+    }
+  }, 45);
+}
+
+function stopCursorTracking() {
+  if (cursorTimer) clearInterval(cursorTimer);
+  cursorTimer = null;
+}
+
+// ---------------------------------------------------------------- tray
+
+function buildTray() {
+  const iconPath = path.join(ROOT, 'assets', 'tray.png');
+  let img = nativeImage.createFromPath(iconPath);
+  if (img.isEmpty()) {
+    img = nativeImage.createFromPath(path.join(ROOT, 'assets', 'icon.png')).resize({ width: 16, height: 16 });
+  }
+  tray = new Tray(img);
+  tray.setToolTip('Lumi Music');
+  refreshTrayMenu();
+  tray.on('click', () => {
+    if (isMini) exitMini();
+    else {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
+function refreshTrayMenu() {
+  if (!tray) return;
+  const menu = Menu.buildFromTemplate([
+    {
+      label: '打开播放器',
+      click: () => {
+        if (isMini) exitMini();
+        mainWindow.show();
+        mainWindow.focus();
+      },
+    },
+    {
+      label: '迷你宠物模式',
+      click: () => enterMini(),
+    },
+    { type: 'separator' },
+    {
+      label: '播放 / 暂停',
+      click: () => mainWindow && mainWindow.webContents.send('hotkey', 'toggle'),
+    },
+    {
+      label: '下一首',
+      click: () => mainWindow && mainWindow.webContents.send('hotkey', 'next'),
+    },
+    {
+      label: '上一首',
+      click: () => mainWindow && mainWindow.webContents.send('hotkey', 'prev'),
+    },
+    { type: 'separator' },
+    { label: '退出 Lumi', click: () => { quiting = true; app.quit(); } },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+// ---------------------------------------------------------------- ipc
+
+function setupIpc() {
+  doubleClickDelay = readWindowsDoubleClickDelay();
+  ipcMain.handle('app:info', () => ({
+    version: app.getVersion(),
+    userData: userDir(),
+    isDev: IS_DEV,
+    doubleClickDelay,
+  }));
+
+  ipcMain.handle('state:load', () => store.data);
+  ipcMain.handle('state:save', (_e, patch) => {
+    if (patch && typeof patch === 'object') store.merge(patch);
+    return true;
+  });
+
+  ipcMain.handle('library:pick-files', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '添加音乐',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: '音频文件', extensions: ['mp3', 'm4a', 'aac', 'flac', 'wav', 'ogg', 'opus', 'wma', 'aiff'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    });
+    if (res.canceled) return [];
+    return res.filePaths;
+  });
+
+  ipcMain.handle('library:pick-folder', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: '添加音乐文件夹',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || !res.filePaths[0]) return { folder: '', files: [] };
+    const folder = res.filePaths[0];
+    const files = await scanFolder(folder, 3);
+    return { folder, files };
+  });
+
+  ipcMain.handle('library:scan', async (_e, paths) => {
+    const list = Array.isArray(paths) ? paths : [];
+    const out = [];
+    for (const p of list) {
+      try {
+        const stat = await fsp.stat(p);
+        if (stat.isDirectory()) {
+          out.push(...(await scanFolder(p, 3)));
+        } else if (AUDIO_EXT.has(path.extname(p).toLowerCase())) {
+          out.push(p);
+        }
+      } catch {
+        /* skip unreadable */
+      }
+    }
+    return out;
+  });
+
+  ipcMain.handle('library:read-meta', async (_e, files) => {
+    const arr = Array.isArray(files) ? files : [];
+    const results = [];
+    for (const f of arr) {
+      try {
+        const meta = readTrackMeta(f);
+        let coverUrl = '';
+        if (meta.picture && meta.picture.data) {
+          const hash = crypto
+            .createHash('sha1')
+            .update(f)
+            .update(String(meta.picture.data.length))
+            .digest('hex')
+            .slice(0, 16);
+          const ext = meta.picture.mime && meta.picture.mime.includes('png') ? 'png' : 'jpg';
+          const name = `cover-${hash}.${ext}`;
+          const dest = path.join(coverDir(), name);
+          if (!fs.existsSync(dest)) await fsp.writeFile(dest, meta.picture.data);
+          coverUrl = 'lumi://cover/' + name;
+        }
+        results.push({
+          id: 'local-' + crypto.createHash('sha1').update(f).digest('hex').slice(0, 12),
+          kind: 'local',
+          path: f,
+          stream: 'lumi://file/' + encodeURIComponent(f).replace(/%2F/gi, '/'),
+          title: repairText(meta.title),
+          artist: repairText(meta.artist),
+          album: repairText(meta.album),
+          year: meta.year,
+          cover: coverUrl,
+          tagSource: meta.source,
+          size: await fsp.stat(f).then((s) => s.size).catch(() => 0),
+        });
+      } catch {
+        /* skip */
+      }
+    }
+    return results;
+  });
+
+  ipcMain.handle('online:search', async (_e, payload) => online.search(payload));
+  ipcMain.handle('online:probe', async () => online.probe());
+
+  ipcMain.handle('shell:open', (_e, url) => {
+    if (/^https?:\/\//i.test(String(url))) shell.openExternal(url);
+  });
+  ipcMain.handle('shell:reveal', (_e, p) => {
+    if (typeof p === 'string' && p) shell.showItemInFolder(p);
+  });
+
+  ipcMain.handle('win:minimize', () => hideMainToTray());
+  ipcMain.handle('win:close', () => mainWindow && mainWindow.close());
+  ipcMain.handle('win:enter-mini', () => enterMini());
+  ipcMain.handle('win:exit-mini', () => exitMini());
+  ipcMain.handle('win:toggle-max', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
+  });
+  ipcMain.on('win:resize-start', (_e, direction) => startWindowResize(direction));
+  ipcMain.on('win:resize-end', () => stopWindowResize());
+  ipcMain.on('win:drag-start', () => startWindowDrag());
+  ipcMain.on('win:drag-end', () => stopWindowDrag());
+
+  // 播放器状态 -> 宠物（通过主进程做中转，宠物窗口始终同步）
+  ipcMain.on('player:state', (_e, state) => {
+    lastPlayerState = state || lastPlayerState;
+    if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('player:state', state);
+  });
+
+  ipcMain.on('player:beat', (_e, beat) => {
+    lastBeat = beat;
+    if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('player:beat', beat);
+  });
+
+  ipcMain.on('pet:command', (_e, cmd) => {
+    if (!mainWindow) return;
+    mainWindow.webContents.send('hotkey', cmd);
+  });
+
+  ipcMain.on('pet:open-player', () => exitMini());
+  ipcMain.on('pet:quit', () => {
+    quiting = true;
+    app.quit();
+  });
+  ipcMain.on('pet:context-menu', () => {
+    if (!petWindow) return;
+    Menu.buildFromTemplate([
+      { label: '打开播放器', click: () => exitMini() },
+      { label: '播放 / 暂停', click: () => mainWindow && mainWindow.webContents.send('hotkey', 'toggle') },
+      { label: '下一首', click: () => mainWindow && mainWindow.webContents.send('hotkey', 'next') },
+      { type: 'separator' },
+      { label: '退出', click: () => { quiting = true; app.quit(); } },
+    ]).popup({ window: petWindow });
+  });
+
+  // 只有鼠标贴近角色时才接收点击，其余区域让给桌面
+  ipcMain.on('pet:interactive', (_e, on) => {
+    if (!petWindow || petWindow.isDestroyed()) return;
+    try {
+      petWindow.setIgnoreMouseEvents(!on, { forward: true });
+    } catch {
+      /* ignore */
+    }
+  });
+
+  ipcMain.on('pet:drag-start', (_e, start) => {
+    if (!petWindow || petWindow.isDestroyed()) return;
+    const b = petWindow.getBounds();
+    const p = screen.getCursorScreenPoint();
+    petDrag = {
+      startX: Number(start && start.x) || p.x,
+      startY: Number(start && start.y) || p.y,
+      winX: b.x,
+      winY: b.y,
+      at: Date.now(),
+    };
+  });
+
+  ipcMain.on('pet:drag-end', () => {
+    if (petWindow && !petWindow.isDestroyed()) {
+      const b = petWindow.getBounds();
+      store.set('petPos', { x: b.x, y: b.y });
+    }
+    petDrag = null;
+  });
+}
+
+async function scanFolder(folder, depth) {
+  const out = [];
+  let entries = [];
+  try {
+    entries = await fsp.readdir(folder, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const full = path.join(folder, entry.name);
+    if (entry.isDirectory()) {
+      if (depth > 0) out.push(...(await scanFolder(full, depth - 1)));
+    } else if (AUDIO_EXT.has(path.extname(entry.name).toLowerCase())) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- snapshot (dev only)
+
+async function runSnapshot() {
+  const outDir = path.join(ROOT, 'assets', 'preview');
+  fs.mkdirSync(outDir, { recursive: true });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  mainWindow.setSize(PLAYER_SIZE.width, PLAYER_SIZE.height);
+  await wait(1800);
+  const shots = store.get('snapShots', ['home', 'nowplaying', 'search', 'library']);
+  for (const name of shots) {
+    await mainWindow.webContents.executeJavaScript(`window.__snapshot && window.__snapshot(${JSON.stringify(name)})`);
+    await wait(900);
+    const img = await mainWindow.webContents.capturePage();
+    fs.writeFileSync(path.join(outDir, `player-${name}.png`), img.toPNG());
+    console.log('[snapshot] player-' + name);
+  }
+
+  ensurePet();
+  petWindow.setSize(PET_SIZE.width, PET_SIZE.height);
+  await wait(1200);
+  petWindow.showInactive();
+  const petStates = store.get('petShots', ['sleep', 'wake', 'dance']);
+  for (const name of petStates) {
+    // Reload before every shot: the transparent window otherwise keeps stale
+    // pixels from the previous pose, which shows up as ghosting in PNGs.
+    await petWindow.loadFile(path.join(ROOT, 'renderer', 'pet.html'));
+    await wait(500);
+    await petWindow.webContents.executeJavaScript(`window.__snapshot && window.__snapshot(${JSON.stringify(name)})`);
+    await wait(1100);
+    const img = await petWindow.webContents.capturePage();
+    fs.writeFileSync(path.join(outDir, `pet-${name}.png`), img.toPNG());
+    console.log('[snapshot] pet-' + name);
+  }
+  await wait(300);
+  app.exit(0);
+}
+
+// ---------------------------------------------------------------- lifecycle
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (isMini) exitMini();
+    if (mainWindow) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    const dir = userDir();
+    fs.mkdirSync(dir, { recursive: true });
+    store = new Store(dir);
+    repairStoredTrackText();
+
+    registerProtocol();
+    setupIpc();
+    createMainWindow();
+    ensurePet();
+
+    if (IS_SNAPSHOT) {
+      await runSnapshot();
+      return;
+    }
+
+    if (IS_PET_PREVIEW) {
+      isMini = true;
+      petWindow.showInactive();
+      startCursorTracking();
+      return;
+    }
+
+    buildTray();
+    globalShortcut.register('MediaPlayPause', () => mainWindow && mainWindow.webContents.send('hotkey', 'toggle'));
+    globalShortcut.register('MediaNextTrack', () => mainWindow && mainWindow.webContents.send('hotkey', 'next'));
+    globalShortcut.register('MediaPreviousTrack', () => mainWindow && mainWindow.webContents.send('hotkey', 'prev'));
+
+    app.on('activate', () => {
+      if (mainWindow) mainWindow.show();
+    });
+  });
+
+  app.on('before-quit', () => {
+    quiting = true;
+    stopWindowResize();
+    stopWindowDrag();
+    stopCursorTracking();
+    globalShortcut.unregisterAll();
+  });
+
+  app.on('window-all-closed', () => {
+    // 常驻托盘
+  });
+}

@@ -1,0 +1,19 @@
+{
+  "name": "lumi-music",
+  "productName": "Lumi Music",
+  "version": "1.0.0",
+  "description": "macOS 风格的 Windows 音乐播放器，迷你模式是随音乐起舞的桌面宠物",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pet:preview": "electron . --pet-preview",
+    "snapshot": "electron . --snapshot",
+    "icon": "electron tools/make-icon.js",
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build.ps1"
+  },
+  "author": "Lumi",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^37.10.3"
+  }
+}
