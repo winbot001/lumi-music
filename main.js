@@ -12,7 +12,6 @@ const {
   Tray,
   Menu,
   nativeImage,
-  globalShortcut,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -34,10 +33,10 @@ const IS_SNAPSHOT = process.argv.includes('--snapshot');
 const IS_PET_PREVIEW = process.argv.includes('--pet-preview');
 const IS_DEV = !app.isPackaged;
 
-const PLAYER_SIZE = { width: 408, height: 700 };
-// The robot keeps its 117 x 160 visual size. The extra space gives the
-// doubled mini-player HUD room above it without enlarging the character.
-const PET_SIZE = { width: 210, height: 214 };
+const PLAYER_SIZE = { width: 1080, height: 700 };
+const COMPACT_SIZE = { width: 440, height: 700 };
+// The robot keeps its 117 x 160 scene; the extra room is for the HUD.
+const PET_SIZE = { width: 260, height: 236 };
 
 let store;
 let mainWindow = null;
@@ -53,6 +52,7 @@ let quiting = false;
 let doubleClickDelay = 500;
 let windowResize = null;
 let windowDrag = null;
+let lastWideBounds = null;
 
 function repairStoredTrackText() {
   const patch = {};
@@ -241,7 +241,7 @@ function mimeOf(file) {
 
 // ---------------------------------------------------------------- windows
 
-const RESIZE_MIN = { width: 240, height: 500 };
+const RESIZE_MIN = { width: 360, height: 540 };
 const RESIZE_DIRECTIONS = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
 
 function startWindowResize(direction) {
@@ -251,10 +251,13 @@ function startWindowResize(direction) {
 
   if (mainWindow.isMaximized()) mainWindow.unmaximize();
 
+  const startCursor = screen.getCursorScreenPoint();
   windowResize = {
     direction,
     startBounds: mainWindow.getBounds(),
-    startCursor: screen.getCursorScreenPoint(),
+    startCursor,
+    lastCursor: { x: startCursor.x, y: startCursor.y },
+    moved: false,
     area: screen.getDisplayMatching(mainWindow.getBounds()).workArea,
   };
 
@@ -267,13 +270,16 @@ function applyWindowResize() {
     return;
   }
 
-  const { direction, startBounds, startCursor, area } = windowResize;
+  const { direction, startBounds, startCursor, lastCursor, area } = windowResize;
   const cursor = screen.getCursorScreenPoint();
+  if (cursor.x === lastCursor.x && cursor.y === lastCursor.y) return;
   const dx = cursor.x - startCursor.x;
   const dy = cursor.y - startCursor.y;
   // 只是按住边缘还没真正拖动时不要动窗口，避免高 DPI 下的一两像素抖动
   // 被当成缩放，出现"一按住窗口就变大"。
-  if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+  if (!windowResize.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+  windowResize.moved = true;
+  windowResize.lastCursor = { x: cursor.x, y: cursor.y };
   let left = startBounds.x;
   let top = startBounds.y;
   let right = startBounds.x + startBounds.width;
@@ -312,10 +318,14 @@ function startWindowDrag() {
   if (!mainWindow || mainWindow.isDestroyed() || isMini) return;
   stopWindowDrag();
   if (mainWindow.isMaximized()) return;
+  const startCursor = screen.getCursorScreenPoint();
+  const startBounds = mainWindow.getBounds();
   windowDrag = {
-    startBounds: mainWindow.getBounds(),
-    startCursor: screen.getCursorScreenPoint(),
-    area: screen.getDisplayMatching(mainWindow.getBounds()).workArea,
+    startBounds,
+    startCursor,
+    lastCursor: { x: startCursor.x, y: startCursor.y },
+    moved: false,
+    area: screen.getDisplayMatching(startBounds).workArea,
   };
   windowDrag.timer = setInterval(applyWindowDrag, 16);
 }
@@ -325,8 +335,15 @@ function applyWindowDrag() {
     stopWindowDrag();
     return;
   }
-  const { startBounds, startCursor, area } = windowDrag;
+  const { startBounds, startCursor, lastCursor, area } = windowDrag;
   const cursor = screen.getCursorScreenPoint();
+  // 鼠标没动时不触发窗口 API；否则 Windows 125%/150% DPI 下每帧重复调用会造成宽高漂移。
+  if (cursor.x === lastCursor.x && cursor.y === lastCursor.y) return;
+  if (!windowDrag.moved && Math.abs(cursor.x - startCursor.x) < 2 && Math.abs(cursor.y - startCursor.y) < 2) {
+    return;
+  }
+  windowDrag.moved = true;
+  windowDrag.lastCursor = { x: cursor.x, y: cursor.y };
   const minVisibleX = 110;
   const minVisibleY = 48;
   const x = Math.max(
@@ -337,16 +354,13 @@ function applyWindowDrag() {
     area.y,
     Math.min(area.y + area.height - minVisibleY, startBounds.y + cursor.y - startCursor.y)
   );
-  // 按住但还没移动时不改窗口，避免系统把按下当成一次缩放。
-  if (
-    Math.abs(cursor.x - startCursor.x) < 2 &&
-    Math.abs(cursor.y - startCursor.y) < 2
-  ) {
-    return;
-  }
-  // 只挪位置、不写入宽高：setBounds 每帧带尺寸会在高 DPI 下被系统反复
-  // 取整，逐渐把窗口撑大。setPosition 完全不碰尺寸。
-  mainWindow.setPosition(Math.round(x), Math.round(y));
+  // 150% DPI 下 setPosition 会逐次把窗口撑大 +1px；改用锁定原始宽高的 setBounds 防止滚雪球膨胀。
+  mainWindow.setBounds({
+    x: Math.round(x),
+    y: Math.round(y),
+    width: startBounds.width,
+    height: startBounds.height,
+  });
 }
 
 function stopWindowDrag() {
@@ -387,17 +401,18 @@ function clampBoundsToWorkArea(bounds) {
 
 function createMainWindow() {
   const area = screen.getPrimaryDisplay().workArea;
-  const targetHeight = Math.min(PLAYER_SIZE.height, area.height);
+  const targetWidth = Math.min(PLAYER_SIZE.width, Math.max(RESIZE_MIN.width, area.width - 40));
+  const targetHeight = Math.min(PLAYER_SIZE.height, Math.max(RESIZE_MIN.height, area.height - 40));
   const startBounds = {
-    width: PLAYER_SIZE.width,
+    width: targetWidth,
     height: targetHeight,
-    x: Math.round(area.x + (area.width - PLAYER_SIZE.width) / 2),
+    x: Math.round(area.x + (area.width - targetWidth) / 2),
     y: Math.round(area.y + Math.max(0, (area.height - targetHeight) / 2)),
   };
   mainWindow = new BrowserWindow({
     ...startBounds,
-    minWidth: 240,
-    minHeight: 500,
+    minWidth: RESIZE_MIN.width,
+    minHeight: RESIZE_MIN.height,
     show: false,
     frame: false,
     transparent: false,
@@ -405,7 +420,7 @@ function createMainWindow() {
     titleBarStyle: 'hidden',
     trafficLightPosition: { x: 16, y: 18 },
     resizable: true,
-    maximizable: false,
+    maximizable: true,
     fullscreenable: false,
     icon: path.join(ROOT, 'assets', 'icon.png'),
     webPreferences: {
@@ -421,11 +436,14 @@ function createMainWindow() {
   mainWindow.loadFile(path.join(ROOT, 'renderer', 'index.html'));
   mainWindow.once('ready-to-show', () => {
     if (!IS_SNAPSHOT && !IS_PET_PREVIEW) {
-      mainWindow.show();
+      const layoutVer = store.get('uiLayoutVersion');
       const bounds = store.get('windowBounds');
-      if (bounds && bounds.width >= 240) {
+      if (layoutVer === 2 && Number.isFinite(bounds?.width) && bounds.width > 0) {
         mainWindow.setBounds(clampBoundsToWorkArea(bounds));
+      } else {
+        store.merge({ uiLayoutVersion: 2, windowBounds: startBounds });
       }
+      mainWindow.show();
     }
   });
 
@@ -812,6 +830,20 @@ function setupIpc() {
   ipcMain.handle('shell:reveal', (_e, p) => {
     if (typeof p === 'string' && p) shell.showItemInFolder(p);
   });
+  ipcMain.handle('lyrics:read', async (_e, audioPath) => {
+    if (typeof audioPath !== 'string' || !audioPath) return '';
+    try {
+      const parsed = path.parse(audioPath);
+      const lrcPath = path.join(parsed.dir, parsed.name + '.lrc');
+      const stat = await fsp.stat(lrcPath);
+      if (!stat.isFile() || stat.size > 512 * 1024) return '';
+      const buf = await fsp.readFile(lrcPath);
+      const utf8 = buf.toString('utf8');
+      return utf8.includes('\uFFFD') ? new TextDecoder('gbk').decode(buf) : utf8;
+    } catch {
+      return '';
+    }
+  });
 
   ipcMain.handle('win:minimize', () => hideMainToTray());
   ipcMain.handle('win:close', () => mainWindow && mainWindow.close());
@@ -822,6 +854,35 @@ function setupIpc() {
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     else mainWindow.maximize();
   });
+  ipcMain.handle('win:toggle-compact', () => {
+    if (!mainWindow || mainWindow.isDestroyed() || isMini) return false;
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    const cur = mainWindow.getBounds();
+    const isCompact = cur.width < 720;
+    if (!isCompact) {
+      lastWideBounds = cur;
+      const next = clampBoundsToWorkArea({
+        x: cur.x + Math.round((cur.width - COMPACT_SIZE.width) / 2),
+        y: cur.y,
+        width: COMPACT_SIZE.width,
+        height: Math.min(cur.height, COMPACT_SIZE.height),
+      });
+      mainWindow.setBounds(next, true);
+      store.setDeferred('windowBounds', next);
+      return true;
+    }
+    const targetW = lastWideBounds ? lastWideBounds.width : PLAYER_SIZE.width;
+    const targetH = lastWideBounds ? lastWideBounds.height : PLAYER_SIZE.height;
+    const next = clampBoundsToWorkArea({
+      x: lastWideBounds ? lastWideBounds.x : cur.x - Math.round((targetW - cur.width) / 2),
+      y: lastWideBounds ? lastWideBounds.y : cur.y,
+      width: targetW,
+      height: targetH,
+    });
+    mainWindow.setBounds(next, true);
+    store.setDeferred('windowBounds', next);
+    return false;
+  });
   ipcMain.on('win:resize-start', (_e, direction) => startWindowResize(direction));
   ipcMain.on('win:resize-end', () => stopWindowResize());
   ipcMain.on('win:drag-start', () => startWindowDrag());
@@ -830,6 +891,15 @@ function setupIpc() {
   // 播放器状态 -> 宠物（通过主进程做中转，宠物窗口始终同步）
   ipcMain.on('player:state', (_e, state) => {
     lastPlayerState = state || lastPlayerState;
+    // 播放中即使主窗口隐藏（迷你桌宠模式），也要保持节拍定时器不降频；
+    // 暂停/空闲时恢复后台节流以节省电量与 CPU。
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.webContents.setBackgroundThrottling(!(state && state.playing));
+      } catch {
+        /* ignore */
+      }
+    }
     if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('player:state', state);
   });
 
@@ -987,9 +1057,6 @@ if (!gotLock) {
     }
 
     buildTray();
-    globalShortcut.register('MediaPlayPause', () => mainWindow && mainWindow.webContents.send('hotkey', 'toggle'));
-    globalShortcut.register('MediaNextTrack', () => mainWindow && mainWindow.webContents.send('hotkey', 'next'));
-    globalShortcut.register('MediaPreviousTrack', () => mainWindow && mainWindow.webContents.send('hotkey', 'prev'));
 
     app.on('activate', () => {
       if (mainWindow) mainWindow.show();
@@ -1001,7 +1068,6 @@ if (!gotLock) {
     stopWindowResize();
     stopWindowDrag();
     stopCursorTracking();
-    globalShortcut.unregisterAll();
     // 位置类改动是防抖落盘的，退出前补写一次，避免丢掉最后一次拖动。
     if (store) store.flushNow();
   });

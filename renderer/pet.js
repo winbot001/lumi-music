@@ -15,6 +15,7 @@
   const petWrap = document.getElementById('petWrap');
   const petSvg = document.getElementById('petSvg');
   const particles = document.getElementById('particles');
+  const scene = document.getElementById('scene');
   const hud = document.getElementById('hud');
   const bubble = document.getElementById('bubble');
   const statusText = document.getElementById('statusText');
@@ -26,8 +27,6 @@
   // is scaled by 4/3, so screen-space cursor coordinates are normalized back
   // into this layout before hit-testing.
   const SCENE_SCALE = 4 / 3;
-  const SCENE_LEFT = 46.5;
-  const SCENE_TOP = 54;
   const CX = 44;
   const CY = 87;
 
@@ -37,7 +36,8 @@
   // Lumi only dozes off after two full minutes of being ignored. Leaving the
   // cursor, or pausing a song, should not put it to sleep right away.
   const SLEEP_DELAY = 120000;
-  let clickActionDelay = 500;
+  const CLICK_ACTION_DELAY = 210;
+  let systemDoubleClickDelay = 500;
 
   const reduceMotion =
     typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -70,6 +70,7 @@
   let press = null;
   let suppressClick = false;
   let clickTimer = 0;
+  let lastClickToggle = null;
   let lastParticleAt = 0;
   let hintTimer = 0;
   let hoverCopyIndex = 0;
@@ -487,7 +488,7 @@
         .then((info) => {
           const value = Number(info && info.doubleClickDelay);
           if (Number.isFinite(value) && value >= 220 && value <= 900) {
-            clickActionDelay = value;
+            systemDoubleClickDelay = value;
           }
         })
         .catch(() => {
@@ -514,6 +515,13 @@
 
   function openPlayer() {
     clearPendingClick();
+    // A slow double-click can follow an already applied single click.
+    const previous = lastClickToggle;
+    lastClickToggle = null;
+    if (previous && now() - previous.at <= systemDoubleClickDelay &&
+        (!previous.hasTrack || previous.title === state.title)) {
+      window.lumi.petCommand(previous.playing ? 'play' : 'pause');
+    }
     pulseClass('react', 360);
     burst('star', 2);
     motion('interact');
@@ -578,9 +586,10 @@
   window.lumi.onCursor((pos) => {
     if (!pos || !Number.isFinite(pos.x)) return;
     state.cursorWindow = { x: pos.x, y: pos.y };
+    const bounds = scene.getBoundingClientRect();
     const local = {
-      x: (pos.x - SCENE_LEFT) / SCENE_SCALE,
-      y: (pos.y - SCENE_TOP) / SCENE_SCALE,
+      x: (pos.x - bounds.left) / SCENE_SCALE,
+      y: (pos.y - bounds.top) / SCENE_SCALE,
     };
     if (state.snapLock) {
       // Snapshot mode: keep the pose we were asked to render.
@@ -713,13 +722,14 @@
     if (cancelled) return;
     if (e && e.button !== 0) return;
     if (!quick) return;
-    // Wait briefly so a double-click can open the player without toggling first.
+    // Fast 210ms window eliminates sluggish 500-900ms waits; slow dblclicks still revert cleanly.
     clearPendingClick();
     clickTimer = window.setTimeout(() => {
       clickTimer = 0;
+      lastClickToggle = { at: now(), hasTrack: state.hasTrack, title: state.title, playing: state.playing };
       motion('interact');
       togglePlayback();
-    }, clickActionDelay);
+    }, CLICK_ACTION_DELAY);
   }
 
   petWrap.addEventListener('pointerup', (e) => {

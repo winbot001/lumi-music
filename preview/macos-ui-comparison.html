@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lumi Music — macOS UI 方案 A / B 交互对比</title>
+  <link rel="stylesheet" href="demo.css" />
+</head>
+<body>
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7.5 5.2a1 1 0 0 1 1.54-.84l10.2 6.8a1 1 0 0 1 0 1.68l-10.2 6.8A1 1 0 0 1 7.5 18.8V5.2Z" /></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4.2" height="15" rx="1.6" /><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.6" /></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5v14M18 6l-9 6 9 6V6Z" /></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 5v14M6 6l9 6-9 6V6Z" /></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.4S3.8 15.5 3.8 9.2A4.5 4.5 0 0 1 12 6.1a4.5 4.5 0 0 1 8.2 3.1c0 6.3-8.2 11.2-8.2 11.2Z" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.2 4.2" /></symbol>
+    <symbol id="i-disc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.6" /></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 19.5V5.5M9 19.5V5.5M14 19.5V7l6 1.5v11" /></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><path d="M3.8 12h16.4M12 3.5a12.5 12.5 0 0 1 0 17M12 3.5a12.5 12.5 0 0 0 0 17" /></symbol>
+    <symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h10M18 12v6l4-3-4-3Z" /></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6" /></symbol>
+    <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l6-6M10 14l-6 6" /></symbol>
+    <symbol id="i-robot" viewBox="0 0 24 24"><rect x="4.5" y="7" width="15" height="11.5" rx="4" /><path d="M12 3.5V7M9 12h1.5m3 0H15M9.5 15.2h5" /></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 4h4v4M4 6h2.5c4.2 0 5.8 12 10.5 12H20M4 18h2.5c1.6 0 2.8-1.4 3.8-3M14.5 9c.7-.7 1.4-1 2.5-1H20M16 16h4v4" /></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M5 9.5h3l4-3.5v12l-4-3.5H5v-5ZM16 8.8a4.5 4.5 0 0 1 0 6.4M18.6 6.4a8 8 0 0 1 0 11.2" /></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><path d="M9.5 4.5v15" /></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24"><path d="M7 9a2 2 0 1 1 2-2v10a2 2 0 1 1-2-2h10a2 2 0 1 1-2 2V7a2 2 0 1 1 2 2H7Z" /></symbol>
+  </svg>
+
+  <nav class="demo-bar" aria-label="方案切换栏">
+    <div id="planSeg" class="plan-seg" data-active="a">
+      <div class="plan-seg-thumb"></div>
+      <button class="plan-btn active" data-plan="a">
+        方案 A · 宽屏沉浸桌面
+        <span class="plan-tag">推荐</span>
+      </button>
+      <button class="plan-btn" data-plan="b">方案 B · 精致黑胶紧凑</button>
+    </div>
+    <div class="demo-divider"></div>
+    <button id="demoNextTrack" class="demo-action" title="切歌测试动态封面流光换肤">
+      <svg class="ic"><use href="#i-next" /></svg>
+      <span>切歌换肤</span>
+    </button>
+    <button id="demoCmdBtn" class="demo-action" title="打开 Spotlight 命令面板 (Ctrl+K)">
+      <svg class="ic"><use href="#i-command" /></svg>
+      <span class="kbd-pill">Ctrl+K</span>
+    </button>
+    <button id="demoPetBtn" class="demo-action" title="切换到桌面宠物模式">
+      <svg class="ic"><use href="#i-robot" /></svg>
+      <span>桌宠模式</span>
+    </button>
+  </nav>
+
+  <div class="desktop-env">
+    <div id="macWindow" class="mac-window mode-a">
+      <div class="win-backdrop" aria-hidden="true">
+        <img id="backdropImg" class="win-backdrop-img" alt="" />
+        <div class="win-backdrop-wash"></div>
+      </div>
+
+      <div id="shellA" class="shell-a">
+        <aside class="a-sidebar">
+          <div class="a-sidebar-top">
+            <div class="traffic-lights">
+              <button class="tl tl-red" data-win-act="close" title="关闭窗口"></button>
+              <button class="tl tl-yellow" data-win-act="pet" title="收起到桌面宠物"></button>
+              <button class="tl tl-green" data-win-act="snap-a" title="宽屏 / 迷你窗切换"></button>
+            </div>
+            <div class="brand-chip"><span class="brand-dot"></span><span>Lumi</span></div>
+          </div>
+
+          <div class="side-group-label">探索</div>
+          <div class="side-nav" id="aNav">
+            <button class="side-item active" data-a-view="now"><svg class="ic"><use href="#i-disc" /></svg><span>正在播放</span></button>
+            <button class="side-item" data-a-view="library"><svg class="ic"><use href="#i-library" /></svg><span>资料库</span><span class="side-badge" id="aLibBadge">8</span></button>
+            <button class="side-item" data-a-view="liked"><svg class="ic"><use href="#i-heart" /></svg><span>我喜欢的</span><span class="side-badge" id="aLikedBadge">4</span></button>
+            <button class="side-item" data-a-view="online"><svg class="ic"><use href="#i-globe" /></svg><span>在线音乐</span></button>
+          </div>
+
+          <div class="a-sidebar-foot">
+            <button class="pet-launch-card" data-win-act="pet">
+              <span class="pet-mini-avatar"><svg class="ic"><use href="#i-robot" /></svg></span>
+              <span class="pet-launch-meta">
+                <b>桌面宠物 Lumi</b>
+                <small id="aPetStatus">随时同步节拍起舞</small>
+              </span>
+            </button>
+          </div>
+        </aside>
+
+        <div class="a-main-col">
+          <header class="a-toolbar">
+            <div class="traffic-lights a-toolbar-compact-tl">
+              <button class="tl tl-red" data-win-act="close" title="关闭"></button>
+              <button class="tl tl-yellow" data-win-act="pet" title="桌面宠物"></button>
+              <button class="tl tl-green" data-win-act="snap-a" title="恢复宽屏"></button>
+            </div>
+
+            <button class="search-capsule" id="aSearchTrigger" title="快速搜索与命令 (Ctrl+K)">
+              <svg class="ic"><use href="#i-search" /></svg>
+              <span>搜索歌曲、歌手或命令...</span>
+              <span class="kbd-pill">Ctrl+K</span>
+            </button>
+
+            <div class="a-toolbar-actions">
+              <button class="icon-btn" id="aSnapBtn" data-win-act="snap-a" title="切换宽屏 / 迷你窗"><svg class="ic"><use href="#i-sidebar" /></svg></button>
+              <button class="icon-btn" id="aImmersiveBtn" title="展开沉浸式全屏舞台"><svg class="ic"><use href="#i-expand" /></svg></button>
+              <button class="icon-btn" id="aQueueBtn" title="展开 / 收起待播队列"><svg class="ic"><use href="#i-queue" /></svg></button>
+              <button class="icon-btn" data-win-act="pet" title="变身桌面宠物"><svg class="ic"><use href="#i-robot" /></svg></button>
+            </div>
+          </header>
+
+          <div class="a-stage-scroll">
+            <section class="a-view active" data-a-panel="now">
+              <div class="a-now-stage">
+                <div class="stage-visual-col">
+                  <div id="aCoverWrap" class="cover-3d-wrap">
+                    <div id="aCoverCard" class="cover-3d-card">
+                      <img id="aCoverImg" alt="专辑封面" />
+                      <div class="cover-glare"></div>
+                    </div>
+                  </div>
+                  <div id="aVinylWrap" class="vinyl-stage hidden">
+                    <canvas id="aRadialCanvas" class="vinyl-radial-canvas" width="340" height="340"></canvas>
+                    <div id="aVinylPlatter" class="vinyl-platter">
+                      <div class="vinyl-sheen"></div>
+                      <div class="vinyl-label"><img id="aVinylImg" alt="唱片封面" /><span class="vinyl-spindle"></span></div>
+                    </div>
+                    <div class="tonearm-pivot"><div id="aTonearm" class="tonearm-arm"><div class="tonearm-rod"></div><div class="tonearm-head"></div></div></div>
+                  </div>
+                  <div class="mode-pill-mini" id="aVisualSwitch">
+                    <button class="active" data-vmode="cover">3D 封面</button>
+                    <button data-vmode="vinyl">黑胶唱盘</button>
+                  </div>
+                </div>
+
+                <div class="stage-info-col">
+                  <div class="track-meta-top">
+                    <span class="quality-badge" id="aQualityBadge">FLAC · 24bit / 96kHz</span>
+                    <span class="quality-badge" id="aAlbumBadge">Modal Soul</span>
+                  </div>
+                  <h1 class="stage-title" id="aTitle">Midnight Express (Tokyo)</h1>
+                  <p class="stage-artist" id="aArtist">Nujabes &amp; Uyama Hiroto</p>
+                  <div class="lyrics-box" id="aLyricsBox"></div>
+                  <div class="spectrum-panel"><canvas id="aSpecCanvas" class="spectrum-canvas" width="520" height="44"></canvas></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="a-view" data-a-panel="library">
+              <div class="view-head">
+                <h2>资料库</h2>
+                <div class="view-head-actions">
+                  <div class="mode-pill-mini" id="aLibLayoutSeg">
+                    <button class="active" data-layout="grid" title="专辑封面墙"><svg class="ic" style="width:13px;height:13px"><use href="#i-grid" /></svg></button>
+                    <button data-layout="list" title="高密度曲目表"><svg class="ic" style="width:13px;height:13px"><use href="#i-list" /></svg></button>
+                  </div>
+                  <button class="pill-btn primary" id="aShuffleBtn"><svg class="ic" style="width:14px;height:14px"><use href="#i-shuffle" /></svg><span>随机播放</span></button>
+                </div>
+              </div>
+              <div id="aLibContainer"></div>
+            </section>
+
+            <section class="a-view" data-a-panel="liked">
+              <div class="view-head">
+                <h2>我喜欢的</h2>
+                <button class="pill-btn primary" id="aPlayLikedBtn"><svg class="ic ic-fill" style="width:13px;height:13px"><use href="#i-play" /></svg><span>播放全部</span></button>
+              </div>
+              <div id="aLikedContainer"></div>
+            </section>
+
+            <section class="a-view" data-a-panel="online">
+              <div class="view-head">
+                <h2>在线音乐</h2>
+                <div class="mode-pill-mini" id="aSourceSeg">
+                  <button class="active" data-src="apple">Apple Music</button>
+                  <button data-src="audius">Audius</button>
+                </div>
+              </div>
+              <div class="inline-search"><svg class="ic"><use href="#i-search" /></svg><input id="aOnlineInput" type="search" placeholder="输入关键词即时筛选在线试听曲目..." /></div>
+              <div id="aOnlineContainer"></div>
+            </section>
+          </div>
+
+          <footer class="floating-dock">
+            <button class="dock-track-btn" id="aDockExpand" title="点击展开全屏沉浸舞台">
+              <span class="dock-art"><img id="aDockImg" alt="" /></span>
+              <span class="dock-meta">
+                <span class="dock-title" id="aDockTitle">Midnight Express (Tokyo)</span>
+                <span class="dock-artist" id="aDockArtist">Nujabes &amp; Uyama Hiroto</span>
+              </span>
+            </button>
+
+            <div class="dock-center">
+              <div class="transport-row">
+                <button class="icon-btn" data-act="like" title="喜欢"><svg class="ic"><use href="#i-heart" /></svg></button>
+                <button class="icon-btn" data-act="prev" title="上一首"><svg class="ic"><use href="#i-prev" /></svg></button>
+                <button class="play-main-btn" data-act="play" title="播放 / 暂停"><svg class="ic ic-fill" id="aPlayIcon"><use href="#i-pause" /></svg></button>
+                <button class="icon-btn" data-act="next" title="下一首"><svg class="ic"><use href="#i-next" /></svg></button>
+                <button class="icon-btn" data-act="shuffle" title="随机播放"><svg class="ic"><use href="#i-shuffle" /></svg></button>
+              </div>
+              <div class="scrubber-wrap">
+                <span class="time-label" data-time-now>1:24</span>
+                <div class="range-track" data-scrub><div class="range-bg"><div class="range-fill" data-scrub-fill></div></div></div>
+                <span class="time-label right" data-time-total>4:12</span>
+              </div>
+            </div>
+
+            <div class="dock-right">
+              <svg class="ic" style="color: var(--text-secondary)"><use href="#i-volume" /></svg>
+              <input class="vol-slider" type="range" min="0" max="100" value="82" aria-label="音量" />
+            </div>
+          </footer>
+        </div>
+
+        <aside class="a-queue-panel">
+          <div class="queue-head">
+            <h3>待播队列</h3>
+            <button class="icon-btn" id="aQueueClose" title="收起队列"><svg class="ic"><use href="#i-close" /></svg></button>
+          </div>
+          <div class="queue-body" id="aQueueList"></div>
+        </aside>
+      </div>
+
+      <div id="shellB" class="shell-b">
+        <header class="b-topbar">
+          <div class="traffic-lights">
+            <button class="tl tl-red" data-win-act="close" title="关闭窗口"></button>
+            <button class="tl tl-yellow" data-win-act="pet" title="收起到桌面宠物"></button>
+            <button class="tl tl-green" data-win-act="expand-b" title="展开 / 收起双栏工作台"></button>
+          </div>
+
+          <div class="b-nav-seg" id="bNavSeg">
+            <button class="active" data-b-view="now">唱盘</button>
+            <button data-b-view="library">曲库</button>
+            <button data-b-view="liked">喜欢</button>
+            <button data-b-view="online">在线</button>
+          </div>
+
+          <button class="icon-btn" id="bExpandBtn" data-win-act="expand-b" title="展开右侧曲库分栏"><svg class="ic"><use href="#i-sidebar" /></svg></button>
+          <button class="icon-btn" data-win-act="pet" title="变身桌面宠物"><svg class="ic"><use href="#i-robot" /></svg></button>
+        </header>
+
+        <div class="b-body">
+          <div class="b-primary-pane">
+            <section class="b-view active" data-b-panel="now">
+              <div class="b-now-wrap">
+                <div class="mode-pill-mini" id="bVisualSwitch">
+                  <button class="active" data-bvmode="vinyl">黑胶唱盘</button>
+                  <button data-bvmode="cover">3D 封面</button>
+                </div>
+
+                <div id="bVinylWrap" class="vinyl-stage">
+                  <canvas id="bRadialCanvas" class="vinyl-radial-canvas" width="340" height="340"></canvas>
+                  <div id="bVinylPlatter" class="vinyl-platter">
+                    <div class="vinyl-sheen"></div>
+                    <div class="vinyl-label"><img id="bVinylImg" alt="唱片封面" /><span class="vinyl-spindle"></span></div>
+                  </div>
+                  <div class="tonearm-pivot"><div id="bTonearm" class="tonearm-arm"><div class="tonearm-rod"></div><div class="tonearm-head"></div></div></div>
+                </div>
+
+                <div id="bCoverWrap" class="cover-3d-wrap hidden" style="width:258px;height:258px;">
+                  <div id="bCoverCard" class="cover-3d-card"><img id="bCoverImg" alt="专辑封面" /><div class="cover-glare"></div></div>
+                </div>
+
+                <div class="b-stage-meta">
+                  <h1 id="bTitle">Midnight Express (Tokyo)</h1>
+                  <p id="bArtist">Nujabes &amp; Uyama Hiroto</p>
+                  <div class="b-lyric-pill" id="bLyricLine">♪ 午夜山手线掠过涉谷霓虹</div>
+                </div>
+
+                <div class="b-dock-card">
+                  <div class="scrubber-wrap">
+                    <span class="time-label" data-time-now>1:24</span>
+                    <div class="range-track" data-scrub><div class="range-bg"><div class="range-fill" data-scrub-fill></div></div></div>
+                    <span class="time-label right" data-time-total>4:12</span>
+                  </div>
+                  <div class="b-controls-row">
+                    <button class="icon-btn" data-act="like" title="喜欢"><svg class="ic"><use href="#i-heart" /></svg></button>
+                    <button class="icon-btn" data-act="prev" title="上一首"><svg class="ic"><use href="#i-prev" /></svg></button>
+                    <button class="play-main-btn" data-act="play" title="播放 / 暂停" style="width:42px;height:42px;"><svg class="ic ic-fill" id="bPlayIcon"><use href="#i-pause" /></svg></button>
+                    <button class="icon-btn" data-act="next" title="下一首"><svg class="ic"><use href="#i-next" /></svg></button>
+                    <button class="icon-btn" id="bQueueBtn" title="待播队列"><svg class="ic"><use href="#i-queue" /></svg></button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="b-view" data-b-panel="library">
+              <div class="view-head" style="margin-bottom:10px;">
+                <h2 style="font-size:18px;">资料库</h2>
+                <button class="pill-btn" id="bCmdTrigger"><svg class="ic" style="width:13px;height:13px"><use href="#i-search" /></svg><span>Ctrl+K</span></button>
+              </div>
+              <div class="b-scroll-list" id="bLibList"></div>
+            </section>
+
+            <section class="b-view" data-b-panel="liked">
+              <div class="view-head" style="margin-bottom:10px;"><h2 style="font-size:18px;">我喜欢的</h2></div>
+              <div class="b-scroll-list" id="bLikedList"></div>
+            </section>
+
+            <section class="b-view" data-b-panel="online">
+              <div class="view-head" style="margin-bottom:10px;"><h2 style="font-size:18px;">在线音乐</h2></div>
+              <div class="inline-search"><svg class="ic"><use href="#i-search" /></svg><input id="bOnlineInput" type="search" placeholder="筛选在线曲目..." /></div>
+              <div class="b-scroll-list" id="bOnlineList"></div>
+            </section>
+
+            <div id="bQueueSheet" class="b-queue-sheet">
+              <div class="queue-head">
+                <h3>待播队列</h3>
+                <button class="icon-btn" id="bQueueClose" title="关闭队列"><svg class="ic"><use href="#i-close" /></svg></button>
+              </div>
+              <div class="queue-body" id="bQueueList" style="padding-bottom:16px;"></div>
+            </div>
+          </div>
+
+          <aside class="b-split-pane">
+            <div class="view-head" style="margin-bottom:12px;">
+              <h2 style="font-size:17px;">双栏工作台 · 资料库</h2>
+              <button class="pill-btn" id="bSplitSearch"><svg class="ic" style="width:13px;height:13px"><use href="#i-search" /></svg><span>命令面板</span></button>
+            </div>
+            <div class="b-scroll-list" id="bSplitList"></div>
+          </aside>
+        </div>
+      </div>
+
+      <div id="immersiveOverlay" class="immersive-overlay" aria-hidden="true">
+        <div class="immersive-top">
+          <button class="pill-btn" id="immersiveClose"><svg class="ic" style="width:14px;height:14px"><use href="#i-collapse" /></svg><span>退出沉浸舞台</span></button>
+          <span class="quality-badge" id="immQuality">FLAC · 24bit / 96kHz</span>
+        </div>
+        <div class="immersive-center">
+          <div class="cover-3d-wrap" style="width:320px;height:320px;">
+            <div class="cover-3d-card"><img id="immCoverImg" alt="" /><div class="cover-glare"></div></div>
+          </div>
+          <div class="stage-info-col">
+            <h1 class="stage-title" id="immTitle"></h1>
+            <p class="stage-artist" id="immArtist"></p>
+            <div class="lyrics-box" id="immLyrics"></div>
+            <div class="spectrum-panel"><canvas id="immSpecCanvas" class="spectrum-canvas" width="480" height="44"></canvas></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="cmdBackdrop" class="cmd-backdrop" aria-hidden="true">
+    <div class="cmd-modal" role="dialog" aria-label="Spotlight 命令面板">
+      <div class="cmd-input-row">
+        <svg class="ic" style="color:var(--text-secondary)"><use href="#i-search" /></svg>
+        <input id="cmdInput" type="text" placeholder="搜索歌曲、切换方案 A/B、开关队列或召唤桌宠..." autocomplete="off" />
+        <span class="kbd-pill">ESC</span>
+      </div>
+      <div class="cmd-list" id="cmdList"></div>
+    </div>
+  </div>
+
+  <div id="petWidget" class="pet-widget" aria-hidden="true">
+    <div class="pet-bot-stage" id="petBotClick" title="单击播放/暂停，双击返回主窗口">
+      <div id="petBotBody" class="pet-bot-body">
+        <div class="pet-antenna"></div>
+        <div class="pet-visor"><span class="pet-eye" id="petEyeL"></span><span class="pet-eye" id="petEyeR"></span></div>
+      </div>
+    </div>
+    <div class="pet-hud-title" id="petTrackTitle">Midnight Express (Tokyo)</div>
+    <div class="pet-hud-row">
+      <button class="icon-btn" data-act="prev" title="上一首"><svg class="ic"><use href="#i-prev" /></svg></button>
+      <button class="play-main-btn" data-act="play" title="播放 / 暂停" style="width:32px;height:32px;"><svg class="ic ic-fill" id="petPlayIcon"><use href="#i-pause" /></svg></button>
+      <button class="icon-btn" data-act="next" title="下一首"><svg class="ic"><use href="#i-next" /></svg></button>
+      <button class="pill-btn" id="petReturnBtn" title="返回主窗口">回主窗</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="demo.js"></script>
+</body>
+</html>

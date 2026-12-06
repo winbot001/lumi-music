@@ -32,12 +32,14 @@ contextBridge.exposeInMainWorld('lumi', {
 
   openExternal: (url) => ipcRenderer.invoke('shell:open', url),
   revealFile: (p) => ipcRenderer.invoke('shell:reveal', p),
+  readLyrics: (p) => ipcRenderer.invoke('lyrics:read', p),
 
   minimize: () => ipcRenderer.invoke('win:minimize'),
   close: () => ipcRenderer.invoke('win:close'),
   enterMini: () => ipcRenderer.invoke('win:enter-mini'),
   exitMini: () => ipcRenderer.invoke('win:exit-mini'),
   toggleMax: () => ipcRenderer.invoke('win:toggle-max'),
+  toggleCompact: () => ipcRenderer.invoke('win:toggle-compact'),
   resizeStart: (direction) => ipcRenderer.send('win:resize-start', direction),
   resizeEnd: () => ipcRenderer.send('win:resize-end'),
   dragStart: () => ipcRenderer.send('win:drag-start'),
