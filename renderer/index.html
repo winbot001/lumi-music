@@ -45,6 +45,7 @@
       <symbol id="i-up" viewBox="0 0 24 24"><path d="m7 14 5-5 5 5" /></symbol>
       <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></symbol>
       <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17h1.4a2.2 2.2 0 0 0 1.6-3.7 1.8 1.8 0 0 1 1.3-3h1.6A4.1 4.1 0 0 0 22 9.7C22 6.2 17.5 3.5 12 3.5Z" /><circle cx="8" cy="10" r="1" /><circle cx="11.5" cy="7.5" r="1" /><circle cx="15.5" cy="9" r="1" /></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></symbol>
     </svg>
 
     <div class="app">
@@ -60,7 +61,7 @@
           <div class="sidebar-head">
             <div class="traffic" aria-label="窗口控制">
               <button class="tl tl-close" data-act="close" title="关闭并切到桌面宠物" aria-label="关闭"><span></span></button>
-              <button class="tl tl-min" data-act="min" title="最小化到托盘与桌宠" aria-label="最小化"><span></span></button>
+              <button class="tl tl-min" data-act="settings" title="打开设置页" aria-label="打开设置页" aria-expanded="false"><span></span></button>
               <button class="tl tl-zoom" data-act="max" title="最大化 / 还原窗口" aria-label="最大化"><span></span></button>
             </div>
             <div class="brand">
@@ -115,7 +116,7 @@
             <div class="titlebar-compact-left">
               <div class="traffic" aria-label="窗口控制">
                 <button class="tl tl-close" data-act="close" title="关闭并切到桌面宠物" aria-label="关闭"><span></span></button>
-                <button class="tl tl-min" data-act="min" title="最小化到托盘" aria-label="最小化"><span></span></button>
+                <button class="tl tl-min" data-act="settings" title="打开设置页" aria-label="打开设置页" aria-expanded="false"><span></span></button>
                 <button class="tl tl-zoom" data-act="max" title="最大化 / 还原" aria-label="最大化"><span></span></button>
               </div>
               <button id="menuBtn" class="icon-btn menu-trigger" aria-label="打开导航" aria-controls="navMenu" aria-expanded="false" title="导航菜单" type="button">
@@ -130,11 +131,11 @@
             </button>
 
             <div class="title-actions">
+              <button id="btnPin" class="icon-btn" data-act="pin" title="窗口置顶" aria-label="窗口置顶" aria-pressed="false" type="button"><svg><use href="#i-pin" /></svg></button>
               <button id="btnCompact" class="icon-btn" data-act="compact" title="切换宽屏 / 紧凑迷你窗" aria-label="切换宽屏或紧凑迷你窗" type="button"><svg><use href="#i-sidebar" /></svg></button>
               <button id="btnImmersive" class="icon-btn" title="展开沉浸式全屏舞台" aria-label="沉浸式全屏舞台" type="button"><svg><use href="#i-expand" /></svg></button>
               <button id="btnQueue" class="icon-btn" title="待播队列" aria-label="待播队列" aria-expanded="false" type="button"><svg><use href="#i-queue" /></svg></button>
               <button class="icon-btn" data-act="mini" title="专注桌面宠物模式" aria-label="桌面宠物模式" type="button"><svg><use href="#i-robot" /></svg></button>
-              <button id="settingsBtn" class="icon-btn" aria-label="设置" title="打开设置页" type="button"><svg><use href="#i-sliders" /></svg></button>
             </div>
           </header>
 
@@ -186,10 +187,6 @@
                   <div class="meta-badges">
                     <span id="npSourceBadge" class="meta-badge">Lumi Audio</span>
                     <span id="npAlbumBadge" class="meta-badge quiet hidden"></span>
-                  </div>
-                  <div class="meta">
-                    <h1 id="npTitle" class="title">还没有在播放</h1>
-                    <p id="npArtist" class="artist">从资料库挑一首，或去在线音乐找找</p>
                   </div>
                   <div id="lyricsBox" class="lyrics-box" aria-live="polite"></div>
                   <div class="spectrum-card" aria-hidden="true">
@@ -343,6 +340,11 @@
                       <span class="setting-icon"><svg><use href="#i-share" /></svg></span>
                       <span><b>定位当前歌曲 / 分享</b><small>在资源管理器中定位本地文件，或打开在线试听链接</small></span>
                       <span class="setting-value">打开</span>
+                    </button>
+                    <button class="setting-row" data-act="pin" type="button">
+                      <span class="setting-icon"><svg><use href="#i-pin" /></svg></span>
+                      <span><b>窗口置顶</b><small>让播放器窗口始终保持在其他应用窗口之上</small></span>
+                      <span id="settingsPinVal" class="setting-value">已关闭</span>
                     </button>
                     <button class="setting-row" data-act="compact" type="button">
                       <span class="setting-icon"><svg><use href="#i-sidebar" /></svg></span>

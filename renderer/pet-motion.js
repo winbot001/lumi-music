@@ -24,9 +24,14 @@
   const eyes = document.querySelector('.eyes');
   const eyeBars = [...document.querySelectorAll('.eye-bar')];
   const eyeCores = [...document.querySelectorAll('.eye-core')];
-  const matrixRows = [...document.querySelectorAll('.matrix-code')];
-  const matrixGlyphs = [...document.querySelectorAll('[data-matrix]')];
-  const MATRIX_ALPHABET = [...'01AFEΣ#:/<>'];
+  const matrixColumns = [...document.querySelectorAll('[data-rain-column]')].map((col, idx) => ({
+    el: col,
+    cells: [...col.querySelectorAll('[data-matrix]')],
+    head: (idx * 3) % 13,
+    trailLen: 5 + (idx % 2),
+    ticksPerStep: idx % 3 === 0 ? 2 : 1,
+    tickCount: idx % 2,
+  }));
 
   const MOODS = [
     'idle',
@@ -1060,33 +1065,55 @@
     }
   }
 
-  function refreshMatrixRow(index = Math.floor(Math.random() * matrixRows.length)) {
-    const row = matrixRows[index];
-    if (!row) return;
-    const length = 8 + Math.floor(Math.random() * 4);
-    let text = '';
-    for (let i = 0; i < length; i += 1) {
-      text += Math.random() > 0.5 ? '1' : '0';
-      if (i > 0 && i < length - 1 && Math.random() < 0.22) text += ' ';
+  const MATRIX_TRAIL_COLORS = ['#e2ffec', '#67ff9c', '#3de076', '#21b655', '#15843c', '#0e5b29'];
+  const MATRIX_TRAIL_OPACITY = ['1', '0.92', '0.70', '0.48', '0.30', '0.18'];
+
+  function paintMatrixColumn(col, flipBits) {
+    const n = col.cells.length;
+    for (let r = 0; r < n; r += 1) {
+      const cell = col.cells[r];
+      const dist = col.head - r;
+      if (dist >= 0 && dist <= col.trailLen) {
+        const idx = Math.min(dist, MATRIX_TRAIL_COLORS.length - 1);
+        cell.setAttribute('fill', MATRIX_TRAIL_COLORS[idx]);
+        cell.setAttribute('fill-opacity', MATRIX_TRAIL_OPACITY[idx]);
+        if (flipBits && (dist === 0 || (dist === 1 && Math.random() < 0.45))) {
+          cell.textContent = Math.random() < 0.5 ? '0' : '1';
+        }
+      } else {
+        cell.setAttribute('fill', '#105428');
+        cell.setAttribute('fill-opacity', '0.09');
+      }
     }
-    row.textContent = text;
-    row.style.opacity = (0.24 + Math.random() * 0.68).toFixed(2);
   }
 
-  function refreshMatrixGlyph() {
-    const glyph = choice(matrixGlyphs);
-    if (!glyph) return;
-    glyph.textContent = choice(MATRIX_ALPHABET);
-    const column = glyph.closest('[data-rain-column]');
-    if (column) column.style.opacity = (0.16 + Math.random() * 0.3).toFixed(2);
+  function stepMatrixRain(advanceAll = false) {
+    matrixColumns.forEach((col) => {
+      const span = col.cells.length + col.trailLen + 2;
+      if (advanceAll) {
+        paintMatrixColumn(col, false);
+        return;
+      }
+      col.tickCount += 1;
+      if (col.tickCount < col.ticksPerStep) return;
+      col.tickCount = 0;
+      col.head = (col.head + 1) % span;
+      if (col.head === 0) {
+        col.ticksPerStep = Math.random() < 0.35 ? 2 : 1;
+      }
+      paintMatrixColumn(col, true);
+    });
   }
 
   function refreshMatrix() {
-    matrixRows.forEach((_, index) => {
-      if (Math.random() < 0.42) refreshMatrixRow(index);
+    const snapHeads = [6, 2, 8, 4, 7, 1, 5, 3];
+    matrixColumns.forEach((col, i) => {
+      col.head = snapHeads[i % snapHeads.length];
+      col.cells.forEach((cell, r) => {
+        cell.textContent = ((i * 3 + r * 5) % 2 === 0) ? '0' : '1';
+      });
+      paintMatrixColumn(col, false);
     });
-    const glyphCount = 2 + Math.floor(Math.random() * 3);
-    for (let i = 0; i < glyphCount; i += 1) refreshMatrixGlyph();
   }
 
   function stopMatrix() {
@@ -1097,14 +1124,13 @@
   function startMatrix() {
     stopMatrix();
     if (mode !== 'sleep' || paused || document.hidden) return;
-    refreshMatrix();
-    // 改文本会强制整层重新栅格化，在透明窗口上尤其贵。
-    // 降到约 1 次/秒，并只动 1 行，滚动感交给纯 CSS 的 opacity/transform 动画。
+    stepMatrixRain(true);
+    if (reduceMotion) return;
+    // 仅在睡眠且窗口可见时驱动 8 列 01 二进制代码雨，不改 SVG transform 避免整层重排。
     matrixTimer = window.setInterval(() => {
       if (mode !== 'sleep' || paused || document.hidden) return;
-      refreshMatrixRow();
-      if (Math.random() < 0.35) refreshMatrixGlyph();
-    }, 1000);
+      stepMatrixRain(false);
+    }, 150);
   }
 
   function setMode(nextMode) {

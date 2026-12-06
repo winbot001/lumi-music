@@ -40,6 +40,8 @@ contextBridge.exposeInMainWorld('lumi', {
   exitMini: () => ipcRenderer.invoke('win:exit-mini'),
   toggleMax: () => ipcRenderer.invoke('win:toggle-max'),
   toggleCompact: () => ipcRenderer.invoke('win:toggle-compact'),
+  getPinned: () => ipcRenderer.invoke('win:get-pin'),
+  togglePin: (force) => ipcRenderer.invoke('win:toggle-pin', force),
   resizeStart: (direction) => ipcRenderer.send('win:resize-start', direction),
   resizeEnd: () => ipcRenderer.send('win:resize-end'),
   dragStart: () => ipcRenderer.send('win:drag-start'),

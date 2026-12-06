@@ -20,21 +20,15 @@
       <symbol id="p-star" viewBox="0 0 24 24"><path d="M12 2.6c.6 5.2 3.9 8.5 9.1 9.1-5.2.6-8.5 3.9-9.1 9.1-.6-5.2-3.9-8.5-9.1-9.1 5.2-.6 8.5-3.9 9.1-9.1z" fill="currentColor"/></symbol>
     </svg>
 
-    <div class="hud" id="hud">
+    <div class="hud" id="hud" aria-live="polite">
       <div class="bubble" id="bubble">
         <span class="status-dot"></span>
-        <span class="bubble-text" id="statusText">待机中</span>
-      </div>
-      <div class="controls">
-        <button class="pbtn" data-cmd="prev" title="上一首" aria-label="上一首"><svg><use href="#p-prev"/></svg></button>
-        <button class="pbtn main" id="playBtn" title="播放" aria-label="播放"><svg><use href="#p-play"/></svg></button>
-        <button class="pbtn" data-cmd="next" title="下一首" aria-label="下一首"><svg><use href="#p-next"/></svg></button>
-        <span class="divider"></span>
-        <button class="pbtn" id="openBtn" title="打开播放器" aria-label="打开播放器"><svg><use href="#p-open"/></svg></button>
+        <span class="bubble-text" id="statusText"></span>
       </div>
     </div>
 
     <div class="scene" id="scene">
+      <div class="pet-shadow" aria-hidden="true"></div>
       <div
         class="pet-wrap"
         id="petWrap"
@@ -185,69 +179,16 @@
 
                 <g class="matrix-screen" clip-path="url(#visorClip)" aria-hidden="true">
                   <rect x="84" y="76" width="112" height="66" fill="#020A08" />
-                  <text class="matrix-code matrix-code-1" x="91" y="91">1011 010</text>
-                  <text class="matrix-code matrix-code-2" x="99" y="105">0101 10</text>
-                  <text class="matrix-code matrix-code-3" x="93" y="119">110 0010</text>
-                  <text class="matrix-code matrix-code-4" x="101" y="133">0010 111</text>
-                  <g class="matrix-rain-column matrix-rain-1" data-rain-column>
-                    <text x="89" y="78" data-matrix>0</text><text x="89" y="85" data-matrix>1</text>
-                    <text x="89" y="92" data-matrix>A</text><text x="89" y="99" data-matrix>0</text>
-                    <text x="89" y="106" data-matrix>1</text><text x="89" y="113" data-matrix>#</text>
-                    <text x="89" y="120" data-matrix>0</text><text x="89" y="127" data-matrix>1</text>
-                    <text x="89" y="134" data-matrix>0</text>
-                  </g>
-                  <g class="matrix-rain-column matrix-rain-2" data-rain-column>
-                    <text x="103" y="78" data-matrix>1</text><text x="103" y="85" data-matrix>Σ</text>
-                    <text x="103" y="92" data-matrix>0</text><text x="103" y="99" data-matrix>1</text>
-                    <text x="103" y="106" data-matrix>1</text><text x="103" y="113" data-matrix>0</text>
-                    <text x="103" y="120" data-matrix>/</text><text x="103" y="127" data-matrix>1</text>
-                    <text x="103" y="134" data-matrix>0</text>
-                  </g>
-                  <g class="matrix-rain-column matrix-rain-3 matrix-column-delay" data-rain-column>
-                    <text x="117" y="78" data-matrix>0</text><text x="117" y="85" data-matrix>1</text>
-                    <text x="117" y="92" data-matrix>1</text><text x="117" y="99" data-matrix>0</text>
-                    <text x="117" y="106" data-matrix>F</text><text x="117" y="113" data-matrix>0</text>
-                    <text x="117" y="120" data-matrix>1</text><text x="117" y="127" data-matrix>:</text>
-                    <text x="117" y="134" data-matrix>0</text>
-                  </g>
-                  <g class="matrix-rain-column matrix-rain-4 matrix-column-delay-2" data-rain-column>
-                    <text x="131" y="78" data-matrix>1</text><text x="131" y="85" data-matrix>0</text>
-                    <text x="131" y="92" data-matrix>#</text><text x="131" y="99" data-matrix>1</text>
-                    <text x="131" y="106" data-matrix>0</text><text x="131" y="113" data-matrix>1</text>
-                    <text x="131" y="120" data-matrix>E</text><text x="131" y="127" data-matrix>0</text>
-                    <text x="131" y="134" data-matrix>1</text>
-                  </g>
-                  <g class="matrix-rain-column matrix-rain-5 matrix-column-delay" data-rain-column>
-                    <text x="145" y="78" data-matrix>0</text><text x="145" y="85" data-matrix>1</text>
-                    <text x="145" y="92" data-matrix>0</text><text x="145" y="99" data-matrix>Σ</text>
-                    <text x="145" y="106" data-matrix>1</text><text x="145" y="113" data-matrix>0</text>
-                    <text x="145" y="120" data-matrix>1</text><text x="145" y="127" data-matrix>0</text>
-                    <text x="145" y="134" data-matrix>/</text>
-                  </g>
-                  <g class="matrix-rain-column matrix-rain-6 matrix-column-delay-2" data-rain-column>
-                    <text x="159" y="78" data-matrix>1</text><text x="159" y="85" data-matrix>0</text>
-                    <text x="159" y="92" data-matrix>1</text><text x="159" y="99" data-matrix>0</text>
-                    <text x="159" y="106" data-matrix>A</text><text x="159" y="113" data-matrix>1</text>
-                    <text x="159" y="120" data-matrix>0</text><text x="159" y="127" data-matrix>#</text>
-                    <text x="159" y="134" data-matrix>1</text>
-                  </g>
-                  <g class="matrix-rain-column matrix-rain-7" data-rain-column>
-                    <text x="173" y="78" data-matrix>0</text><text x="173" y="85" data-matrix>1</text>
-                    <text x="173" y="92" data-matrix>0</text><text x="173" y="99" data-matrix>1</text>
-                    <text x="173" y="106" data-matrix>0</text><text x="173" y="113" data-matrix>1</text>
-                    <text x="173" y="120" data-matrix>F</text><text x="173" y="127" data-matrix>0</text>
-                    <text x="173" y="134" data-matrix>1</text>
-                  </g>
-                  <g class="matrix-rain-column matrix-rain-8 matrix-column-delay" data-rain-column>
-                    <text x="181" y="78" data-matrix>1</text><text x="181" y="85" data-matrix>0</text>
-                    <text x="181" y="92" data-matrix>1</text><text x="181" y="99" data-matrix>1</text>
-                    <text x="181" y="106" data-matrix>0</text><text x="181" y="113" data-matrix>E</text>
-                    <text x="181" y="120" data-matrix>0</text><text x="181" y="127" data-matrix>1</text>
-                    <text x="181" y="134" data-matrix>0</text>
-                  </g>
+                  <g class="matrix-rain-column matrix-rain-1" data-rain-column><text x="91" y="82" data-matrix>0</text><text x="91" y="89" data-matrix>1</text><text x="91" y="96" data-matrix>0</text><text x="91" y="103" data-matrix>1</text><text x="91" y="110" data-matrix>0</text><text x="91" y="117" data-matrix>1</text><text x="91" y="124" data-matrix>0</text><text x="91" y="131" data-matrix>1</text><text x="91" y="138" data-matrix>0</text></g>
+                  <g class="matrix-rain-column matrix-rain-2" data-rain-column><text x="104" y="82" data-matrix>1</text><text x="104" y="89" data-matrix>0</text><text x="104" y="96" data-matrix>1</text><text x="104" y="103" data-matrix>0</text><text x="104" y="110" data-matrix>1</text><text x="104" y="117" data-matrix>0</text><text x="104" y="124" data-matrix>1</text><text x="104" y="131" data-matrix>0</text><text x="104" y="138" data-matrix>1</text></g>
+                  <g class="matrix-rain-column matrix-rain-3" data-rain-column><text x="117" y="82" data-matrix>0</text><text x="117" y="89" data-matrix>1</text><text x="117" y="96" data-matrix>0</text><text x="117" y="103" data-matrix>1</text><text x="117" y="110" data-matrix>0</text><text x="117" y="117" data-matrix>1</text><text x="117" y="124" data-matrix>0</text><text x="117" y="131" data-matrix>1</text><text x="117" y="138" data-matrix>0</text></g>
+                  <g class="matrix-rain-column matrix-rain-4" data-rain-column><text x="130" y="82" data-matrix>1</text><text x="130" y="89" data-matrix>0</text><text x="130" y="96" data-matrix>1</text><text x="130" y="103" data-matrix>0</text><text x="130" y="110" data-matrix>1</text><text x="130" y="117" data-matrix>0</text><text x="130" y="124" data-matrix>1</text><text x="130" y="131" data-matrix>0</text><text x="130" y="138" data-matrix>1</text></g>
+                  <g class="matrix-rain-column matrix-rain-5" data-rain-column><text x="143" y="82" data-matrix>0</text><text x="143" y="89" data-matrix>1</text><text x="143" y="96" data-matrix>0</text><text x="143" y="103" data-matrix>1</text><text x="143" y="110" data-matrix>0</text><text x="143" y="117" data-matrix>1</text><text x="143" y="124" data-matrix>0</text><text x="143" y="131" data-matrix>1</text><text x="143" y="138" data-matrix>0</text></g>
+                  <g class="matrix-rain-column matrix-rain-6" data-rain-column><text x="156" y="82" data-matrix>1</text><text x="156" y="89" data-matrix>0</text><text x="156" y="96" data-matrix>1</text><text x="156" y="103" data-matrix>0</text><text x="156" y="110" data-matrix>1</text><text x="156" y="117" data-matrix>0</text><text x="156" y="124" data-matrix>1</text><text x="156" y="131" data-matrix>0</text><text x="156" y="138" data-matrix>1</text></g>
+                  <g class="matrix-rain-column matrix-rain-7" data-rain-column><text x="169" y="82" data-matrix>0</text><text x="169" y="89" data-matrix>1</text><text x="169" y="96" data-matrix>0</text><text x="169" y="103" data-matrix>1</text><text x="169" y="110" data-matrix>0</text><text x="169" y="117" data-matrix>1</text><text x="169" y="124" data-matrix>0</text><text x="169" y="131" data-matrix>1</text><text x="169" y="138" data-matrix>0</text></g>
+                  <g class="matrix-rain-column matrix-rain-8" data-rain-column><text x="182" y="82" data-matrix>1</text><text x="182" y="89" data-matrix>0</text><text x="182" y="96" data-matrix>1</text><text x="182" y="103" data-matrix>0</text><text x="182" y="110" data-matrix>1</text><text x="182" y="117" data-matrix>0</text><text x="182" y="124" data-matrix>1</text><text x="182" y="131" data-matrix>0</text><text x="182" y="138" data-matrix>1</text></g>
                   <rect class="matrix-scan" x="88" y="82" width="104" height="7" rx="3.5" fill="url(#scanGrad)" />
                   <rect class="matrix-glint" x="88" y="100" width="104" height="1" />
-                  <rect class="matrix-caret" x="94" y="137" width="5" height="2" rx="1" />
                 </g>
 
                 <g class="eyes">

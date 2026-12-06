@@ -94,6 +94,7 @@ body.morph-to-wide .sidebar {
 .tl:hover { filter: brightness(1.12); transform: scale(1.06); }
 .tl-close { background: #ff5f57; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
 .tl-min { background: #febc2e; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
+.tl-min.active { box-shadow: 0 0 0 2px rgba(254, 188, 46, 0.36), inset 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
 .tl-zoom { background: #28c840; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
 
 .brand { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, 0.92); }
@@ -317,23 +318,26 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 .tonearm-headshell { display: block; width: 14px; height: 24px; margin: -4px auto 0; border-radius: 3px 3px 5px 5px; background: linear-gradient(180deg, #32363f, #181a1f); border: 1px solid rgba(255, 255, 255, 0.22); transform: rotate(14deg); }
 
 /* Right Stage Info + Spectrum */
-.stage-meta-panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.meta-badges { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stage-meta-panel { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 100%; min-width: 0; }
+.meta-badges { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; max-width: 100%; min-width: 0; overflow: hidden; }
 .meta-badge {
   font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 6px;
   background: rgba(255, 255, 255, 0.09);
   border: 1px solid rgba(255, 255, 255, 0.12); color: var(--text-secondary);
+  max-width: min(210px, 60%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1;
 }
+#npSourceBadge { flex-shrink: 0; max-width: 150px; }
 .meta-badge.quiet { background: rgba(255, 255, 255, 0.09); color: var(--text-secondary); font-weight: 700; }
 
-.meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.meta { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 100%; min-width: 0; }
 .meta.swapping { animation: metaSwap 0.28s var(--ease-spring); }
 @keyframes metaSwap { from { opacity: 0.2; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 .title {
   font-size: 28px; font-weight: 700; line-height: 1.2; color: #fff;
+  max-width: 100%; overflow-wrap: anywhere;
   overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 }
-.artist { font-size: 15px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artist { font-size: 15px; color: var(--text-secondary); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .stage-quick-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pill-action {
@@ -350,16 +354,18 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 
 .lyrics-box {
   display: flex; flex-direction: column; gap: 8px;
-  padding: 6px 0 2px; min-height: 116px;
+  padding: 6px 0 2px; min-height: 116px; width: 100%; max-width: 100%; min-width: 0;
 }
 .lyric-line {
   font-size: 15px; line-height: 1.45; color: rgba(255, 255, 255, 0.34);
-  font-weight: 500;
+  font-weight: 500; max-width: 100%;
   transition: color 0.28s ease, transform 0.3s var(--ease-spring), font-size 0.24s ease;
-  overflow: hidden; text-overflow: ellipsis;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lyric-line.clickable {
+  cursor: pointer; white-space: normal; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 }
-.lyric-line.clickable { cursor: pointer; }
 .lyric-line.clickable:hover { color: rgba(255, 255, 255, 0.72); }
 .lyric-line.active {
   color: #fff; font-size: 17px; font-weight: 700; transform: translateX(4px);
@@ -642,11 +648,11 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
   backdrop-filter: blur(20px) saturate(1.35);
   box-shadow: -18px 0 48px rgba(0, 0, 0, 0.5);
   display: flex; flex-direction: column; overflow: hidden; min-width: 0; min-height: 0;
-  transform: translate3d(104%, 0, 0); pointer-events: none; will-change: transform;
+  transform: translate3d(104%, 0, 0); pointer-events: none; visibility: hidden; will-change: transform;
   contain: layout paint style;
-  transition: transform 0.24s var(--ease-spring);
+  transition: transform 0.24s var(--ease-spring), visibility 0s linear 0.24s;
 }
-.queue-panel.open { transform: translate3d(0, 0, 0); pointer-events: auto; }
+.queue-panel.open { transform: translate3d(0, 0, 0); pointer-events: auto; visibility: visible; -webkit-app-region: no-drag; transition: transform 0.24s var(--ease-spring), visibility 0s; }
 .queue-head {
   height: 54px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08); flex-shrink: 0;
@@ -675,16 +681,21 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 .queue-item:hover .queue-actions { opacity: 1; }
 
 /* Immersive Full-Screen Overlay */
+body.immersive-open .titlebar,
+body.immersive-open .sidebar-head { -webkit-app-region: no-drag; }
 .immersive-overlay {
   position: absolute; inset: 0; z-index: 58;
   background: rgba(11, 13, 18, 0.88); backdrop-filter: blur(22px) saturate(1.35);
   display: flex; flex-direction: column; padding: 18px 26px 26px;
-  opacity: 0; pointer-events: none; transform: scale(1.02) translateZ(0);
+  opacity: 0; visibility: hidden; pointer-events: none; transform: scale(1.02) translateZ(0);
   will-change: opacity, transform; contain: layout paint style;
-  transition: opacity 0.22s ease, transform 0.26s var(--ease-spring);
+  transition: opacity 0.22s ease, transform 0.26s var(--ease-spring), visibility 0s linear 0.22s;
 }
-.immersive-overlay.open { opacity: 1; pointer-events: auto; transform: scale(1); }
-.immersive-top { display: flex; align-items: center; justify-content: space-between; }
+.immersive-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; transform: scale(1); -webkit-app-region: no-drag; transition: opacity 0.22s ease, transform 0.26s var(--ease-spring), visibility 0s; }
+.immersive-top { display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 6; }
+.immersive-overlay.open .immersive-top,
+.immersive-overlay.open .immersive-top button { -webkit-app-region: no-drag; position: relative; z-index: 6; cursor: pointer; }
+#btnImmersiveClose { min-height: 36px; padding: 0 15px; }
 .immersive-body {
   flex: 1; display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
   align-items: center; gap: 42px; max-width: 880px; width: 100%; margin: 0 auto;
@@ -700,9 +711,9 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 .cmd-backdrop {
   position: fixed; inset: 0; z-index: 70; background: rgba(0, 0, 0, 0.48); backdrop-filter: blur(8px);
   display: flex; align-items: flex-start; justify-content: center; padding-top: 88px;
-  opacity: 0; pointer-events: none; transition: opacity 0.18s ease;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.18s ease, visibility 0s linear 0.18s;
 }
-.cmd-backdrop.open { opacity: 1; pointer-events: auto; }
+.cmd-backdrop.open { opacity: 1; visibility: visible; pointer-events: auto; -webkit-app-region: no-drag; transition: opacity 0.18s ease, visibility 0s; }
 .cmd-modal {
   width: min(560px, calc(100vw - 32px)); border-radius: 14px;
   background: rgba(22, 24, 30, 0.92); border: 1px solid rgba(255, 255, 255, 0.18);
@@ -904,14 +915,20 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
   .shortcut-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-inline-row { flex-direction: column; align-items: flex-start; }
 
-  .content { padding: 16px 16px 108px; }
-  .stage-grid { grid-template-columns: 1fr; gap: 18px; justify-items: center; text-align: center; }
-  .cover-3d-wrap { width: 224px; height: 224px; }
-  .disc-wrap { width: 236px; height: 236px; }
-  .art-frame { width: 212px; height: 212px; }
+  .content { padding: 14px 16px 104px; overflow-x: hidden; }
+  .stage-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; justify-items: center; text-align: center; }
+  .stage-meta-panel { gap: 12px; }
+  .cover-3d-wrap { width: 212px; height: 212px; }
+  .disc-wrap { width: 224px; height: 224px; }
+  .art-frame { width: 204px; height: 204px; }
   .meta-badges, .stage-quick-actions { justify-content: center; }
+  .meta-badge { max-width: 170px; }
   .title { font-size: 22px; }
-  .immersive-body { grid-template-columns: 1fr; gap: 18px; justify-items: center; text-align: center; }
+  .artist { font-size: 14px; }
+  .lyrics-box { min-height: 82px; gap: 6px; padding: 2px 0; }
+  .lyric-line.active { transform: none; }
+  .immersive-body { grid-template-columns: minmax(0, 1fr); gap: 16px; justify-items: center; text-align: center; }
+  .imm-info { width: 100%; max-width: 100%; }
   .imm-cover-wrap { width: 230px; height: 230px; }
   .imm-controls { justify-content: center; }
 
@@ -919,5 +936,5 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
   .dock-inner { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
   .dock-volume { display: none; }
   .dock-center { align-items: flex-end; }
-  .progress-block { position: absolute; left: 12px; right: 12px; bottom: 6px; }
+  .progress-block { position: absolute; left: 12px; right: 12px; bottom: 6px; width: auto; }
 }

@@ -490,7 +490,7 @@ function createMainWindow() {
     resizable: true,
     maximizable: true,
     fullscreenable: false,
-    icon: path.join(ROOT, 'assets', 'icon.png'),
+    icon: path.join(ROOT, 'assets', process.platform === 'win32' && fs.existsSync(path.join(ROOT, 'assets', 'icon.ico')) ? 'icon.ico' : 'icon.png'),
     webPreferences: {
       preload: path.join(ROOT, 'preload.js'),
       contextIsolation: true,
@@ -511,7 +511,10 @@ function createMainWindow() {
       } else {
         store.merge({ uiLayoutVersion: 2, windowBounds: startBounds });
       }
+      const pinned = !!store.get('alwaysOnTop', false);
+      if (pinned) mainWindow.setAlwaysOnTop(true, 'floating');
       mainWindow.show();
+      if (pinned) setTimeout(raisePet, 60);
     }
   });
 
@@ -739,7 +742,9 @@ function stopCursorTracking() {
 // ---------------------------------------------------------------- tray
 
 function buildTray() {
-  const iconPath = path.join(ROOT, 'assets', 'tray.png');
+  const icoPath = path.join(ROOT, 'assets', 'icon.ico');
+  const trayPng = path.join(ROOT, 'assets', 'tray.png');
+  const iconPath = process.platform === 'win32' && fs.existsSync(icoPath) ? icoPath : trayPng;
   let img = nativeImage.createFromPath(iconPath);
   if (img.isEmpty()) {
     img = nativeImage.createFromPath(path.join(ROOT, 'assets', 'icon.png')).resize({ width: 16, height: 16 });
@@ -923,6 +928,15 @@ function setupIpc() {
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     else mainWindow.maximize();
   });
+  ipcMain.handle('win:get-pin', () => !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isAlwaysOnTop()));
+  ipcMain.handle('win:toggle-pin', (_e, force) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    const next = typeof force === 'boolean' ? force : !mainWindow.isAlwaysOnTop();
+    mainWindow.setAlwaysOnTop(next, 'floating');
+    store.setDeferred('alwaysOnTop', next);
+    setTimeout(raisePet, 40);
+    return next;
+  });
   ipcMain.handle('win:toggle-compact', async () => {
     if (!mainWindow || mainWindow.isDestroyed() || isMini) return { compact: false };
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
@@ -988,6 +1002,7 @@ function setupIpc() {
     Menu.buildFromTemplate([
       { label: '打开播放器', click: () => exitMini() },
       { label: '播放 / 暂停', click: () => mainWindow && mainWindow.webContents.send('hotkey', 'toggle') },
+      { label: '上一首', click: () => mainWindow && mainWindow.webContents.send('hotkey', 'prev') },
       { label: '下一首', click: () => mainWindow && mainWindow.webContents.send('hotkey', 'next') },
       { type: 'separator' },
       { label: '退出', click: () => { quiting = true; app.quit(); } },

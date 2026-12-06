@@ -16,12 +16,7 @@
   const petSvg = document.getElementById('petSvg');
   const particles = document.getElementById('particles');
   const scene = document.getElementById('scene');
-  const hud = document.getElementById('hud');
-  const bubble = document.getElementById('bubble');
   const statusText = document.getElementById('statusText');
-  const playBtn = document.getElementById('playBtn');
-  const playIcon = playBtn ? playBtn.querySelector('use') : null;
-  const openBtn = document.getElementById('openBtn');
 
   // Character centre inside the original 88 × 120 layout. The window scene
   // is scaled by 4/3, so screen-space cursor coordinates are normalized back
@@ -50,8 +45,7 @@
     awake: false,
     dancing: false,
     hovering: false,
-    hudHovered: false,
-    hudDismissed: false,
+    bubbleFlash: false,
     dragging: false,
     wild: false,
     snapLock: false,
@@ -73,6 +67,9 @@
   let lastClickToggle = null;
   let lastParticleAt = 0;
   let hintTimer = 0;
+  let bubbleTimer = 0;
+  let lastAnnouncedTrackKey = '';
+  let hasInitialState = false;
   let hoverCopyIndex = 0;
   const transientTimers = new Set();
 
@@ -125,27 +122,41 @@
     }
   }
 
-  // The window must stay click-through for the desktop, so hit-testing is
-  // limited to the character body and the floating HUD.
+  // The window must stay click-through for the desktop; only the robot body
+  // captures pointer events while the lightweight status bubble stays pass-through.
   function applyHitTest() {
     const p = state.cursorLocal;
     const overBody = insideBody(p) || insideBody({ x: p.x, y: p.y + 9 });
-    const overHud = body.classList.contains('hud-on') && nearHud(state.cursorWindow);
-    wantInteractive = state.dragging || overBody || overHud;
+    wantInteractive = state.dragging || overBody;
     setInteractive(wantInteractive);
   }
 
-  function updateHudVisibility() {
-    const overBody = insideBody(state.cursorLocal) || insideBody({ x: state.cursorLocal.x, y: state.cursorLocal.y + 9 });
-    const show =
-      state.awake &&
-      (!state.playing ||
-        state.hudHovered ||
-        overBody ||
-        (!state.hudDismissed && nearHud(state.cursorWindow)));
-    setClass('hud-on', show);
-    setClass('hud-hidden', state.awake && state.playing && !show);
+  function hideTrackBubble() {
+    window.clearTimeout(bubbleTimer);
+    bubbleTimer = 0;
+    state.bubbleFlash = false;
+    setClass('hud-on', false);
   }
+
+  function showTrackBubble(title, ms = 2800) {
+    if (!title || !statusText) return;
+    window.clearTimeout(bubbleTimer);
+    statusText.replaceChildren();
+    const note = document.createElement('span');
+    note.className = 'status-note';
+    note.textContent = '♪ ';
+    statusText.append(note, document.createTextNode(title));
+    state.bubbleFlash = true;
+    setClass('hud-on', true);
+    bubbleTimer = window.setTimeout(() => {
+      bubbleTimer = 0;
+      state.bubbleFlash = false;
+      setClass('hud-on', false);
+    }, ms);
+  }
+
+  function flashBubble() {}
+  function updateHudVisibility() {}
 
   // ------------------------------------------------------------- particles
 
@@ -292,23 +303,7 @@
     noteTimer = 0;
   }
 
-  function setStatus(copy, tooltip = copy) {
-    if (statusText && statusText.textContent !== copy) {
-      // 状态文字里的音符字符也统一为青蓝色，不跟随标题的灰白色。
-      statusText.replaceChildren();
-      const match = /^([♪♫♬])\s*(.*)$/.exec(copy);
-      if (match) {
-        const note = document.createElement('span');
-        note.className = 'status-note';
-        note.textContent = match[1] + ' ';
-        statusText.append(note, document.createTextNode(match[2]));
-      } else {
-        statusText.textContent = copy;
-      }
-    }
-    if (bubble) bubble.title = tooltip;
-    if (statusText) statusText.title = tooltip;
-  }
+  function setStatus() {}
 
   function trackStatus() {
     const title = state.title || '正在播放';
@@ -322,8 +317,7 @@
     if (state.playing) return;
     state.awake = false;
     state.hovering = false;
-    state.hudHovered = false;
-    state.hudDismissed = false;
+    hideTrackBubble();
     setClass('sleeping', true);
     setClass('awake', false);
     setClass('happy', false);
@@ -374,11 +368,6 @@
     const stateChanged = dancing !== state.dancing;
     state.dancing = dancing;
     setClass('dancing', dancing);
-    if (stateChanged) {
-      state.hudHovered = false;
-      state.hudDismissed = false;
-    }
-
     if (dancing) {
       cancelSleepTimer();
       // playing always keeps the pet awake and dancing
@@ -387,9 +376,9 @@
         setClass('sleeping', false);
         setClass('awake', true);
       }
-      updateHudVisibility();
-      applyHitTest();
       trackStatus();
+      flashBubble(3200);
+      applyHitTest();
       if (stateChanged) {
         motion('play');
         startNoteLoop();
@@ -409,16 +398,6 @@
         goToSleep();
       }
     }
-    paintPlayIcon();
-  }
-
-  function paintPlayIcon() {
-    if (!playIcon) return;
-    playIcon.setAttribute('href', state.playing ? '#p-pause' : '#p-play');
-    if (playBtn) {
-      playBtn.setAttribute('title', state.playing ? '暂停' : '播放');
-      playBtn.setAttribute('aria-label', state.playing ? '暂停' : '播放');
-    }
   }
 
   function scheduleSleepCheck(delay = SLEEP_DELAY) {
@@ -429,7 +408,7 @@
       sleepTimer = 0;
       const d = distanceToCursor();
       if (state.playing || state.dragging) return;
-      if (d <= FAR || nearHud(state.cursorWindow)) {
+      if (d <= FAR) {
         scheduleSleepCheck(20000);
         return;
       }
@@ -448,21 +427,6 @@
     const dx = state.cursorLocal.x - CX;
     const dy = state.cursorLocal.y - CY;
     return Math.sqrt(dx * dx + dy * dy);
-  }
-
-  function nearHud(p) {
-    if (!p || !hud) return false;
-    const controls = hud.querySelector('.controls');
-    return [bubble, controls].some((el) => {
-      if (!el) return false;
-      const r = el.getBoundingClientRect();
-      return (
-        p.x >= r.left - 5 &&
-        p.x <= r.right + 5 &&
-        p.y >= r.top - 9 &&
-        p.y <= r.bottom + 5
-      );
-    });
   }
 
   function insideBody(p) {
@@ -598,16 +562,9 @@
     }
     state.cursorLocal = local;
     updateEyes(local.x, local.y);
-    if (nearHud(state.cursorWindow)) {
-      state.hudHovered = true;
-      state.hudDismissed = false;
-    } else if (!insideBody(local)) {
-      state.hudHovered = false;
-      state.hudDismissed = state.playing;
-    }
 
     const d = distanceToCursor();
-    const near = d <= NEAR || nearHud(state.cursorWindow);
+    const near = d <= NEAR;
 
     if (near) {
       cancelSleepTimer();
@@ -642,12 +599,29 @@
 
   window.lumi.onState((s) => {
     if (!s || typeof s !== 'object') return;
-    state.playing = !!s.playing;
-    state.title = s.title || '';
-    state.artist = s.artist || '';
+    const nextPlaying = !!s.playing;
+    const nextTitle = s.title || '';
+    const nextArtist = s.artist || '';
+    const nextKey = nextTitle ? (nextTitle + '\0' + nextArtist) : '';
+
+    state.playing = nextPlaying;
+    state.title = nextTitle;
+    state.artist = nextArtist;
     state.hasTrack = !!s.hasTrack;
+
+    if (!hasInitialState) {
+      hasInitialState = true;
+      lastAnnouncedTrackKey = nextKey;
+      if (nextPlaying && nextTitle) showTrackBubble(nextTitle);
+    } else if (nextKey && nextKey !== lastAnnouncedTrackKey) {
+      lastAnnouncedTrackKey = nextKey;
+      showTrackBubble(nextTitle);
+    } else if (!nextKey) {
+      lastAnnouncedTrackKey = '';
+      hideTrackBubble();
+    }
+
     updatePlayState();
-    paintPlayIcon();
   });
 
   window.lumi.onBeat((b) => {
@@ -781,43 +755,7 @@
     }
   });
 
-  // HUD buttons
-  document.addEventListener('click', (e) => {
-    const btn = e.target.closest ? e.target.closest('[data-cmd], #playBtn, #openBtn') : null;
-    if (!btn) return;
-    e.stopPropagation();
-    clearPendingClick();
-    if (btn.id === 'openBtn') {
-      window.lumi.petOpenPlayer();
-      return;
-    }
-    if (btn.id === 'playBtn') {
-      window.lumi.petCommand('toggle');
-      return;
-    }
-    const cmd = btn.getAttribute('data-cmd');
-    if (cmd) window.lumi.petCommand(cmd);
-  });
-
-  hud.addEventListener('pointerenter', () => {
-    state.hudHovered = true;
-    state.hudDismissed = false;
-    cancelSleepTimer();
-    if (!state.awake) wakeUp(false);
-    updateHudVisibility();
-    applyHitTest();
-  });
-
-  // keep the pet awake while the pointer sits on the HUD
-  hud.addEventListener('pointerleave', () => {
-    state.hudHovered = false;
-    state.hudDismissed = state.playing;
-    updateHudVisibility();
-    applyHitTest();
-    if (state.awake) scheduleSleepCheck();
-  });
-
-  hud.addEventListener('pointerdown', (e) => e.stopPropagation());
+  // Bubble is click-through feedback only; controls live in right-click menu & direct body gestures.
 
   calibrateClickDelay();
 
@@ -837,8 +775,7 @@
       state.awake = false;
       state.dancing = false;
       state.hovering = false;
-      state.hudHovered = false;
-      state.hudDismissed = false;
+      state.bubbleFlash = false;
       setClass('sleeping', true);
       setClass('awake', false);
       setClass('dancing', false);
@@ -857,13 +794,12 @@
       state.dancing = false;
       state.awake = true;
       state.hovering = true;
-      state.hudHovered = false;
-      state.hudDismissed = false;
+      state.bubbleFlash = true;
       setClass('sleeping', false);
       setClass('awake', true);
       setClass('dancing', false);
       setClass('happy', true);
-      setClass('hud-on', true);
+      setClass('hud-on', false);
       setClass('hud-hidden', false);
       setClass('show-hint', false);
       setStatus('目标已锁定');
@@ -878,18 +814,15 @@
       state.playing = true;
       state.dancing = true;
       state.awake = true;
-      state.hudHovered = false;
-      state.hudDismissed = false;
+      state.bubbleFlash = true;
       state.title = 'Midnight City Lights';
       setClass('sleeping', false);
       setClass('awake', true);
       setClass('dancing', true);
       setClass('happy', false);
-      setClass('hud-on', true);
       setClass('hud-hidden', false);
       setClass('show-hint', false);
-      setStatus('♪ Midnight City Lights');
-      paintPlayIcon();
+      showTrackBubble('Midnight City Lights', 5000);
       updateEyes(CX + 10, CY - 15);
       applyHitTest();
       for (let i = 0; i < 6; i += 1) {
@@ -908,7 +841,6 @@
   state.awake = true;
   setClass('sleeping', false);
   setClass('awake', true);
-  paintPlayIcon();
   showHint();
   motion('wake');
   startBlinking();
