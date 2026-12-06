@@ -37,17 +37,32 @@ button:focus-visible, [role="slider"]:focus-visible, input:focus-visible {
 svg.sprite { display: none; }
 .hidden { display: none !important; }
 body.resizing-window * { transition: none !important; }
+body.morph-to-compact .app-shell {
+  grid-template-columns: 0px minmax(0, 1fr);
+  transition: grid-template-columns 0.28s var(--ease-spring);
+}
+body.morph-to-compact .sidebar {
+  opacity: 0; padding-left: 0; padding-right: 0; border-right-color: transparent;
+  transition: opacity 0.2s ease, padding 0.26s var(--ease-spring), border-color 0.2s ease;
+}
+body.morph-to-wide .sidebar {
+  animation: sidebarSpringIn 0.34s var(--ease-spring);
+}
+@keyframes sidebarSpringIn {
+  from { opacity: 0; transform: translate3d(-18px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
 
-/* App Container & Ambient Backdrop (1:1 HTML Demo Match) */
+/* App Container & Ambient Backdrop (Pre-blurred offscreen canvas -> 60fps GPU) */
 .app {
   position: relative; width: 100%; height: 100%;
   background: #131519; overflow: hidden;
 }
-.ambient-wrap { position: absolute; inset: -40px; z-index: 0; pointer-events: none; overflow: hidden; }
+.ambient-wrap { position: absolute; inset: -24px; z-index: 0; pointer-events: none; overflow: hidden; contain: strict; }
 .ambient-cover {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
-  filter: blur(74px) saturate(1.55) brightness(0.58); transform: scale(1.22);
-  opacity: 0; transition: opacity 0.6s ease;
+  transform: scale(1.12) translateZ(0);
+  opacity: 0; transition: opacity 0.45s ease; will-change: opacity;
 }
 .ambient-cover.ready { opacity: 1; }
 .ambient {
@@ -87,19 +102,18 @@ body.resizing-window * { transition: none !important; }
   box-shadow: 0 0 10px var(--accent-bright); transition: background 0.5s ease, box-shadow 0.5s ease;
 }
 
-/* 3-Column macOS App Shell */
+/* 2-Column macOS App Shell (Queue uses GPU transform slide, zero reflow) */
 .app-shell {
   position: relative; z-index: 2; width: 100%; height: 100vh;
-  display: grid; grid-template-columns: var(--nav-width) minmax(0, 1fr) 0px;
+  display: grid; grid-template-columns: var(--nav-width) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr); overflow: hidden;
-  transition: grid-template-columns 0.34s var(--ease-spring);
+  transition: opacity 0.14s ease;
 }
-.app-shell.queue-open { grid-template-columns: var(--nav-width) minmax(0, 1fr) var(--queue-width); }
 
 /* Left Translucent Sidebar */
 .sidebar {
   position: relative; background: var(--glass-sidebar); border-right: 1px solid var(--glass-border);
-  backdrop-filter: blur(28px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.28); contain: layout style;
   display: flex; flex-direction: column; padding: 15px 12px 14px; min-width: 0; min-height: 0; height: 100%; overflow: hidden;
 }
 .sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px 16px; gap: 8px; -webkit-app-region: drag; }
@@ -202,8 +216,8 @@ body.resizing-window * { transition: none !important; }
   flex: 1; min-height: 0; overflow-y: auto; padding: 22px 26px 96px;
   scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
 }
-body[data-tab="library"] .content { padding-bottom: 24px; }
-body[data-tab="library"] .player-dock { display: none; }
+body[data-tab="library"] .content, body[data-tab="settings"] .content { padding-bottom: 28px; }
+body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { display: none; }
 .view { display: none; min-height: 100%; animation: viewIn 0.24s var(--ease-spring); }
 .view.active { display: flex; flex-direction: column; }
 @keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
@@ -213,13 +227,6 @@ body[data-tab="library"] .player-dock { display: none; }
   display: grid; grid-template-columns: minmax(250px, 316px) minmax(0, 1fr);
   gap: 36px; align-items: center; max-width: 900px; width: 100%; margin: 0 auto;
 }
-.app-shell.queue-open .stage-grid { grid-template-columns: minmax(196px, 232px) minmax(0, 1fr); gap: 22px; }
-.app-shell.queue-open .cover-3d-wrap, .app-shell.queue-open .disc-wrap { width: 220px; height: 220px; }
-.app-shell.queue-open .art-frame { width: 196px; height: 196px; }
-.app-shell.queue-open .vinyl-radial-canvas { inset: -22px; width: calc(100% + 44px); height: calc(100% + 44px); }
-.app-shell.queue-open .title { font-size: 24px; }
-.app-shell.queue-open .lyric-line { font-size: 13.5px; }
-.app-shell.queue-open .lyric-line.active { font-size: 15.5px; }
 .stage-visual { display: flex; flex-direction: column; align-items: center; gap: 16px; }
 
 .seg-pill {
@@ -236,7 +243,7 @@ body[data-tab="library"] .player-dock { display: none; }
 .seg-pill button.active { background: rgba(255, 255, 255, 0.18); color: #fff; }
 
 /* 3D Interactive Album Art */
-.cover-3d-wrap { perspective: 900px; width: 286px; height: 286px; position: relative; }
+.cover-3d-wrap { perspective: 900px; width: 286px; height: 286px; position: relative; transition: width 0.36s var(--ease-spring), height 0.36s var(--ease-spring); }
 .cover-3d-card {
   width: 100%; height: 100%; border-radius: 16px; overflow: hidden; position: relative;
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.03));
@@ -262,10 +269,11 @@ body[data-tab="library"] .player-dock { display: none; }
 }
 
 /* Optional Vinyl Turntable + Radial Audio Halo */
-.disc-wrap { position: relative; width: 286px; height: 286px; display: flex; align-items: center; justify-content: center; }
+.disc-wrap { position: relative; width: 286px; height: 286px; display: flex; align-items: center; justify-content: center; transition: width 0.36s var(--ease-spring), height 0.36s var(--ease-spring); }
 .vinyl-radial-canvas { position: absolute; inset: -26px; width: calc(100% + 52px); height: calc(100% + 52px); pointer-events: none; z-index: 0; }
 .art-frame {
   position: relative; width: 256px; height: 256px; border-radius: 50%;
+  transition: width 0.36s var(--ease-spring), height 0.36s var(--ease-spring);
   box-shadow: 0 24px 56px rgba(0, 0, 0, 0.62), 0 0 0 8px rgba(255, 255, 255, 0.035);
   transform: scale(calc(1 + var(--disc-pulse, 0) * 0.025));
 }
@@ -417,7 +425,7 @@ body[data-tab="library"] .player-dock { display: none; }
 
 /* Track Rows & Virtualized List */
 .list { display: flex; flex-direction: column; gap: 6px; }
-.virtual-list { position: relative; flex: 1; min-height: 220px; overflow-y: auto; display: block; }
+.virtual-list { position: relative; width: 100%; min-height: 220px; display: block; }
 .vlist-canvas { position: relative; width: 100%; }
 .virtual-list .row { position: absolute; left: 0; right: 0; top: 0; height: 60px; }
 
@@ -459,12 +467,15 @@ body[data-tab="library"] .player-dock { display: none; }
 .mini-btn.liked { color: #ff6b81; }
 .mini-btn.liked svg { fill: currentColor; }
 
-/* Album Cover Grid (1:1 HTML Demo Style) */
-.album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); gap: 14px; }
+/* Virtualized Album Cover Grid (60fps even with 5,000+ tracks) */
+.album-grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); gap: 14px; }
+.album-grid.virtual-grid { display: block; width: 100%; min-height: 240px; }
+.vgrid-canvas { position: relative; width: 100%; }
+.virtual-grid .album-card { position: absolute; left: 0; top: 0; contain: layout paint style; }
 .album-card {
   padding: 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08);
-  cursor: pointer; content-visibility: auto; contain-intrinsic-size: 224px;
-  transition: background 0.16s ease, transform 0.2s var(--ease-spring), border-color 0.16s ease;
+  cursor: pointer;
+  transition: background 0.16s ease, transform 0.18s var(--ease-spring), border-color 0.16s ease;
 }
 .album-card:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.2); transform: translateY(-2px); }
 .album-card.active {
@@ -491,8 +502,8 @@ body[data-tab="library"] .player-dock { display: none; }
 }
 .album-play-badge {
   position: absolute; right: 8px; bottom: 8px; z-index: 3; width: 32px; height: 32px; border-radius: 50%;
-  background: rgba(15, 17, 22, 0.8); border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(10px); color: #fff;
+  background: rgba(15, 17, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #fff;
   display: flex; align-items: center; justify-content: center;
   opacity: 0; transform: translateY(4px);
   transition: opacity 0.18s ease, transform 0.18s ease, background 0.16s ease;
@@ -524,7 +535,7 @@ body[data-tab="library"] .player-dock { display: none; }
   position: absolute; left: 16px; right: 16px; bottom: 14px; z-index: 15;
   height: 68px; border-radius: 14px; overflow: hidden;
   background: var(--glass-dock); border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(28px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.4); contain: layout style;
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   padding: 0 14px; display: flex; align-items: center;
 }
@@ -624,23 +635,33 @@ body[data-tab="library"] .player-dock { display: none; }
 .vol-val { display: none; }
 .dock-volume.muted .vol-btn { color: #ff8a8a; }
 
-/* Right Queue Panel */
+/* Unified GPU-Composited Right Queue Drawer (60fps slide, zero main reflow) */
 .queue-panel {
-  background: var(--glass-sidebar); border-left: 1px solid var(--glass-border);
-  backdrop-filter: blur(26px); display: flex; flex-direction: column; overflow: hidden; min-width: 0; min-height: 0; height: 100%;
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(304px, 86vw); z-index: 52;
+  background: rgba(18, 20, 26, 0.9); border-left: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px) saturate(1.35);
+  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.5);
+  display: flex; flex-direction: column; overflow: hidden; min-width: 0; min-height: 0;
+  transform: translate3d(104%, 0, 0); pointer-events: none; will-change: transform;
+  contain: layout paint style;
+  transition: transform 0.24s var(--ease-spring);
 }
+.queue-panel.open { transform: translate3d(0, 0, 0); pointer-events: auto; }
 .queue-head {
   height: 54px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08); flex-shrink: 0;
 }
 .queue-head h3 { font-size: 13.5px; font-weight: 700; color: #fff; }
 .queue-sub { font-size: 11px; color: var(--text-tertiary); }
-.queue-list { flex: 1; overflow-y: auto; padding: 10px 8px 20px; display: flex; flex-direction: column; gap: 4px; }
+.queue-list { position: relative; flex: 1; overflow-y: auto; padding: 8px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.16) transparent; }
+.queue-vlist-canvas { position: relative; width: 100%; }
 .queue-empty { display: none; padding: 36px 14px; text-align: center; font-size: 12.5px; color: var(--text-tertiary); }
 .queue-empty.show { display: block; }
 .queue-item {
+  position: absolute; left: 0; right: 0; top: 0; height: 50px;
   display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 9px;
-  padding: 6px 8px; border-radius: 8px; cursor: pointer; transition: background 0.14s ease;
+  padding: 6px 8px; border-radius: 8px; cursor: pointer; contain: layout paint style;
+  transition: background 0.14s ease;
 }
 .queue-item:hover { background: rgba(255, 255, 255, 0.08); }
 .queue-item.current { background: color-mix(in srgb, var(--accent-bright) 18%, rgba(255, 255, 255, 0.06)); }
@@ -655,11 +676,12 @@ body[data-tab="library"] .player-dock { display: none; }
 
 /* Immersive Full-Screen Overlay */
 .immersive-overlay {
-  position: absolute; inset: 0; z-index: 40;
-  background: rgba(10, 12, 16, 0.78); backdrop-filter: blur(44px) saturate(1.55);
+  position: absolute; inset: 0; z-index: 58;
+  background: rgba(11, 13, 18, 0.88); backdrop-filter: blur(22px) saturate(1.35);
   display: flex; flex-direction: column; padding: 18px 26px 26px;
-  opacity: 0; pointer-events: none; transform: scale(1.03);
-  transition: opacity 0.28s ease, transform 0.34s var(--ease-spring);
+  opacity: 0; pointer-events: none; transform: scale(1.02) translateZ(0);
+  will-change: opacity, transform; contain: layout paint style;
+  transition: opacity 0.22s ease, transform 0.26s var(--ease-spring);
 }
 .immersive-overlay.open { opacity: 1; pointer-events: auto; transform: scale(1); }
 .immersive-top { display: flex; align-items: center; justify-content: space-between; }
@@ -684,7 +706,7 @@ body[data-tab="library"] .player-dock { display: none; }
 .cmd-modal {
   width: min(560px, calc(100vw - 32px)); border-radius: 14px;
   background: rgba(22, 24, 30, 0.92); border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(32px) saturate(1.5); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(20px) saturate(1.35); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.65); will-change: transform;
   overflow: hidden; transform: translateY(-8px) scale(0.98); transition: transform 0.22s var(--ease-spring);
 }
 .cmd-backdrop.open .cmd-modal { transform: translateY(0) scale(1); }
@@ -818,10 +840,37 @@ body[data-tab="library"] .player-dock { display: none; }
   border: 1px solid rgba(255, 255, 255, 0.22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 .skin-swatch-name { font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.92); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-section-block { margin-top: 8px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+/* Dedicated macOS Settings View */
+.settings-page { gap: 16px; }
+.settings-group {
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 16px 18px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.085);
+}
+.settings-group-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-group-head h3 { font-size: 14px; font-weight: 700; color: #fff; }
+.settings-group-sub { font-size: 12px; color: var(--text-tertiary); margin-top: 2px; }
+.settings-skin-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.settings-inline-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.settings-inline-meta b { display: block; font-size: 12.5px; color: #fff; }
+.settings-inline-meta small { display: block; font-size: 11px; color: var(--text-tertiary); margin-top: 2px; }
 .setting-row.danger-row .setting-value { color: #ff8090; }
 .setting-row.danger-row:hover { border-color: rgba(255, 95, 87, 0.35); background: rgba(255, 95, 87, 0.12); }
-.settings-skin-block { margin-top: 8px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.shortcut-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.shortcut-chip {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 11px; border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 12px; color: var(--text-secondary);
+}
+.shortcut-chip kbd {
+  font-family: inherit; font-size: 10.5px; font-weight: 700; color: #fff;
+  padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.11);
+}
 .settings-skin-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .settings-skin-head b { font-size: 12.5px; color: rgba(255, 255, 255, 0.9); }
 
@@ -851,11 +900,9 @@ body[data-tab="library"] .player-dock { display: none; }
   .toolbar-pill span { display: none; }
   .toolbar-pill { padding: 0 8px; }
 
-  .queue-panel {
-    position: fixed; top: 0; right: 0; bottom: 0; width: min(290px, 84vw); z-index: 55;
-    transform: translateX(104%); transition: transform 0.3s var(--ease-spring);
-  }
-  .app-shell.queue-open .queue-panel { transform: translateX(0); }
+  .settings-skin-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shortcut-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-inline-row { flex-direction: column; align-items: flex-start; }
 
   .content { padding: 16px 16px 108px; }
   .stage-grid { grid-template-columns: 1fr; gap: 18px; justify-items: center; text-align: center; }

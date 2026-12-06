@@ -134,7 +134,7 @@
               <button id="btnImmersive" class="icon-btn" title="展开沉浸式全屏舞台" aria-label="沉浸式全屏舞台" type="button"><svg><use href="#i-expand" /></svg></button>
               <button id="btnQueue" class="icon-btn" title="待播队列" aria-label="待播队列" aria-expanded="false" type="button"><svg><use href="#i-queue" /></svg></button>
               <button class="icon-btn" data-act="mini" title="专注桌面宠物模式" aria-label="桌面宠物模式" type="button"><svg><use href="#i-robot" /></svg></button>
-              <button id="settingsBtn" class="icon-btn" aria-label="播放设置" aria-controls="settingsMenu" aria-expanded="false" title="播放设置" type="button"><svg><use href="#i-sliders" /></svg></button>
+              <button id="settingsBtn" class="icon-btn" aria-label="设置" title="打开设置页" type="button"><svg><use href="#i-sliders" /></svg></button>
             </div>
           </header>
 
@@ -215,7 +215,7 @@
                 </div>
 
                 <div id="libList" class="list virtual-list"></div>
-                <div id="libGrid" class="album-grid hidden"></div>
+                <div id="libGrid" class="album-grid virtual-grid hidden"></div>
 
                 <div id="libEmpty" class="empty">
                   <div class="empty-art"><svg><use href="#i-folder" /></svg></div>
@@ -269,6 +269,112 @@
                 <div id="onlineList" class="list"></div>
               </div>
             </section>
+
+            <section class="view view-page" data-view="settings">
+              <div class="page-inner settings-page">
+                <div class="page-head">
+                  <h2>设置</h2>
+                  <button id="btnSettingsBack" class="pill-action" type="button">完成</button>
+                </div>
+
+                <div class="settings-group">
+                  <div class="settings-group-head">
+                    <div>
+                      <h3>外观与配色皮肤</h3>
+                      <p id="skinModeSub" class="settings-group-sub">当前：跟随切歌自动换肤</p>
+                    </div>
+                    <button id="btnSettingsSkinAuto" class="skin-auto-btn active" type="button">跟随切歌</button>
+                  </div>
+                  <div id="settingsSkinGrid" class="skin-swatch-grid settings-skin-grid-4"></div>
+                  <div class="settings-inline-row">
+                    <div class="settings-inline-meta">
+                      <b>主舞台默认视觉</b>
+                      <small>切换正在播放页默认呈现 3D 封面或黑胶唱盘</small>
+                    </div>
+                    <div id="settingsVisualSeg" class="seg-pill" role="tablist" aria-label="默认视觉模式">
+                      <button class="active" data-vmode="cover" type="button">3D 封面</button>
+                      <button data-vmode="vinyl" type="button">黑胶唱盘</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-group">
+                  <div class="settings-group-head">
+                    <div>
+                      <h3>曲库管理</h3>
+                      <p class="settings-group-sub">导入本地文件夹或管理现有曲库（也支持直接拖入窗口）</p>
+                    </div>
+                    <span id="libCount" class="count-chip">0 首歌曲</span>
+                  </div>
+                  <div class="settings-list">
+                    <button id="btnAddFolder" class="setting-row" type="button">
+                      <span class="setting-icon"><svg><use href="#i-folder" /></svg></span>
+                      <span><b>导入本地音乐</b><small>选择文件夹扫描全部音频（FLAC / MP3 / WAV / M4A 等）</small></span>
+                      <span class="setting-value">选择目录</span>
+                    </button>
+                    <button id="btnClearLib" class="setting-row danger-row" type="button">
+                      <span class="setting-icon"><svg><use href="#i-trash" /></svg></span>
+                      <span><b>清空资料库</b><small>仅从播放器列表移除，不会删除硬盘上的音频文件</small></span>
+                      <span class="setting-value">清空</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="settings-group">
+                  <div class="settings-group-head">
+                    <div>
+                      <h3>播放与窗口</h3>
+                      <p class="settings-group-sub">播控模式、歌曲定位与桌面宠物联动</p>
+                    </div>
+                  </div>
+                  <div class="settings-inline-row">
+                    <div class="settings-inline-meta">
+                      <b>播放模式</b>
+                      <small id="settingsPlayModeDesc">当前：顺序播放</small>
+                    </div>
+                    <div id="settingsPlayModeSeg" class="seg-pill" role="tablist" aria-label="播放模式">
+                      <button class="active" data-pmode="sequence" type="button">顺序</button>
+                      <button data-pmode="shuffle" type="button">随机</button>
+                      <button data-pmode="one" type="button">单曲循环</button>
+                    </div>
+                  </div>
+                  <div class="settings-list">
+                    <button id="btnShare" class="setting-row" type="button">
+                      <span class="setting-icon"><svg><use href="#i-share" /></svg></span>
+                      <span><b>定位当前歌曲 / 分享</b><small>在资源管理器中定位本地文件，或打开在线试听链接</small></span>
+                      <span class="setting-value">打开</span>
+                    </button>
+                    <button class="setting-row" data-act="compact" type="button">
+                      <span class="setting-icon"><svg><use href="#i-sidebar" /></svg></span>
+                      <span><b>宽屏 / 紧凑迷你窗</b><small>在宽屏桌面与窄幅迷你窗口之间切换</small></span>
+                      <span id="settingsCompactVal" class="setting-value">切换</span>
+                    </button>
+                    <button class="setting-row" data-act="mini" type="button">
+                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
+                      <span><b>桌面宠物 Lumi 模式</b><small>隐藏主窗，让桌面机器人随音乐节拍陪伴听歌</small></span>
+                      <span class="setting-value">进入</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="settings-group">
+                  <div class="settings-group-head">
+                    <div>
+                      <h3>快捷键</h3>
+                      <p class="settings-group-sub">全局与页面内高频控制</p>
+                    </div>
+                  </div>
+                  <div class="shortcut-grid">
+                    <div class="shortcut-chip"><span>全局搜索与命令</span><kbd>Ctrl+K</kbd></div>
+                    <div class="shortcut-chip"><span>播放 / 暂停</span><kbd>Space</kbd></div>
+                    <div class="shortcut-chip"><span>展开 / 收起待播队列</span><kbd>Q</kbd></div>
+                    <div class="shortcut-chip"><span>静音 / 取消静音</span><kbd>M</kbd></div>
+                    <div class="shortcut-chip"><span>喜欢当前歌曲</span><kbd>L</kbd></div>
+                    <div class="shortcut-chip"><span>上一首 / 下一首</span><kbd>P / N</kbd></div>
+                  </div>
+                </div>
+              </div>
+            </section>
           </main>
 
           <footer id="playerDock" class="player-dock" aria-label="播放控制栏">
@@ -319,18 +425,19 @@
           </footer>
         </div>
 
-        <aside id="queuePanel" class="queue-panel" aria-label="待播队列" aria-hidden="true">
-          <div class="queue-head">
-            <div>
-              <h3>待播队列</h3>
-              <span id="queueCount" class="queue-sub">0 首</span>
-            </div>
-            <button id="btnQueueClose" class="icon-btn" title="收起队列" aria-label="收起队列" type="button"><svg><use href="#i-close" /></svg></button>
-          </div>
-          <div id="queueList" class="queue-list"></div>
-          <div id="queueEmpty" class="queue-empty">队列里还没有歌曲</div>
-        </aside>
       </div>
+
+      <aside id="queuePanel" class="queue-panel" role="dialog" aria-label="待播队列" aria-hidden="true">
+        <div class="queue-head">
+          <div>
+            <h3>待播队列</h3>
+            <span id="queueCount" class="queue-sub">0 首</span>
+          </div>
+          <button id="btnQueueClose" class="icon-btn" title="收起队列" aria-label="收起队列" type="button"><svg><use href="#i-close" /></svg></button>
+        </div>
+        <div id="queueList" class="queue-list virtual-queue"></div>
+        <div id="queueEmpty" class="queue-empty">队列里还没有歌曲</div>
+      </aside>
 
       <div id="immersiveOverlay" class="immersive-overlay" aria-hidden="true">
         <div class="immersive-top">
@@ -373,66 +480,6 @@
       </div>
 
       <button id="menuScrim" class="menu-scrim" aria-label="关闭浮层"></button>
-
-      <aside id="settingsMenu" class="drawer drawer-right" role="dialog" aria-modal="true" aria-label="播放设置" aria-hidden="true">
-        <div class="drawer-head">
-          <span>播放设置</span>
-          <button class="icon-btn" data-close-menu aria-label="关闭设置" type="button"><svg><use href="#i-close" /></svg></button>
-        </div>
-        <div class="drawer-resize drawer-resize-right" data-resize-drawer="settings" title="拖动调整面板宽度" aria-hidden="true"></div>
-        <div class="settings-list">
-          <button id="btnShuffle" class="setting-row" type="button">
-            <span class="setting-icon"><svg><use href="#i-shuffle" /></svg></span>
-            <span><b>随机播放</b><small>打乱当前播放队列</small></span>
-            <span class="switch" aria-hidden="true"></span>
-          </button>
-          <button id="btnRepeat" class="setting-row" type="button">
-            <span class="setting-icon"><svg><use href="#i-sequence" /></svg></span>
-            <span><b>播放模式</b><small>当前：顺序播放</small></span>
-            <span class="setting-value">顺序</span>
-          </button>
-          <button id="btnShare" class="setting-row" type="button">
-            <span class="setting-icon"><svg><use href="#i-share" /></svg></span>
-            <span><b>分享歌曲</b><small>打开链接或在文件夹中显示</small></span>
-            <span class="setting-value">打开</span>
-          </button>
-          <button class="setting-row" data-act="compact" type="button">
-            <span class="setting-icon"><svg><use href="#i-sidebar" /></svg></span>
-            <span><b>宽屏 / 迷你窗</b><small>在桌面宽屏与紧凑窗间切换</small></span>
-            <span class="setting-value">切换</span>
-          </button>
-          <button class="setting-row" data-act="mini" type="button">
-            <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
-            <span><b>桌面宠物 Lumi</b><small>隐藏主窗，让机器人陪你听歌</small></span>
-            <span class="setting-value">进入</span>
-          </button>
-          <div class="settings-section-block">
-            <div class="settings-skin-head">
-              <b>曲库管理</b>
-              <span id="libCount" class="count-chip">0 首歌曲</span>
-            </div>
-            <div class="settings-list">
-              <button id="btnAddFolder" class="setting-row" type="button">
-                <span class="setting-icon"><svg><use href="#i-folder" /></svg></span>
-                <span><b>导入本地音乐</b><small>选择文件夹导入，也可直接拖入音频</small></span>
-                <span class="setting-value">导入</span>
-              </button>
-              <button id="btnClearLib" class="setting-row danger-row" type="button">
-                <span class="setting-icon"><svg><use href="#i-trash" /></svg></span>
-                <span><b>清空资料库</b><small>仅移除列表，不删除硬盘文件</small></span>
-                <span class="setting-value">清空</span>
-              </button>
-            </div>
-          </div>
-          <div class="settings-skin-block">
-            <div class="settings-skin-head">
-              <b>配色皮肤（8 套精选）</b>
-              <button id="btnSettingsSkinAuto" class="skin-auto-btn active" type="button">跟随切歌</button>
-            </div>
-            <div id="settingsSkinGrid" class="skin-swatch-grid compact"></div>
-          </div>
-        </div>
-      </aside>
 
       <dialog id="confirmModal" class="confirm-modal" role="alertdialog" aria-labelledby="confirmTitle" aria-describedby="confirmDesc">
         <div class="confirm-card">

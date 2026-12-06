@@ -52,6 +52,7 @@ let quiting = false;
 let doubleClickDelay = 500;
 let windowResize = null;
 let windowDrag = null;
+let windowMorph = null;
 let lastWideBounds = null;
 
 function repairStoredTrackText() {
@@ -247,6 +248,7 @@ const RESIZE_DIRECTIONS = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']);
 function startWindowResize(direction) {
   if (!mainWindow || mainWindow.isDestroyed() || isMini) return;
   if (!RESIZE_DIRECTIONS.has(direction)) return;
+  stopWindowMorph();
   stopWindowResize();
 
   if (mainWindow.isMaximized()) mainWindow.unmaximize();
@@ -316,6 +318,7 @@ function stopWindowResize() {
 // 鼠标坐标驱动窗口移动，拖动时不会受渲染进程鼠标事件边界影响。
 function startWindowDrag() {
   if (!mainWindow || mainWindow.isDestroyed() || isMini) return;
+  stopWindowMorph();
   stopWindowDrag();
   if (mainWindow.isMaximized()) return;
   const startCursor = screen.getCursorScreenPoint();
@@ -372,7 +375,72 @@ function stopWindowDrag() {
   }
 }
 
+function easeSpringBezier(t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  // Exact cubic-bezier(0.22, 1, 0.36, 1) matching CSS --ease-spring
+  let u = t;
+  for (let i = 0; i < 5; i++) {
+    const inv = 1 - u;
+    const x = 3 * inv * inv * u * 0.22 + 3 * inv * u * u * 0.36 + u * u * u;
+    const dx = 3 * inv * inv * 0.22 + 6 * inv * u * 0.14 + 3 * u * u * 0.64;
+    if (Math.abs(dx) < 1e-5) break;
+    u = Math.max(0, Math.min(1, u - (x - t) / dx));
+  }
+  const inv = 1 - u;
+  return 1 - inv * inv * inv;
+}
+
+function stopWindowMorph() {
+  if (!windowMorph) return;
+  clearInterval(windowMorph.timer);
+  const done = windowMorph.resolve;
+  const result = { compact: windowMorph.toCompact, bounds: mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : windowMorph.to };
+  windowMorph = null;
+  if (done) done(result);
+}
+
+function animateWindowBounds(from, to, toCompact, durationMs = 380) {
+  stopWindowMorph();
+  if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve({ compact: toCompact, bounds: to });
+  const fromCx = from.x + from.width / 2;
+  const toCx = to.x + to.width / 2;
+  const startAt = Date.now();
+  let lastKey = '';
+
+  return new Promise((resolve) => {
+    const step = () => {
+      if (!mainWindow || mainWindow.isDestroyed() || isMini) {
+        stopWindowMorph();
+        return;
+      }
+      const raw = Math.min(1, (Date.now() - startAt) / durationMs);
+      const e = easeSpringBezier(raw);
+      const width = raw >= 1 ? to.width : Math.max(RESIZE_MIN.width, Math.round(from.width + (to.width - from.width) * e));
+      const height = raw >= 1 ? to.height : Math.max(RESIZE_MIN.height, Math.round(from.height + (to.height - from.height) * e));
+      const cx = fromCx + (toCx - fromCx) * e;
+      const x = raw >= 1 ? to.x : Math.round(cx - width / 2);
+      const y = raw >= 1 ? to.y : Math.round(from.y + (to.y - from.y) * e);
+      const key = x + ',' + y + ',' + width + ',' + height;
+      if (key !== lastKey) {
+        lastKey = key;
+        mainWindow.setBounds({ x, y, width, height }, false);
+      }
+      if (raw >= 1) {
+        clearInterval(windowMorph.timer);
+        windowMorph = null;
+        store.setDeferred('windowBounds', to);
+        resolve({ compact: toCompact, bounds: to });
+      }
+    };
+
+    windowMorph = { to, toCompact, resolve, timer: setInterval(step, 12) };
+    step();
+  });
+}
+
 function hideMainToTray() {
+  stopWindowMorph();
   stopWindowResize();
   stopWindowDrag();
   ensurePet();
@@ -448,11 +516,11 @@ function createMainWindow() {
   });
 
   mainWindow.on('resize', () => {
-    if (mainWindow && !isMini && !windowResize) store.setDeferred('windowBounds', mainWindow.getBounds());
+    if (mainWindow && !isMini && !windowResize && !windowMorph) store.setDeferred('windowBounds', mainWindow.getBounds());
   });
   mainWindow.on('move', () => {
     // move 在高 DPI 拖动时会连续触发几十次，落盘必须防抖，否则每次都要同步写整份 JSON。
-    if (mainWindow && !isMini && !windowDrag) store.setDeferred('windowBounds', mainWindow.getBounds());
+    if (mainWindow && !isMini && !windowDrag && !windowMorph) store.setDeferred('windowBounds', mainWindow.getBounds());
   });
 
   mainWindow.on('focus', () => {
@@ -469,6 +537,7 @@ function createMainWindow() {
   });
 
   mainWindow.on('closed', () => {
+    stopWindowMorph();
     stopWindowResize();
     mainWindow = null;
   });
@@ -854,34 +923,30 @@ function setupIpc() {
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     else mainWindow.maximize();
   });
-  ipcMain.handle('win:toggle-compact', () => {
-    if (!mainWindow || mainWindow.isDestroyed() || isMini) return false;
+  ipcMain.handle('win:toggle-compact', async () => {
+    if (!mainWindow || mainWindow.isDestroyed() || isMini) return { compact: false };
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     const cur = mainWindow.getBounds();
-    const isCompact = cur.width < 720;
-    if (!isCompact) {
-      lastWideBounds = cur;
+    const wantCompact = windowMorph ? !windowMorph.toCompact : cur.width >= 720;
+    if (wantCompact) {
+      if (!windowMorph && cur.width >= 720) lastWideBounds = cur;
       const next = clampBoundsToWorkArea({
         x: cur.x + Math.round((cur.width - COMPACT_SIZE.width) / 2),
         y: cur.y,
         width: COMPACT_SIZE.width,
-        height: Math.min(cur.height, COMPACT_SIZE.height),
+        height: Math.max(RESIZE_MIN.height, Math.min(cur.height, COMPACT_SIZE.height)),
       });
-      mainWindow.setBounds(next, true);
-      store.setDeferred('windowBounds', next);
-      return true;
+      return animateWindowBounds(cur, next, true, 380);
     }
-    const targetW = lastWideBounds ? lastWideBounds.width : PLAYER_SIZE.width;
-    const targetH = lastWideBounds ? lastWideBounds.height : PLAYER_SIZE.height;
+    const targetW = lastWideBounds ? Math.max(820, lastWideBounds.width) : PLAYER_SIZE.width;
+    const targetH = lastWideBounds ? Math.max(620, lastWideBounds.height) : PLAYER_SIZE.height;
     const next = clampBoundsToWorkArea({
       x: lastWideBounds ? lastWideBounds.x : cur.x - Math.round((targetW - cur.width) / 2),
       y: lastWideBounds ? lastWideBounds.y : cur.y,
       width: targetW,
       height: targetH,
     });
-    mainWindow.setBounds(next, true);
-    store.setDeferred('windowBounds', next);
-    return false;
+    return animateWindowBounds(cur, next, false, 380);
   });
   ipcMain.on('win:resize-start', (_e, direction) => startWindowResize(direction));
   ipcMain.on('win:resize-end', () => stopWindowResize());

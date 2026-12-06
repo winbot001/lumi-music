@@ -32,6 +32,12 @@
 - **第 2 轮**：对齐侧栏与主舞台底色消除色差；隐藏资料库页底部播放条与多余搜索/导入按钮；将调色板、导入与清空全部收入设置抽屉；黑胶外圈频波几何参数对齐演示（340×340、`baseR=132`、`2.4px` 圆头纤细射线）。
 - **第 3 轮**：解决真实高响度音频播放时外圈射线几乎等长的问题，重构频谱动态底噪扣除、无重叠分箱与波峰波谷对比度拉伸算法。
 
+### 4. 全系统性能优化、独立设置页与 Windows 弹簧切窗
+- **长列表全链路虚拟化**（[renderer/app.js](../renderer/app.js)、[renderer/styles.css](../renderer/styles.css)）：针对 1,100+ 首真实曲库，将资料库专辑封面墙（`#libGrid`）、资料库高密度列表（`#libList`）与右侧待播队列（`#queueList`）全部升级为视口虚拟滚动，仅挂载约 20~35 个可见节点；队列关闭时不重建 DOM，切歌仅原地同步可见项高亮。
+- **GPU 与帧预算减负**：`setAmbientCover()` 改为 `180×120` 离屏 Canvas 预模糊 + 32 项 LRU 缓存，移除全窗实时 `filter: blur(74px)` 与卡片徽章 `backdrop-filter`；频谱循环加入 `isVisualizerVisible()` 门控，切离正在播放页且非沉浸模式或窗口变形期间自动停帧。
+- **独立完整设置页**（[renderer/index.html](../renderer/index.html)）：用全页 macOS 风格设置视图取代局促的 288px 右侧抽屉，集中收纳 8 套配色皮肤（4×2 网格 + 跟随切歌）、主舞台默认视觉、导入/清空曲库、播放模式、定位/分享歌曲、宽屏/迷你窗切换、桌面宠物入口与快捷键速查；左侧栏保持原始 4 项零重复，统一由顶栏右上角设置图标进入、点击「完成」或再点图标返回。
+- **待播队列与宽屏/迷你窗弹簧过渡统一**（[main.js](../main.js)、[renderer/styles.css](../renderer/styles.css)、[renderer/app.js](../renderer/app.js)）：待播队列在宽屏与迷你窗统一为右侧 GPU `translate3d` 滑出浮层 + 遮罩，不再挤压主舞台；主进程 `win:toggle-compact` 实现 `380ms` 精确 `cubic-bezier(0.22, 1, 0.36, 1)` 中心锚定弹簧窗口变形，与渲染层侧栏收起/滑入、封面尺寸弹簧缩放协同，还原 HTML 演示的聚拢与展开手感。
+
 ---
 
 ## 二、踩坑记录与根因复盘
@@ -83,6 +89,24 @@
 - **原则**：高频核心动作（播放、切歌、搜曲 `Ctrl+K`、切视图、切黑胶）保留在主视线内；低频管理操作（导入曲库、清空曲库、手动选 8 色皮肤）统一收纳在设置抽屉；资料库页隐藏底部播放条，把空间完全让给专辑封面墙。
 
 ---
+
+### 坑 8：千首曲库下 DOM 爆炸、全屏实时高斯模糊与交互状态割裂
+- **现象**：导入 1,100+ 首本地曲库后，展开待播队列、切换资料库封面墙、切歌或切换宽屏/迷你窗时出现明显掉帧和卡顿；同时宽屏下待播队列挤压主舞台、窄窗下改为浮层，设置面板仅藏在右上角小图标的 288px 抽屉里，交互口径不统一。
+- **根因**：
+  1. `renderQueuePanel()` 与 `renderLibraryGrid()` 每次全量重建 1,100+ 条 DOM（超过 1.3 万个节点），且 `syncActiveRows()` 在队列关闭时也无条件重建整份队列；`#libList` 嵌套在 `min-height: 100%` 的 `.view` 中导致虚拟列表容器被撑高而失效。
+  2. 全窗 `.ambient-cover` 实时 `filter: blur(74px)`、`.app-shell` 的 `transition: grid-template-columns` 以及卡片上大量 `backdrop-filter` 叠加，导致每次抽屉滑出或切窗触发全屏回流与重绘。
+  3. 切到资料库/设置页后，隐藏的频谱 Canvas 仍在 60fps 持续做 FFT 采样和重绘。
+- **解决**：
+  - **全链路虚拟化**：资料库封面墙（`#libGrid`）、资料库曲目表（`#libList`，统一由 `.content` 驱动视口）与待播队列（`#queueList`）全部改为视口虚拟滚动，仅挂载约 20~35 个可见节点；队列收起时不构建 DOM，切歌时仅原地更新可见项的 `.current` 状态。
+  - **渲染减负**：`setAmbientCover()` 改为 180×120 离屏 Canvas 预模糊并 LRU 缓存（最多 32 项），移除全窗实时 `filter: blur(74px)` 与卡片 `backdrop-filter`；频谱循环增加 `isVisualizerVisible()` 门控，切离正在播放页且非沉浸模式时自动停帧。
+  - **交互与设置页统一**：待播队列统一为宽屏/迷你窗一致的 GPU `translate3d` 右侧滑出层（零主舞台挤压回流）；将原先局促的 288px 设置抽屉升级为独立全页 **设置视图**，左侧栏维持原始 4 项不重复，由右上角设置图标一键切入（页内提供「完成」返回），集中收纳 8 套配色皮肤、默认舞台视觉、导入/清空曲库、播控模式、窗口/桌宠切换与快捷键速查。
+
+### 坑 9：Windows 下 Electron `setBounds(bounds, true)` 忽略动画参数导致切窗无过渡
+- **现象**：点击切换宽屏 / 紧凑迷你窗时，窗口直接一帧跳变，缺少 HTML 演示中如弹簧般自然聚拢与展开的中间过渡。
+- **根因**：Electron 的 `BrowserWindow.setBounds(bounds, animate)` 第二个参数 `animate` 仅在 macOS 原生生效，Windows 下会被完全忽略；而若简单轮询 `getBounds()` 累加修改坐标，又会在 Windows 125%/150% DPI 下引发像素漂移，且中间每帧若触发虚拟列表重排与频谱重绘会造成严重掉帧。
+- **解决**：
+  1. 在 [main.js](../main.js) 实现 `easeSpringBezier(t)`（5 轮牛顿迭代精确求解 `cubic-bezier(0.22, 1, 0.36, 1)`，与 CSS `--ease-spring` 一致）和 `animateWindowBounds()`（`380ms`、`12ms` 节拍、以窗口水平中心 `cx` 为锚点对称聚拢/展开）。每帧严格基于起止坐标 `(from, to)` 计算整数边界并跳过重复帧，彻底杜绝高 DPI 滚雪球漂移；动画期间屏蔽 `resize`/`move` 落盘，快速连点支持中途丝滑反向。
+  2. 在 [renderer/app.js](../renderer/app.js) 与 [renderer/styles.css](../renderer/styles.css) 联动 `morph-to-compact` / `morph-to-wide` 状态：窗口聚拢时侧栏同步收缩淡出、展开时侧栏弹簧滑入，封面与黑胶盘同步尺寸过渡，同时在 `isMorphing` 期间暂停频谱 rAF 与 `ResizeObserver` 虚拟网格重排，落位瞬间统一刷新，兼顾丝滑与零卡顿。
 
 ## 三、标准验证命令
 
