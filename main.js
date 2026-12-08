@@ -27,6 +27,7 @@ const { repairText, repairTrack } = require('./lib/text-repair');
 const petPhysics = require('./lib/pet-physics');
 const online = require('./lib/online');
 const systemShell = require('./lib/system-shell');
+const focus = require('./lib/focus');
 
 const ROOT = __dirname;
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.aiff', '.aif']);
@@ -70,6 +71,14 @@ let windowResize = null;
 let windowDrag = null;
 let windowMorph = null;
 let lastWideBounds = null;
+
+// ---------------------------------------------------------------- focus state
+let focusTimer = null;
+let focusStore = null;
+let focusTicker = null;
+let focusTicksSincePersist = 0;
+let focusMuteApplied = false;
+let focusRestoreInfo = { restored: false, expired: false, expiredPhase: '', noticed: false };
 
 function repairStoredTrackText() {
   const patch = {};
@@ -522,6 +531,8 @@ function createMainWindow() {
     // 首次加载后把常驻状态推给设置页，避免渲染进程轮询。
     broadcastSystemStatus();
     broadcastPetSettings();
+    broadcastFocusState('init');
+    notifyFocusRestore();
   });
   mainWindow.once('ready-to-show', () => {
     if (!IS_SNAPSHOT && !IS_PET_PREVIEW) {
@@ -617,6 +628,8 @@ function createPetWindow() {
   petWindow.webContents.on('did-finish-load', () => {
     syncPet();
     broadcastPetSettings();
+    // 桌宠可能比播放器晚加载：补发当前专注快照，恢复中的专注不会漏表演。
+    broadcastFocusState('init');
     try {
       petWindow.setIgnoreMouseEvents(true, { forward: true });
     } catch {
@@ -826,6 +839,7 @@ function systemStatus() {
       : false,
     notificationKinds: Object.keys(systemShell.NOTIFICATION_KINDS),
     tray: { items: trayMenuItems.map((item) => ({ ...item })) },
+    focus: focusStatus(),
   };
 }
 
@@ -959,6 +973,237 @@ function presentNotification({ kind = 'system', title = 'Lumi Music', body = '' 
 function trackNotificationKey(state) {
   if (!state || !state.hasTrack) return '';
   return `${state.title || ''}\u0000${state.artist || ''}`;
+}
+
+// ---------------------------------------------------------------- focus / pomodoro
+
+// Phase 5：主进程持有唯一计时器。只有 focusing / breaking 才存在 1s 定时器，
+// idle / paused / completed 全部零空转，守住空闲 CPU 红线。
+function formatFocusRemaining(ms) {
+  const total = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return minutes + ':' + String(seconds).padStart(2, '0');
+}
+
+function focusStatus() {
+  if (!focusTimer) return null;
+  const snapshot = focusTimer.getSnapshot();
+  return {
+    ...snapshot,
+    timerActive: !!focusTicker,
+    restored: !!focusRestoreInfo.restored,
+    restoreExpired: !!focusRestoreInfo.expired,
+    restorePhase: focusRestoreInfo.expiredPhase || '',
+    // 与真实托盘共用同一份菜单构造，便于无托盘环境做验收。
+    trayItems: focusTrayItems().map((item) => ({
+      label: String(item.label || ''),
+      enabled: item.enabled !== false,
+    })),
+  };
+}
+
+function focusStatePayload(event) {
+  const snapshot = focusStatus();
+  if (!snapshot) return null;
+  return { ...snapshot, event: event || '', now: Date.now() };
+}
+
+function sendFocusStateTo(win, event) {
+  if (!win || win.isDestroyed()) return;
+  const payload = focusStatePayload(event);
+  if (!payload) return;
+  try {
+    win.webContents.send('focus:state', payload);
+  } catch {
+    /* 窗口可能仍在加载 */
+  }
+}
+
+// 托盘 / 播放器 / 桌宠共用同一份精简快照；每次广播都顺带刷新托盘剩余分秒。
+function broadcastFocusState(event) {
+  sendFocusStateTo(mainWindow, event);
+  sendFocusStateTo(petWindow, event);
+  refreshTrayMenu();
+  return focusStatePayload(event);
+}
+
+function persistFocus(force = false) {
+  if (!focusStore || !focusTimer) return false;
+  if (!force && focusTicksSincePersist < 15) return false;
+  focusTicksSincePersist = 0;
+  try {
+    focusStore.save(focusTimer.serialize());
+    return true;
+  } catch (err) {
+    console.warn('[focus] persist failed:', err && err.message ? err.message : err);
+    return false;
+  }
+}
+
+function syncFocusTicker() {
+  const running = !!focusTimer && focusTimer.isRunning();
+  if (running && !focusTicker) {
+    focusTicker = setInterval(focusTick, 1000);
+  } else if (!running && focusTicker) {
+    clearInterval(focusTicker);
+    focusTicker = null;
+  }
+}
+
+function restoreFocusMute() {
+  if (!focusMuteApplied) return;
+  focusMuteApplied = false;
+  if (lastPlayerState && lastPlayerState.muted) runPlayerCommand('mute-toggle');
+}
+
+function onFocusSessionComplete() {
+  const snapshot = focusTimer ? focusTimer.getSnapshot() : null;
+  if (!snapshot) return;
+  // 专注期间自动静音过的话，结束时要恢复；用户自己解除静音则不再反向操作。
+  restoreFocusMute();
+  const config = focusTimer.getConfig();
+  if (config.notifyOnComplete) {
+    presentNotification({
+      kind: 'focus',
+      title: '番茄钟完成',
+      body:
+        '完成第 ' +
+        snapshot.completedCount +
+        ' 轮专注，' +
+        (config.breakMinutes > 0 ? '休息 ' + config.breakMinutes + ' 分钟。' : '起来走两步。'),
+    });
+  }
+}
+
+function focusTick() {
+  if (!focusTimer) return;
+  const result = focusTimer.tick(Date.now());
+  let event = '';
+  let completed = false;
+  for (const item of result.events) {
+    if (!item || !item.type) continue;
+    if (item.type === 'last5') event = 'last5';
+    if (item.type === 'focus-complete') {
+      event = 'complete';
+      completed = true;
+    }
+    if (item.type === 'break-complete' && !event) event = 'break-complete';
+  }
+  if (completed) onFocusSessionComplete();
+  focusTicksSincePersist += 1;
+  if (result.events.length || focusTicksSincePersist >= 15) persistFocus(true);
+  syncFocusTicker();
+  broadcastFocusState(event);
+}
+
+function applyFocusMute() {
+  if (!focusTimer) return;
+  const config = focusTimer.getConfig();
+  if (!config.muteDuringFocus || !lastPlayerState || lastPlayerState.muted || focusMuteApplied) return;
+  focusMuteApplied = true;
+  runPlayerCommand('mute-toggle');
+}
+
+function startFocus(payload) {
+  if (!focusTimer) return null;
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const now = Date.now();
+  const isBreak = data.break === true || data.mode === 'break';
+  const event = isBreak ? 'break-start' : 'start';
+  if (isBreak) {
+    // 专注中直接切到休息（rest_hint）也要把自动静音恢复掉。
+    restoreFocusMute();
+    focusTimer.startBreak({ minutes: data.minutes, durationMs: data.durationMs, now });
+  } else {
+    focusTimer.start({ minutes: data.minutes, durationMs: data.durationMs, now });
+    focusRestoreInfo = { ...focusRestoreInfo, expired: false };
+    applyFocusMute();
+  }
+  persistFocus(true);
+  syncFocusTicker();
+  return broadcastFocusState(event);
+}
+
+function pauseFocus() {
+  if (!focusTimer) return null;
+  focusTimer.pause(Date.now());
+  persistFocus(true);
+  syncFocusTicker();
+  return broadcastFocusState('pause');
+}
+
+function resumeFocus() {
+  if (!focusTimer) return null;
+  focusTimer.resume(Date.now());
+  applyFocusMute();
+  persistFocus(true);
+  syncFocusTicker();
+  return broadcastFocusState('resume');
+}
+
+function stopFocus() {
+  if (!focusTimer) return null;
+  focusTimer.stop(Date.now());
+  restoreFocusMute();
+  persistFocus(true);
+  syncFocusTicker();
+  return broadcastFocusState('stop');
+}
+
+function updateFocusConfig(patch) {
+  if (!focusTimer) return null;
+  focusTimer.setConfig(patch && typeof patch === 'object' ? patch : {});
+  persistFocus(true);
+  return broadcastFocusState('config');
+}
+
+function notifyFocusRestore() {
+  if (!focusTimer || !focusRestoreInfo.expired || focusRestoreInfo.noticed) return;
+  focusRestoreInfo.noticed = true;
+  if (!focusTimer.getConfig().notifyOnComplete) return;
+  presentNotification({
+    kind: 'focus',
+    title: '上次专注已到期',
+    body: '退出前的专注计时已经结束，已为你结算为完成一轮。',
+  });
+}
+
+// 托盘插槽：Phase 4 预留的「开始 / 暂停 / 结束番茄钟」位置。
+function focusTrayItems() {
+  if (!focusTimer) return [];
+  const snapshot = focusTimer.getSnapshot();
+  const config = snapshot.config;
+  let primary;
+  if (snapshot.phase === focus.PHASES.FOCUSING) {
+    primary = {
+      label: `暂停专注 · 剩余 ${formatFocusRemaining(snapshot.remainingMs)}`,
+      click: () => pauseFocus(),
+    };
+  } else if (snapshot.phase === focus.PHASES.PAUSED) {
+    primary = {
+      label: `继续专注 · 剩余 ${formatFocusRemaining(snapshot.remainingMs)}`,
+      click: () => resumeFocus(),
+    };
+  } else if (snapshot.phase === focus.PHASES.BREAKING) {
+    primary = {
+      label: `休息中 · 剩余 ${formatFocusRemaining(snapshot.remainingMs)}`,
+      enabled: false,
+    };
+  } else {
+    primary = {
+      label: `开始专注 (${config.focusMinutes}m)`,
+      click: () => startFocus({ minutes: config.focusMinutes }),
+    };
+  }
+  const items = [primary];
+  if (focusTimer.isEngaged()) {
+    items.push({
+      label: snapshot.phase === focus.PHASES.BREAKING ? '结束休息' : '结束专注',
+      click: () => stopFocus(),
+    });
+  }
+  return items;
 }
 
 // ---------------------------------------------------------------- pet glide
@@ -1098,8 +1343,9 @@ function refreshTrayMenu() {
       click: (item) => updateSettings({ autoLaunch: !!item.checked }),
     },
     { type: 'separator' },
-    // Phase 5 番茄钟预留插槽：在此插入「开始专注 / 暂停专注 / 今日番茄统计」等菜单项，
-    // 复用 updateSettings 与 system:status 广播即可保持勾选态实时同步。
+    // Phase 5 番茄钟：复用 Phase 4 预留插槽，专注中显示剩余分秒。
+    ...focusTrayItems(),
+    { type: 'separator' },
     {
       label: '退出 Lumi Music',
       click: () => {
@@ -1118,7 +1364,13 @@ function refreshTrayMenu() {
   lastTraySignature = signature;
   try {
     tray.setContextMenu(Menu.buildFromTemplate(template));
-    tray.setToolTip(lastPlayerState && lastPlayerState.hasTrack ? `Lumi Music · ${summary}` : 'Lumi Music');
+    const focusTip =
+      focusTimer && focusTimer.isRunning()
+        ? ` · 专注剩余 ${formatFocusRemaining(focusTimer.getSnapshot().remainingMs)}`
+        : '';
+    tray.setToolTip(
+      (lastPlayerState && lastPlayerState.hasTrack ? `Lumi Music · ${summary}` : 'Lumi Music') + focusTip
+    );
   } catch (err) {
     // 托盘在部分远程/无 shell 会话中不可用；记录后继续，不影响快捷键与播放。
     console.warn('[tray] menu update failed:', err && err.message ? err.message : err);
@@ -1162,6 +1414,14 @@ function setupIpc() {
       body: data.body,
     });
   });
+
+  // ---------------------------------------------------------------- focus IPC
+  ipcMain.handle('focus:get', () => focusStatus());
+  ipcMain.handle('focus:start', (_e, payload) => startFocus(payload));
+  ipcMain.handle('focus:pause', () => pauseFocus());
+  ipcMain.handle('focus:resume', () => resumeFocus());
+  ipcMain.handle('focus:stop', () => stopFocus());
+  ipcMain.handle('focus:update-config', (_e, patch) => updateFocusConfig(patch));
 
   ipcMain.handle('library:pick-files', async () => {
     const res = await dialog.showOpenDialog(mainWindow, {
@@ -1497,6 +1757,22 @@ if (!gotLock) {
     settings = systemShell.normalizeSettings(store.get('settings'));
     if (!systemShell.settingsEqual(store.get('settings'), settings)) store.set('settings', settings);
 
+    // Phase 5：番茄钟状态独立落在 userData/focus-state.json；断电后在这里续跑或结算。
+    focusStore = new focus.FocusStore(dir);
+    focusTimer = focus.createFocusTimer();
+    const persistedFocus = focusStore.read();
+    if (persistedFocus) {
+      const restored = focusTimer.restore(persistedFocus, Date.now());
+      focusRestoreInfo = {
+        restored: true,
+        expired: !!restored.expired,
+        expiredPhase: restored.expiredPhase || '',
+        noticed: false,
+      };
+    }
+    focusStore.save(focusTimer.serialize());
+    syncFocusTicker();
+
     registerProtocol();
     setupIpc();
     createMainWindow();
@@ -1547,6 +1823,18 @@ if (!gotLock) {
     stopWindowDrag();
     stopCursorTracking();
     stopPetGlide();
+    if (focusTicker) {
+      clearInterval(focusTicker);
+      focusTicker = null;
+    }
+    // 退出前补写一次专注快照，重启后按 endAt 无缝续跑或结算完成。
+    if (focusStore && focusTimer) {
+      try {
+        focusStore.save(focusTimer.serialize());
+      } catch {
+        /* 退出路径不能因为持久化失败而卡住 */
+      }
+    }
     // 位置类改动是防抖落盘的，退出前补写一次，避免丢掉最后一次拖动。
     if (store) store.flushNow();
   });

@@ -439,6 +439,8 @@
   function goToSleep() {
     // 预览调试栏里始终保持清醒，避免调姿态时宠物正好睡过去。
     if (isPreview) return;
+    // Phase 5：专注流程中保持清醒，否则面罩专注环与庆祝都会被 sleep 样式压掉。
+    if (typeof p5 !== 'undefined' && focusHoldsPetAwake()) return;
     if (state.playing) return;
     state.awake = false;
     state.hovering = false;
@@ -531,6 +533,8 @@
 
   function scheduleSleepCheck(delay = SLEEP_DELAY) {
     if (isPreview) return;
+    // 专注期间不进入睡眠倒计时；流程结束后再按正常规则重新计时。
+    if (typeof p5 !== 'undefined' && focusHoldsPetAwake()) return;
     // Only a fresh interaction may restart the countdown. Unrelated pointer
     // movement elsewhere must not keep postponing bedtime forever.
     if (state.playing || state.dragging || sleepTimer) return;
@@ -1291,12 +1295,22 @@
       } catch {
         /* preload missing */
       }
-      window.lumiBubble?.show?.({
-        id: 'rest_ack',
-        scene: 'long_listen',
-        text: '好，五分钟。歌替你按下了。',
-        mood: 'idle',
-      });
+      // Phase 5：长听提醒的「歇 5 分钟」直接启动一轮 5 分钟休息计时。
+      try {
+        window.lumi.focusStart?.({ break: true, minutes: 5 });
+      } catch {
+        /* focus bridge missing: 仍然保留暂停 + 气泡确认 */
+      }
+      // 暂停命令会让播放器立刻回推一次 playing=false 状态，onState 在没有
+      // 曲目时会调用 hideTrackBubble；延后一拍再显示确认气泡，避免刚弹出就被吞掉。
+      schedule(() => {
+        window.lumiBubble?.show?.({
+          id: 'rest_ack',
+          scene: 'long_listen',
+          text: '好，五分钟。歌替你按下了，休息计时开始。',
+          mood: 'idle',
+        });
+      }, 180);
     } else if (id === 'ack') {
       window.lumiBubble?.show?.({
         id: 'ack',
@@ -1306,6 +1320,175 @@
       });
     }
   });
+
+  // ------------------------------------------------------------- Phase 5 · focus performance
+  //
+  // 只消费 main 广播的 focus:state，不改 pet-lines.js / pet-speech.js 内核：
+  //  - focusing : focus_quiet + auto 面罩 ring + 主动台词静默 + focus_start 开场
+  //  - last5    : 环轻闪 + 微抬头，一次，不弹窗
+  //  - complete : 解除静默 + proud_encore + star 粒子 + focus_done 气泡，随后恢复
+  //  - pause/stop/resume/restore : 平滑恢复姿态与主动台词通道
+
+  const p5 = {
+    phase: 'idle',
+    suppressFocus: false,
+    suppressDnd: false,
+    last5Handled: false,
+    celebrated: false,
+    restoreTimer: 0,
+    session: 0,
+  };
+
+  function applySpeechSuppression() {
+    const on = p5.suppressFocus || p5.suppressDnd;
+    const reason = p5.suppressFocus ? 'focus' : p5.suppressDnd ? 'dnd' : 'manual';
+    try {
+      window.lumiSpeech?.setSuppressProactive?.(on, reason);
+    } catch {
+      /* optional bridge */
+    }
+  }
+
+  function focusHoldsPetAwake() {
+    return p5.phase === 'focusing' || p5.phase === 'paused' || p5.phase === 'breaking';
+  }
+
+  function focusStanceForPlayback() {
+    return state.playing ? 'vibe_groove' : 'calm_float';
+  }
+
+  function restorePetAfterFocus(delay = 0) {
+    window.clearTimeout(p5.restoreTimer);
+    const token = ++p5.session;
+    const apply = () => {
+      if (token !== p5.session) return;
+      motion('setStance', focusStanceForPlayback(), { force: true, lockStance: false });
+      motion('setVisorMode', 'auto');
+      if (!state.playing && !focusHoldsPetAwake()) scheduleSleepCheck();
+    };
+    if (delay > 0) {
+      p5.restoreTimer = window.setTimeout(apply, delay);
+    } else {
+      apply();
+    }
+  }
+
+  function enterFocusPerformance(snapshot) {
+    // 从托盘启动时桌宠可能正在打盹：先唤醒，否则 sleeping 样式会隐藏面罩 ring。
+    cancelSleepTimer();
+    if (!state.awake && !isPreview) wakeUp(true);
+    motion('setStance', 'focus_quiet', { force: true });
+    motion('setVisorMode', 'auto');
+    window.clearTimeout(p5.restoreTimer);
+    p5.last5Handled = !!(snapshot && snapshot.last5Done);
+  }
+
+  function celebrateFocusDone(snapshot) {
+    if (p5.celebrated) return;
+    p5.celebrated = true;
+    p5.suppressFocus = false;
+    applySpeechSuppression();
+    motion('setVisorMode', 'auto');
+    motion('playSequence', 'proud_encore', { force: true });
+    burst('star', 8);
+    schedule(() => burst('star', 4), 900);
+    const minutes =
+      (snapshot && snapshot.config && snapshot.config.focusMinutes) ||
+      Math.max(1, Math.round(((snapshot && snapshot.durationMs) || 0) / 60000));
+    speak('focus', { sub: 'focus_done', minutes }, { proactive: false });
+    // 5.6s 小剧场播完再回落到听歌 / 待机姿态，避免把庆祝动作当场掐断。
+    restorePetAfterFocus(6000);
+  }
+
+  function applyFocusState(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return;
+    const phase = String(snapshot.phase || 'idle');
+    const previous = p5.phase;
+    const event = String(snapshot.event || '');
+    p5.phase = phase;
+    p5.suppressFocus = phase === 'focusing';
+    applySpeechSuppression();
+
+    if (phase === 'focusing') {
+      if (event === 'start' || previous !== 'focusing') {
+        p5.celebrated = false;
+        enterFocusPerformance(snapshot);
+        if (event === 'start') {
+          const minutes =
+            (snapshot.config && snapshot.config.focusMinutes) ||
+            Math.max(1, Math.round((snapshot.durationMs || 0) / 60000));
+          // 被动通道：不算主动打扰配额，只伴随用户刚按下的动作说一句。
+          speak('focus', { sub: 'focus_start', minutes }, { proactive: false });
+        }
+      }
+      if ((event === 'last5' || snapshot.last5Done) && !p5.last5Handled) {
+        p5.last5Handled = true;
+        // 最后 5 分钟：环轻闪 + 微抬头看一眼，无气泡、无系统通知。
+        motion('flashFocusRing', 3);
+        motion('playAtom', 'curiousPeek', { force: true, params: { intensity: 0.7 } });
+      }
+      return;
+    }
+
+    if (event === 'complete' || (previous === 'focusing' && (phase === 'breaking' || phase === 'completed'))) {
+      celebrateFocusDone(snapshot);
+      return;
+    }
+
+    if (phase === 'breaking') {
+      // 从暂停直接结束、或只是休息中：不庆祝，但保证静默解除与姿态自然。
+      p5.celebrated = p5.celebrated || event === 'break-start';
+      p5.suppressFocus = false;
+      applySpeechSuppression();
+      if (previous === 'paused' || event === 'break-start') restorePetAfterFocus(0);
+      return;
+    }
+
+    // idle / completed / paused / stop / pause / break-complete
+    p5.suppressFocus = false;
+    applySpeechSuppression();
+    if (previous === 'focusing' || previous === 'paused' || event === 'stop' || event === 'pause' || event === 'break-complete') {
+      p5.celebrated = false;
+      restorePetAfterFocus(0);
+    }
+  }
+
+  try {
+    window.lumi.onFocusState?.((snapshot) => applyFocusState(snapshot));
+  } catch {
+    /* preload missing */
+  }
+
+  // Phase 4 的免打扰广播必须真正接到台词调度器；与专注静默做 OR 合并，
+  // 避免「专注中用户关掉免打扰」把主动台词重新放出来。
+  try {
+    window.lumi.onPetSettings?.((settings) => {
+      p5.suppressDnd = !!(settings && settings.dnd);
+      applySpeechSuppression();
+    });
+  } catch {
+    /* preload missing */
+  }
+
+  window.lumiPetPhase5 = {
+    getState() {
+      const motionState = motion('getDebugState') || null;
+      return {
+        phase: p5.phase,
+        suppressFocus: p5.suppressFocus,
+        suppressDnd: p5.suppressDnd,
+        last5Handled: p5.last5Handled,
+        celebrated: p5.celebrated,
+        stance: motionState ? motionState.stance : null,
+        visorMode: motionState ? motionState.visorMode : null,
+        focusRingFlashing: !!(motionState && motionState.focusRingFlashing),
+        playing: state.playing,
+        speech: hasSpeech() ? window.lumiSpeech.getState?.() : null,
+        recentLogs: hasSpeech() ? window.lumiSpeech.getRecentLogs?.(12) : [],
+        bubble: window.lumiBubble?.getState?.() || null,
+      };
+    },
+  };
 
   // Preview-only test section: appended into the existing scrollable debug
   // column so the panel layout / order of motion controls is untouched.

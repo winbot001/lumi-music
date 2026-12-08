@@ -72,4 +72,14 @@ contextBridge.exposeInMainWorld('lumi', {
   onSystemStatus: on('system:status'),
   // 主进程广播的桌宠静默状态，Phase 2 / Phase 3 窗口按需接入。
   onPetSettings: on('pet:settings'),
+
+  // ---- 专注 / 番茄钟（Phase 5）----
+  focusGet: () => ipcRenderer.invoke('focus:get'),
+  // payload: { minutes } / { durationMs } / { break: true, minutes: 5 }
+  focusStart: (payload) => ipcRenderer.invoke('focus:start', payload),
+  focusPause: () => ipcRenderer.invoke('focus:pause'),
+  focusResume: () => ipcRenderer.invoke('focus:resume'),
+  focusStop: () => ipcRenderer.invoke('focus:stop'),
+  focusUpdateConfig: (patch) => ipcRenderer.invoke('focus:update-config', patch),
+  onFocusState: on('focus:state'),
 });

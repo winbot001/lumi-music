@@ -915,6 +915,76 @@ body.immersive-open .sidebar-head { -webkit-app-region: no-drag; }
 .settings-skin-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .settings-skin-head b { font-size: 12.5px; color: rgba(255, 255, 255, 0.9); }
 
+/* Phase 5: 专注 / 番茄钟入口、倒计时胶囊与设置卡 */
+.focus-side { display: flex; align-items: center; gap: 6px; padding: 2px 2px 0; }
+.focus-capsule {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 9px;
+  padding: 9px 10px; border-radius: 10px; text-align: left;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.2s ease;
+}
+.focus-capsule:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.16); }
+.focus-capsule-icon {
+  width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: #ffd58a; background: rgba(255, 196, 110, 0.14);
+  transition: background 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+.focus-capsule-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.focus-capsule-meta { flex: 1 1 auto; min-width: 0; }
+.focus-capsule-meta b { display: block; font-size: 12px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.focus-capsule-meta small { display: block; font-size: 10.5px; color: var(--text-tertiary); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.focus-capsule-clock {
+  flex: 0 0 auto; padding: 3px 7px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--text-secondary);
+  background: rgba(0, 0, 0, 0.18); transition: color 0.2s ease, background 0.2s ease;
+}
+body.focus-active .focus-capsule {
+  border-color: rgba(255, 196, 110, 0.4);
+  background: linear-gradient(135deg, rgba(255, 196, 110, 0.16), rgba(255, 255, 255, 0.05));
+  box-shadow: 0 0 0 1px rgba(255, 196, 110, 0.08), 0 8px 20px rgba(0, 0, 0, 0.18);
+}
+body.focus-active .focus-capsule-icon { color: #201604; background: #ffc46e; box-shadow: 0 0 14px rgba(255, 196, 110, 0.38); }
+body.focus-active .focus-capsule-clock { color: #ffdb9e; background: rgba(255, 196, 110, 0.14); }
+body.focus-break .focus-capsule { border-color: rgba(120, 230, 200, 0.36); background: rgba(90, 220, 190, 0.1); }
+body.focus-break .focus-capsule-icon { color: #052019; background: #7fe6cb; box-shadow: 0 0 14px rgba(120, 230, 200, 0.34); }
+body.focus-break .focus-capsule-clock { color: #a4f3e1; background: rgba(120, 230, 200, 0.14); }
+body.focus-last5 .focus-capsule-clock { color: #ffc0a3; background: rgba(255, 150, 110, 0.18); }
+body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
+.focus-stop-btn {
+  flex: 0 0 auto; width: 28px; height: 28px; padding: 0; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1);
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+.focus-stop-btn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.focus-stop-btn:hover { color: #ff9a9a; border-color: rgba(255, 95, 87, 0.4); background: rgba(255, 95, 87, 0.12); }
+.focus-stop-btn[hidden] { display: none; }
+
+.settings-focus-group .settings-list { gap: 6px; }
+.focus-number-fields { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.focus-number-field {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 8px;
+  font-size: 11.5px; color: var(--text-secondary); white-space: nowrap;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.focus-number-field input {
+  width: 44px; height: 22px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.2); color: #fff; font-size: 11.5px; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.focus-number-field input:focus { outline: none; border-color: var(--accent-bright); }
+.focus-card-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.focus-primary {
+  color: #fff; border-color: color-mix(in srgb, var(--accent-bright) 55%, rgba(255, 255, 255, 0.18));
+  background: color-mix(in srgb, var(--accent-bright) 26%, rgba(255, 255, 255, 0.1));
+}
+.focus-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-bright) 38%, rgba(255, 255, 255, 0.12)); }
+.focus-card-status { font-size: 11.5px; color: var(--text-tertiary); }
+.focus-card-status strong { color: #ffd79a; font-weight: 700; font-variant-numeric: tabular-nums; }
+.focus-card-status.is-breaking strong { color: #9af0dc; }
+
 .resize-handle { position: fixed; z-index: 95; -webkit-app-region: no-drag; }
 .resize-n { top: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
 .resize-s { bottom: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
@@ -944,6 +1014,7 @@ body.immersive-open .sidebar-head { -webkit-app-region: no-drag; }
   .settings-skin-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .shortcut-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .settings-inline-row { flex-direction: column; align-items: flex-start; }
+  .focus-number-fields { justify-content: flex-start; }
 
   .content { padding: 14px 16px 104px; overflow-x: hidden; }
   .stage-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; justify-items: center; text-align: center; }

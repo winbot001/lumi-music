@@ -677,9 +677,11 @@
   function scheduleDirector(delay = random(2800, 5400)) {
     clearIdleTimer();
     if (!moveIdle() || reduceMotion || state.tracking || !state.auto) return;
+    // 手动锁姿（含 Phase 5 专注）期间暂停自动导演，避免 focus_quiet 被换成别的姿态。
+    if (state.stanceLock) return;
     idleTimer = window.setTimeout(() => {
       idleTimer = 0;
-      if (!moveIdle() || state.tracking || !state.auto) return;
+      if (!moveIdle() || state.tracking || !state.auto || state.stanceLock) return;
       if (clock() < state.busyUntil) {
         scheduleDirector(random(600, 1200));
         return;
@@ -793,6 +795,50 @@
   function setVisorMode(mode) {
     state.visorMode = VISOR_MODES.includes(mode) ? mode : 'auto';
     return applyVisorMode();
+  }
+
+  // ------------------------------------------------------------- focus micro hint
+  //
+  // Phase 5：专注最后 5 分钟只允许“无打扰微提示”。这里给面罩专注环做一次轻闪，
+  // 不弹窗、不说话；样式注入仍走 CSP 允许的 inline style，不动 pet.css。
+
+  let focusRingTimer = 0;
+  let focusRingStyleReady = false;
+
+  function ensureFocusRingStyle() {
+    if (focusRingStyleReady || !document.head) return;
+    focusRingStyleReady = true;
+    const style = document.createElement('style');
+    style.id = 'lumi-focus-ring-style';
+    style.textContent =
+      '@keyframes lumi-focus-ring-flash{0%{stroke-opacity:.3;stroke-width:1.4}45%{stroke-opacity:1;stroke-width:2.6}100%{stroke-opacity:.3;stroke-width:1.4}}' +
+      '.visor-display.focus-ring-flash .visor-charge-ring,.visor-display.focus-ring-flash .visor-corner-bracket{' +
+      'animation:lumi-focus-ring-flash .62s ease-in-out 3 both;stroke-opacity:1}';
+    document.head.appendChild(style);
+  }
+
+  /**
+   * 面罩专注环轻闪（默认 3 下）。只改视觉，不改变姿态与台词通道。
+   * @param {number} [times]
+   * @returns {boolean}
+   */
+  function flashFocusRing(times = 3) {
+    if (!visorDisplay || state.paused || document.hidden) return false;
+    ensureFocusRingStyle();
+    // 保证当前确实在 ring 层：专注姿态下 auto 模式会自然落到 ring。
+    if (state.visorMode !== 'auto') state.visorMode = 'auto';
+    applyVisorMode();
+    visorDisplay.classList.remove('focus-ring-flash');
+    // 强制样式失效，连续两次提示也能重新播放动画。
+    void visorDisplay.getBoundingClientRect();
+    visorDisplay.classList.add('focus-ring-flash');
+    const count = Math.max(1, Math.min(6, Math.floor(Number(times) || 3)));
+    window.clearTimeout(focusRingTimer);
+    focusRingTimer = window.setTimeout(() => {
+      focusRingTimer = 0;
+      visorDisplay.classList.remove('focus-ring-flash');
+    }, 640 * count + 240);
+    return true;
   }
 
   // Phase 3 台词钩子：说话时切 wave 声波面罩，并让胸口核心轻微律动。
@@ -1438,7 +1484,12 @@
       if (state.mode === 'sleep' && id !== 'deep_sleep') state.mode = 'awake';
     }
     if (state.mode === 'sleep' && !options.force) return null;
-    return applyStance(id);
+    const applied = applyStance(id);
+    // 解锁（例如专注结束恢复常态）后重新把空闲导演接回来。
+    if (options.lockStance === false && state.auto && moveIdle()) {
+      scheduleDirector(random(1200, 2400));
+    }
+    return applied;
   }
 
   function setArmTestPose(pose) {
@@ -1531,6 +1582,7 @@
       directorStance: director.getState().stance,
       visorMode: effectiveVisorMode(),
       visorOverride: state.visorMode,
+      focusRingFlashing: !!(visorDisplay && visorDisplay.classList.contains('focus-ring-flash')),
       speaking: state.speaking,
       chargingCore: state.chargingCore,
       stanceLock: state.stanceLock,
@@ -1573,6 +1625,7 @@
     listCatalog,
     // Phase 2 API（Phase 3 台词/气泡系统可直接复用）
     setVisorMode,
+    flashFocusRing,
     setSpeaking,
     setMood,
     pulseVisor: pulseVisorEq,
