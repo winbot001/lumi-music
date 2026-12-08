@@ -3,15 +3,18 @@
    Loaded after pet.css on purpose: this file owns all bubble upgrades
    and the no-TTS "lip sync" pulse, so pet.css stays untouched.
 
-   Geometry: the formal pet window is 260 x 236. The HUD sits at the
-   very top (6px), the robot head starts around y=100 after the 4/3
-   scene scale, so a two-line bubble + action row still clears the face.
+   Geometry: the formal pet window is 260 x 236. The HUD is bottom-anchored
+   so a bubble grows upward from the robot's antenna: the bubble bottom sits
+   at y=98, its tail tip around y=102, and the antenna top is around y=110.
+   Because the anchor is a pure percentage offset, a 600 x 520 preview window
+   resolves to the same y=98. Two lines + an action row still clear the top.
    Every animation here is transform/opacity only — no filters, no
    layout-thrashing properties.
 ----------------------------------------------------------------- */
 
 #hud.hud {
-  top: 6px;
+  top: auto;
+  bottom: calc(100% - 98px);
   left: 6px;
   right: 6px;
   z-index: 8;

@@ -79,13 +79,25 @@
 
 .companion-bar {
   position: fixed;
-  left: 50%;
+  /* 宽屏：对齐右侧主内容区（扣除常驻侧栏 --nav-width）的几何中心，
+     而不是整个窗口的中心，否则会向左偏半个侧栏宽。打开对话栏会
+     closeOverlays() 收起队列抽屉，且抽屉是 fixed overlay、不缩窄
+     .content，所以队列展开时不需要额外偏移。 */
+  left: calc(var(--nav-width, 224px) + (100vw - var(--nav-width, 224px)) / 2);
   bottom: 96px;
   z-index: 60;
-  width: min(560px, calc(100vw - 48px));
+  width: min(560px, calc(100vw - var(--nav-width, 224px) - 48px));
   transform: translateX(-50%);
   opacity: 1;
   transition: opacity 180ms ease, transform 180ms ease;
+}
+
+/* 窄屏 / 紧凑模式没有常驻侧栏：回到视口居中，且左右各留 16px。 */
+@media (max-width: 759px) {
+  .companion-bar {
+    left: 50%;
+    width: min(560px, calc(100vw - 32px));
+  }
 }
 
 .companion-bar[hidden] {

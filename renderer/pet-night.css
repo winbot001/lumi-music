@@ -18,31 +18,11 @@ body.night-mode {
   --night-tempo: 1.25;
 }
 
-/* A single fixed compositing layer gives the pet a soft violet halo at
-   night without touching the desktop or adding a filter chain. */
-body.night-mode::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background:
-    radial-gradient(
-      ellipse at 50% 60%,
-      rgba(154, 140, 255, 0.24) 0%,
-      rgba(108, 148, 236, 0.13) 38%,
-      rgba(58, 54, 120, 0.05) 62%,
-      rgba(20, 20, 48, 0) 78%
-    );
-  opacity: 0.95;
-}
-
-body.night-mode .scene,
-body.night-mode .hud {
-  position: relative;
-  z-index: 2;
-}
-
+/* The real pet window is transparent, so night mood must never paint a
+   full-window wash: an inset:0 radial gradient reads on the desktop as a
+   glowing violet square around the robot. All ambience stays on the robot,
+   its ground shadow and the bubble; the snapshot backdrop below is the only
+   exception and it is scoped to body.snap. */
 body.night-mode .pet-svg {
   opacity: 0.92;
 }
@@ -145,6 +125,19 @@ body.snap.night-mode {
 }
 
 body.snap.night-mode::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(
+      ellipse at 50% 60%,
+      rgba(154, 140, 255, 0.24) 0%,
+      rgba(108, 148, 236, 0.13) 38%,
+      rgba(58, 54, 120, 0.05) 62%,
+      rgba(20, 20, 48, 0) 78%
+    );
   opacity: 0.7;
 }
 
