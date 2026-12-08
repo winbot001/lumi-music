@@ -9,6 +9,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Lumi Music</title>
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="pet-chat.css" />
   </head>
   <body>
     <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -113,6 +114,13 @@
           </div>
 
           <div class="sidebar-foot">
+            <button id="btnCompanionOpen" class="companion-entry" type="button" title="跟 Lumi 说一句（Ctrl+Alt+L）">
+              <span class="companion-entry-icon"><svg><use href="#i-robot" /></svg></span>
+              <span class="companion-entry-meta">
+                <b>跟 Lumi 说一句</b>
+                <small>离线问答 · 说“下一首”“25 分钟专注”都行</small>
+              </span>
+            </button>
             <button id="petStatusCard" class="pet-fusion-card" data-act="mini" title="隐藏主窗口，保留桌面宠物伴随听歌" type="button">
               <span class="pet-fusion-icon">
                 <svg><use href="#i-robot" /></svg>
@@ -202,6 +210,17 @@
                   <div class="meta-badges">
                     <span id="npSourceBadge" class="meta-badge">Lumi Audio</span>
                     <span id="npAlbumBadge" class="meta-badge quiet hidden"></span>
+                  </div>
+                  <!-- Phase 7 · 播放器内一键开关桌面歌词与穿透锁定 -->
+                  <div class="stage-lyrics-actions">
+                    <button id="btnDesktopLyrics" class="lyrics-mini-btn" type="button" aria-pressed="false" title="桌面歌词独立窗：一键开关">
+                      <svg><use href="#i-note" /></svg>
+                      <span id="btnDesktopLyricsLabel">桌面歌词</span>
+                    </button>
+                    <button id="btnLyricsLock" class="lyrics-mini-btn" type="button" aria-pressed="true" title="歌词窗点击穿透：锁定时不挡任何桌面操作">
+                      <svg><use href="#i-pin" /></svg>
+                      <span id="btnLyricsLockLabel">锁定</span>
+                    </button>
                   </div>
                   <div id="lyricsBox" class="lyrics-box" aria-live="polite"></div>
                   <div class="spectrum-card" aria-hidden="true">
@@ -596,6 +615,96 @@
                     </div>
                   </div>
                 </div>
+
+                <!-- Phase 7 · 桌面歌词独立窗与在场抑制 -->
+                <div id="settingsLyricsGroup" class="settings-group settings-lyrics-group">
+                  <div class="settings-group-head">
+                    <div>
+                      <h3>桌面歌词与在场</h3>
+                      <p class="settings-group-sub">独立透明歌词窗、点击穿透锁定与全屏 / 锁屏抑制，桌宠永远找得回来。</p>
+                    </div>
+                    <span id="lyricsEnvChip" class="count-chip">已关闭</span>
+                  </div>
+
+                  <div class="settings-list">
+                    <button class="setting-row" data-system-toggle="desktopLyrics" type="button" aria-pressed="false">
+                      <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
+                      <span><b>桌面歌词独立窗</b><small>屏幕下方居中的透明置顶双行歌词：当前句高亮 + 下一句预告</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="lyricsClickThrough" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-pin" /></svg></span>
+                      <span><b>歌词窗点击穿透锁定</b><small>锁定时鼠标事件直接落到桌面上；解锁后可拖动定位并使用浮动工具条</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="fullscreenSuppress" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-expand" /></svg></span>
+                      <span><b>全屏应用时自动隐藏桌宠</b><small>全屏游戏 / 会议 / 投屏时自动让路；锁屏与休眠时桌宠立刻深睡</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                  </div>
+
+                  <div class="settings-inline-row">
+                    <div class="settings-inline-meta">
+                      <b>在场状态</b>
+                      <small id="presenceStatusHint">桌宠可见，没有抑制原因</small>
+                    </div>
+                    <button id="btnForceRestorePet" class="skin-auto-btn" type="button">恢复桌宠显示</button>
+                  </div>
+                  <p class="settings-note">检测器跑不动或 PowerShell 被策略禁用时会静默降级，只保留手动开关；托盘里的「恢复桌宠显示」永远是一键兜底。</p>
+                </div>
+
+                <!-- Phase 7 · 对话与语音（可选，默认全关，100% 离线可用） -->
+                <div id="settingsCompanionGroup" class="settings-group settings-companion-group">
+                  <div class="settings-group-head">
+                    <div>
+                      <h3>对话与语音（可选）</h3>
+                      <p class="settings-group-sub">默认全本地离线：零 Key、零网络也能问答与执行指令；模型与语音都是可选增强。</p>
+                    </div>
+                    <span id="companionRouteChip" class="count-chip">本地大脑</span>
+                  </div>
+
+                  <div class="settings-list">
+                    <button class="setting-row" data-system-toggle="voiceEnabled" type="button" aria-pressed="false">
+                      <span class="setting-icon"><svg><use href="#i-volume" /></svg></span>
+                      <span><b>语音朗读桌宠台词</b><small>用系统自带语音念短句（优先中文、语速柔和）；免打扰 / 专注 / 深夜自动静默</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="companionAiEnabled" type="button" aria-pressed="false">
+                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
+                      <span><b>用兼容模型陪聊（可选）</b><small>只接管闲聊语气；指令永远本地解析，未配置 / 超时 / 断网自动退回本地大脑</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                  </div>
+
+                  <div class="settings-field-grid">
+                    <label class="settings-field">
+                      <span>baseUrl</span>
+                      <input id="companionBaseUrl" type="url" spellcheck="false" placeholder="https://api.openai.com/v1" autocomplete="off" />
+                    </label>
+                    <label class="settings-field">
+                      <span>model</span>
+                      <input id="companionModel" type="text" spellcheck="false" placeholder="gpt-4o-mini" autocomplete="off" />
+                    </label>
+                    <label class="settings-field settings-field-wide">
+                      <span>apiKey（用系统 safeStorage 加密后落盘，不进日志 / 不进导出）</span>
+                      <input id="companionApiKey" type="password" spellcheck="false" placeholder="留空表示不修改；填写后保存即加密" autocomplete="off" />
+                    </label>
+                  </div>
+
+                  <div class="settings-inline-row memory-actions-row">
+                    <div class="settings-inline-meta">
+                      <b>连接状态</b>
+                      <small id="companionConfigHint">尚未填写；未开启时一律走本地大脑</small>
+                    </div>
+                    <div class="memory-actions">
+                      <button id="btnCompanionSave" class="skin-auto-btn" type="button">保存配置</button>
+                      <button id="btnCompanionClearKey" class="skin-auto-btn memory-danger-btn" type="button">清空密钥</button>
+                      <button id="btnCompanionAsk" class="skin-auto-btn" type="button">跟 Lumi 说一句</button>
+                    </div>
+                  </div>
+                  <p id="companionVoiceHint" class="settings-note">语音与模型都可以随时关掉；关掉之后所有回答仍在本地生成，不会报错也不会断线。</p>
+                </div>
               </div>
             </section>
           </main>
@@ -725,6 +834,30 @@
       <div class="resize-handle resize-nw" data-resize="nw"></div>
       <div class="resize-handle resize-se" data-resize="se"></div>
       <div class="resize-handle resize-sw" data-resize="sw"></div>
+    </div>
+
+    <!-- Phase 7 · 极简对话入口：紧凑毛玻璃单行输入框（固定在 body 上，不受 .app 裁切影响） -->
+    <div id="companionBar" class="companion-bar" role="dialog" aria-label="跟 Lumi 说一句" hidden>
+      <div class="companion-bar-card">
+        <span class="companion-bar-face" aria-hidden="true">
+          <svg><use href="#i-robot" /></svg>
+          <i class="companion-bar-pulse"></i>
+        </span>
+        <input
+          id="companionInput"
+          class="companion-bar-input"
+          type="text"
+          maxlength="120"
+          placeholder="跟 Lumi 说一句：现在放什么歌 / 下一首 / 开始专注 25 分钟"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button id="companionSend" class="companion-bar-send" type="button" title="发送（Enter）">发送</button>
+        <button id="companionClose" class="companion-bar-close" type="button" title="关闭（Esc）" aria-label="关闭对话输入">
+          <svg><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <div id="companionReply" class="companion-bar-reply" aria-live="polite"></div>
     </div>
 
     <script src="color-utils.js"></script>

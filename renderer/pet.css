@@ -294,6 +294,68 @@ body.dragging .pet-svg {
   transition: stroke 0.5s ease, opacity 0.4s ease, transform 0.34s ease;
 }
 
+/* ---------------------------------------------------------------
+   Phase 7 · 胸口弧形音量条（滚轮调音量时亮起）
+
+   纯 stroke-dashoffset / opacity：不参与布局、不触发滤镜，
+   dashoffset 由 pet.js 按真实音量写入（lib/overlay.js 的 arcDash）。
+   1.4 秒没有滚轮操作后 body.volume-active 被摘掉，整组柔和淡出。
+--------------------------------------------------------------- */
+
+.volume-arc-track,
+.volume-arc {
+  transform-box: view-box;
+  pointer-events: none;
+  /* 缺口统一留在正下方：圆周长 270° 可见 + 90° 缺口。 */
+  transition: opacity 0.26s ease, stroke 0.4s ease;
+}
+
+.volume-arc-track {
+  opacity: 0;
+  stroke: var(--stance-core-tint, #6ef4f6);
+  stroke-opacity: 0.16;
+}
+
+.volume-arc {
+  opacity: 0;
+  stroke: #6ef4f6;
+  transition: opacity 0.22s ease, stroke-dashoffset 0.22s cubic-bezier(0.22, 0.85, 0.3, 1), stroke 0.4s ease;
+}
+
+body.volume-active .volume-arc-track {
+  opacity: 1;
+}
+
+body.volume-active .volume-arc {
+  opacity: 0.95;
+}
+
+body.volume-active.muted .volume-arc {
+  opacity: 0.4;
+}
+
+.volume-label {
+  font-family: inherit;
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  fill: #9ffcfd;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+body.volume-active .volume-label {
+  opacity: 0.95;
+}
+
+body.sleeping .volume-arc,
+body.sleeping .volume-arc-track,
+body.sleeping .volume-label {
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
 .base-core,
 .antenna-tip,
 .side-light {

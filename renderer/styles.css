@@ -329,6 +329,24 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 #npSourceBadge { flex-shrink: 0; max-width: 150px; }
 .meta-badge.quiet { background: rgba(255, 255, 255, 0.09); color: var(--text-secondary); font-weight: 700; }
 
+/* Phase 7：播放器内一键开关桌面歌词 / 穿透锁定（和设置页、托盘共用主进程状态） */
+.stage-lyrics-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.lyrics-mini-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 25px; padding: 0 9px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+.lyrics-mini-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.lyrics-mini-btn:hover { color: #fff; border-color: rgba(140, 232, 240, 0.36); background: rgba(110, 244, 246, 0.1); }
+.lyrics-mini-btn:active { transform: scale(0.97); }
+.lyrics-mini-btn.is-on { color: #9ffcfd; border-color: rgba(140, 232, 240, 0.42); background: rgba(110, 244, 246, 0.14); }
+.lyrics-mini-btn.is-disabled { opacity: 0.42; }
+
 .meta { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 100%; min-width: 0; }
 .meta.swapping { animation: metaSwap 0.28s var(--ease-spring); }
 @keyframes metaSwap { from { opacity: 0.2; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }

@@ -14,12 +14,14 @@ const {
   nativeImage,
   globalShortcut,
   Notification,
+  powerMonitor,
+  safeStorage,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 
 const { Store } = require('./lib/store');
 const { readTrackMeta, readTrackMetaAsync } = require('./lib/metadata');
@@ -29,6 +31,9 @@ const online = require('./lib/online');
 const systemShell = require('./lib/system-shell');
 const { PetMemory } = require('./lib/pet-memory');
 const focus = require('./lib/focus');
+const presenceGuard = require('./lib/presence-guard');
+const overlay = require('./lib/overlay');
+const companion = require('./lib/pet-companion');
 
 const ROOT = __dirname;
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.aiff', '.aif']);
@@ -83,6 +88,25 @@ let focusTicker = null;
 let focusTicksSincePersist = 0;
 let focusMuteApplied = false;
 let focusRestoreInfo = { restored: false, expired: false, expiredPhase: '', noticed: false };
+
+// ---------------------------------------------------------------- Phase 7 state
+// 桌面歌词独立窗：位置落 state.json 的 lyricsPos，点击穿透由 settings.lyricsClickThrough 控制。
+let lyricsWindow = null;
+let lyricsFontScale = 1;
+let lastLyrics = null;
+// 在场守卫：锁屏 / 休眠 / 全屏 / 手动隐藏四类抑制原因。
+const presence = presenceGuard.createPresenceGuard();
+let fullscreenWatch = null;
+let fullscreenSupported = false;
+let fullscreenSample = null;
+let fullscreenUserOverrideUntil = 0;
+// 可选模型对话 + 语音：全部本地优先，模型默认关闭。
+let companionRouter = null;
+let companionConfig = { baseUrl: '', model: '', apiKey: '', apiKeyEnc: '' };
+let companionHistory = [];
+let companionLastRoute = '';
+let listenMeter = null;
+let companionShortcutRegistered = false;
 
 function repairStoredTrackText() {
   const patch = {};
@@ -825,6 +849,9 @@ function broadcastPetSettings() {
       dnd: !!settings.dnd,
       notificationsEnabled: !!settings.notificationsEnabled,
       quiet: !!(settings.dnd || !settings.notificationsEnabled),
+      // Phase 7：语音朗读开关与桌面歌词开关注入桌宠窗口，供气泡口型与跟唱使用。
+      voiceEnabled: !!settings.voiceEnabled,
+      desktopLyrics: !!settings.desktopLyrics,
     });
   } catch {
     /* 窗口可能正在加载 */
@@ -884,6 +911,15 @@ function systemStatus() {
     notificationKinds: Object.keys(systemShell.NOTIFICATION_KINDS),
     tray: { items: trayMenuItems.map((item) => ({ ...item })) },
     focus: focusStatus(),
+    // Phase 7：桌面歌词窗 / 在场守卫 / 可选模型对话的真实状态。
+    lyrics: lyricsPublicState(),
+    presence: presencePublicState(),
+    companion: companionPublicConfig(),
+    companionShortcut: {
+      accelerator: systemShell.COMPANION_SHORTCUT.accelerator,
+      label: systemShell.COMPANION_SHORTCUT.label,
+      registered: !!companionShortcutRegistered,
+    },
   };
 }
 
@@ -927,15 +963,29 @@ function toggleMainWindow() {
 function togglePetVisibility() {
   ensurePet();
   if (!petWindowAlive()) return false;
-  if (petWindow.isVisible()) {
+  const locked = presence.has(presenceGuard.REASONS.LOCKED) || presence.has(presenceGuard.REASONS.SUSPENDED);
+  if (petWindow.isVisible() && !presence.isSuppressed()) {
+    // 用户主动收起：记成 manual 抑制，托盘「恢复桌宠显示」还能一键叫回来。
+    presence.suppress(presenceGuard.REASONS.MANUAL, { visible: true });
     petWindow.hide();
+    stopCursorTracking();
+    stopPetGlide();
+    petDrag = null;
+    refreshTrayMenu();
+    broadcastSystemStatus();
     return false;
   }
+  // 锁屏 / 休眠期间不把桌宠顶到锁屏界面上。
+  if (locked) return false;
+  presence.releaseAll();
+  fullscreenUserOverrideUntil = Date.now() + 90 * 1000;
   petWindow.showInactive();
   raisePet();
   startCursorTracking();
   syncPet();
   broadcastPetSettings();
+  refreshTrayMenu();
+  broadcastSystemStatus();
   return true;
 }
 
@@ -971,7 +1021,12 @@ function refreshShortcutStatuses() {
 function applySystemSettings() {
   refreshAutoLaunch();
   refreshShortcutStatuses();
+  refreshCompanionShortcut();
   broadcastPetSettings();
+  // Phase 7：桌面歌词窗、全屏抑制检测器都要跟着设置即时生效。
+  syncDesktopLyrics();
+  syncFullscreenWatcher();
+  applyLyricsClickThrough();
   refreshTrayMenu();
 }
 
@@ -1250,6 +1305,771 @@ function focusTrayItems() {
   return items;
 }
 
+// ---------------------------------------------------------------- Phase 7 · presence guard
+
+function petVisibleNow() {
+  return petWindowAlive() && petWindow.isVisible();
+}
+
+function sendToPet(channel, payload) {
+  if (!petWindowAlive()) return false;
+  try {
+    petWindow.webContents.send(channel, payload);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sendToMain(channel, payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  try {
+    mainWindow.webContents.send(channel, payload);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 锁屏 / 休眠：桌宠立刻睡下并停掉光标轮询与惯性滑行，画面完全静止。
+function hidePetForPresence(reason) {
+  sendToPet('pet:presence', { mode: 'sleep', reason, label: presenceGuard.reasonLabel(reason) });
+  if (!petWindowAlive()) return;
+  stopPetGlide();
+  petDrag = null;
+  try {
+    petWindow.hide();
+  } catch {
+    /* 正在关闭 */
+  }
+  stopCursorTracking();
+}
+
+// 解锁 / 唤醒：只有守卫判定「抑制前本来是可见的」才自动回来。
+function showPetForPresence(reason) {
+  ensurePet();
+  if (!petWindowAlive()) return;
+  try {
+    petWindow.showInactive();
+  } catch {
+    return;
+  }
+  raisePet();
+  startCursorTracking();
+  syncPet();
+  broadcastPetSettings();
+  sendToPet('pet:presence', { mode: 'wake', reason, label: presenceGuard.reasonLabel(reason) });
+}
+
+function applyPresenceSuppression(reason) {
+  const result = presence.suppress(reason, { visible: petVisibleNow() });
+  if (result.shouldHide) hidePetForPresence(reason);
+  refreshTrayMenu();
+  broadcastSystemStatus();
+  return result;
+}
+
+function releasePresenceSuppression(reason) {
+  const result = presence.release(reason);
+  if (result.shouldShow) showPetForPresence(reason);
+  refreshTrayMenu();
+  broadcastSystemStatus();
+  return result;
+}
+
+/**
+ * powerMonitor 事件入口：lock-screen / suspend -> 抑制，unlock-screen / resume -> 解除。
+ * 映射表在 lib/presence-guard.js 里，未知事件直接忽略。
+ */
+function handlePowerEvent(type) {
+  const mapped = presenceGuard.mapPowerEvent(type);
+  if (mapped.action === 'suppress') return applyPresenceSuppression(mapped.reason);
+  if (mapped.action === 'release') return releasePresenceSuppression(mapped.reason);
+  return null;
+}
+
+/** 托盘「恢复桌宠显示」兜底：解除可能误判的全屏 / 手动抑制并强制显示。 */
+function forceRestorePet() {
+  const result = presence.forceRestore();
+  fullscreenUserOverrideUntil = Date.now() + 90 * 1000;
+  ensurePet();
+  if (petWindowAlive()) {
+    try {
+      petWindow.showInactive();
+    } catch {
+      /* ignore */
+    }
+    raisePet();
+    startCursorTracking();
+    syncPet();
+  }
+  sendToPet('pet:presence', { mode: 'wake', reason: 'manual', label: '手动恢复' });
+  refreshTrayMenu();
+  broadcastSystemStatus();
+  return result;
+}
+
+function presencePublicState() {
+  const snapshot = presence.snapshot();
+  return {
+    ...snapshot,
+    petVisible: petVisibleNow(),
+    fullscreenSuppress: !!settings.fullscreenSuppress,
+    fullscreenDetector: fullscreenWatch ? 'running' : fullscreenSupported ? 'idle' : 'unsupported',
+    lastFullscreenSample: fullscreenSample
+      ? { fullscreen: !!fullscreenSample.fullscreen, processName: fullscreenSample.processName || '', className: fullscreenSample.className || '' }
+      : null,
+  };
+}
+
+function setupPowerMonitor() {
+  if (!powerMonitor || typeof powerMonitor.on !== 'function') return false;
+  const events = ['lock-screen', 'unlock-screen', 'suspend', 'resume'];
+  for (const type of events) {
+    try {
+      powerMonitor.on(type, () => {
+        try {
+          handlePowerEvent(type);
+          // 唤醒后常驻的检测器可能已经退出，顺手重启一次；失败静默降级。
+          if (type === 'resume' || type === 'unlock-screen') syncFullscreenWatcher();
+        } catch (err) {
+          console.warn('[presence] power event failed:', err && err.message ? err.message : err);
+        }
+      });
+    } catch {
+      /* 平台不支持该事件：忽略即可，锁屏深睡是增强能力不是必需路径 */
+    }
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- Phase 7 · desktop lyrics window
+
+function lyricsWindowAlive() {
+  return !!lyricsWindow && !lyricsWindow.isDestroyed();
+}
+
+function lyricsSize() {
+  return overlay.overlaySize(lyricsFontScale);
+}
+
+function lyricsBoundsFor(size) {
+  return overlay.clampOverlayBounds(store ? store.get('lyricsPos') : null, {
+    displays: screen.getAllDisplays(),
+    primary: screen.getPrimaryDisplay(),
+    size,
+  });
+}
+
+function lyricsPublicState() {
+  const alive = lyricsWindowAlive();
+  return {
+    open: alive && lyricsWindow.isVisible(),
+    enabled: !!settings.desktopLyrics,
+    locked: !!settings.lyricsClickThrough,
+    fontScale: lyricsFontScale,
+    line: lastLyrics ? lastLyrics.line : '',
+    nextLine: lastLyrics ? lastLyrics.nextLine : '',
+    index: lastLyrics ? lastLyrics.index : -1,
+    playing: lastLyrics ? lastLyrics.playing : false,
+    title: lastLyrics ? lastLyrics.title : '',
+    artist: lastLyrics ? lastLyrics.artist : '',
+    supported: !IS_SNAPSHOT,
+  };
+}
+
+function broadcastLyricsState() {
+  sendToMain('lyrics:state', lyricsPublicState());
+}
+
+// 点击穿透：锁定时连 forward 一起打开，鼠标事件直接落到桌面上。
+function applyLyricsClickThrough() {
+  if (!lyricsWindowAlive()) return;
+  const locked = !!settings.lyricsClickThrough;
+  try {
+    lyricsWindow.setIgnoreMouseEvents(locked, { forward: true });
+  } catch {
+    /* 老版本 Electron 没有 forward 选项 */
+  }
+  try {
+    lyricsWindow.webContents.send('lyrics:lock', { locked });
+  } catch {
+    /* 页面可能还没加载完 */
+  }
+}
+
+function sendLyricsPayload() {
+  const payload = lyricsPublicState();
+  if (lyricsWindowAlive()) {
+    try {
+      lyricsWindow.webContents.send('lyrics:line', payload);
+    } catch {
+      /* ignore */
+    }
+  }
+  // 桌宠跟唱律动只需要歌词与播放态，复用同一份载荷。
+  sendToPet('lyrics:line', payload);
+}
+
+function createLyricsWindow() {
+  if (lyricsWindowAlive()) return lyricsWindow;
+  const size = lyricsSize();
+  const bounds = lyricsBoundsFor(size);
+  lyricsWindow = new BrowserWindow({
+    ...bounds,
+    width: size.width,
+    height: size.height,
+    x: bounds.x,
+    y: bounds.y,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: false,
+    acceptFirstMouse: true,
+    roundedCorners: false,
+    title: 'Lumi 桌面歌词',
+    webPreferences: {
+      preload: path.join(ROOT, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      backgroundThrottling: false,
+    },
+  });
+  try {
+    lyricsWindow.setAlwaysOnTop(true, 'screen-saver');
+    lyricsWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  } catch {
+    /* ignore */
+  }
+  lyricsWindow.loadFile(path.join(ROOT, 'renderer', 'lyrics.html'));
+  lyricsWindow.webContents.on('did-finish-load', () => {
+    applyLyricsClickThrough();
+    sendLyricsPayload();
+    broadcastLyricsState();
+  });
+  lyricsWindow.on('move', () => {
+    if (!lyricsWindowAlive() || IS_SNAPSHOT) return;
+    const b = lyricsWindow.getBounds();
+    store.setDeferred('lyricsPos', { x: b.x, y: b.y });
+  });
+  lyricsWindow.on('closed', () => {
+    lyricsWindow = null;
+    broadcastLyricsState();
+    refreshTrayMenu();
+  });
+  lyricsWindow.on('show', () => refreshTrayMenu());
+  lyricsWindow.on('hide', () => refreshTrayMenu());
+  if (!IS_SNAPSHOT) lyricsWindow.showInactive();
+  broadcastLyricsState();
+  return lyricsWindow;
+}
+
+function destroyLyricsWindow() {
+  if (!lyricsWindowAlive()) {
+    lyricsWindow = null;
+    return;
+  }
+  const win = lyricsWindow;
+  lyricsWindow = null;
+  try {
+    win.destroy();
+  } catch {
+    /* ignore */
+  }
+  broadcastLyricsState();
+  refreshTrayMenu();
+}
+
+function setDesktopLyricsEnabled(enabled) {
+  const next = !!enabled;
+  if (settings.desktopLyrics !== next) {
+    // 统一走 settings 白名单，保证托盘勾选 / 设置页 / 快捷键口径一致。
+    updateSettings({ desktopLyrics: next });
+    return next;
+  }
+  if (next) {
+    createLyricsWindow();
+    sendLyricsPayload();
+  } else {
+    destroyLyricsWindow();
+  }
+  return next;
+}
+
+function syncDesktopLyrics() {
+  if (IS_SNAPSHOT) return;
+  if (settings.desktopLyrics) {
+    createLyricsWindow();
+    sendLyricsPayload();
+  } else {
+    destroyLyricsWindow();
+  }
+}
+
+function setLyricsFontScale(delta) {
+  const next = overlay.stepFontScale(lyricsFontScale, Number(delta) || 0);
+  if (next === lyricsFontScale) return next;
+  lyricsFontScale = next;
+  if (store) store.set('lyricsFontScale', next);
+  if (lyricsWindowAlive()) {
+    const size = lyricsSize();
+    try {
+      const b = lyricsWindow.getBounds();
+      const display = screen.getDisplayMatching(b);
+      const clamped = overlay.clampOverlayBounds(
+        { x: b.x + Math.round((b.width - size.width) / 2), y: b.y + (b.height - size.height) },
+        { displays: [display], primary: display, size, minVisible: 40 }
+      );
+      lyricsWindow.setBounds({ ...clamped, width: size.width, height: size.height });
+      store.setDeferred('lyricsPos', { x: clamped.x, y: clamped.y });
+    } catch {
+      /* ignore */
+    }
+  }
+  broadcastLyricsState();
+  return next;
+}
+
+/** 渲染进程推来的歌词快照：归一化、去重后转发给歌词窗与桌宠。 */
+function handleLyricsUpdate(payload) {
+  const next = overlay.normalizeLyricsUpdate(payload, lastLyrics);
+  if (!next.changed) return lastLyrics;
+  const previousLine = lastLyrics ? lastLyrics.line : '';
+  lastLyrics = next;
+  sendLyricsPayload();
+  if (lyricsWindowAlive()) {
+    try {
+      lyricsWindow.webContents.send('lyrics:changed', {
+        lineChanged: next.line !== previousLine,
+        ...lyricsPublicState(),
+      });
+    } catch {
+      /* ignore */
+    }
+  }
+  return lastLyrics;
+}
+
+// ---------------------------------------------------------------- Phase 7 · fullscreen watcher
+
+/**
+ * 全屏检测：Windows 上用一个常驻的 PowerShell 小助手按 ~1.2s 低频采样前台窗口，
+ * 通过 stdout 推 JSON 行回来。任何失败（无 PowerShell / 被策略禁用 / 无桌面）
+ * 都静默降级为「不支持」，绝不抛错、不弹窗。
+ */
+const FULLSCREEN_SCRIPT = path.join(ROOT, 'tools', 'fullscreen-watch.ps1');
+
+function stopFullscreenWatcher() {
+  if (!fullscreenWatch) return;
+  const current = fullscreenWatch;
+  fullscreenWatch = null;
+  try {
+    current.child.kill();
+  } catch {
+    /* ignore */
+  }
+}
+
+function handleFullscreenSample(sample) {
+  if (!settings.fullscreenSuppress || !sample) return;
+  fullscreenSample = sample;
+  const displays = screen.getAllDisplays().map((display) => ({
+    ...display.bounds,
+    workArea: display.workArea,
+    scaleFactor: display.scaleFactor,
+  }));
+  const verdict = presenceGuard.evaluateFullscreen({
+    foreground: {
+      x: sample.window ? sample.window.x : 0,
+      y: sample.window ? sample.window.y : 0,
+      width: sample.window ? sample.window.width : 0,
+      height: sample.window ? sample.window.height : 0,
+      className: sample.className,
+      processName: sample.processName,
+      title: sample.title,
+    },
+    // PowerShell 报的是物理像素，这里优先用同一坐标系下的显示器矩形。
+    displays: sample.monitor
+      ? [{ x: sample.monitor.x, y: sample.monitor.y, width: sample.monitor.width, height: sample.monitor.height }]
+      : displays,
+    self: { processName: selfProcessName(), titles: ['Lumi', 'Lumi Music', 'Lumi 桌面歌词'] },
+  });
+  const suppressed = verdict.suppress || !!sample.fullscreen;
+  if (suppressed && Date.now() >= fullscreenUserOverrideUntil && !presence.has(presenceGuard.REASONS.FULLSCREEN)) {
+    applyPresenceSuppression(presenceGuard.REASONS.FULLSCREEN);
+  } else if (!suppressed && presence.has(presenceGuard.REASONS.FULLSCREEN)) {
+    releasePresenceSuppression(presenceGuard.REASONS.FULLSCREEN);
+  }
+}
+
+function selfProcessName() {
+  try {
+    return path.basename(process.execPath || '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function startFullscreenWatcher() {
+  stopFullscreenWatcher();
+  fullscreenSupported = process.platform === 'win32';
+  if (!settings.fullscreenSuppress || IS_SNAPSHOT || IS_PET_PREVIEW || !fullscreenSupported) return false;
+  if (!fs.existsSync(FULLSCREEN_SCRIPT)) {
+    fullscreenSupported = false;
+    return false;
+  }
+  try {
+    const child = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        FULLSCREEN_SCRIPT,
+        '-ParentPid',
+        String(process.pid),
+      ],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    const state = { child, buffer: '' };
+    fullscreenWatch = state;
+    child.on('error', () => {
+      // 没有 PowerShell / 被策略拦截：降级成「检测器不可用」，界面只显示说明。
+      fullscreenSupported = false;
+      if (fullscreenWatch === state) fullscreenWatch = null;
+    });
+    child.on('exit', () => {
+      if (fullscreenWatch === state) fullscreenWatch = null;
+    });
+    if (child.stdout) {
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        state.buffer += chunk;
+        const lines = state.buffer.split(/\r?\n/);
+        state.buffer = lines.pop() || '';
+        if (state.buffer.length > 8192) state.buffer = '';
+        for (const line of lines) {
+          const text = line.trim();
+          if (!text.startsWith('{')) continue;
+          let sample = null;
+          try {
+            sample = JSON.parse(text);
+          } catch {
+            continue;
+          }
+          handleFullscreenSample(sample);
+        }
+      });
+    }
+    return true;
+  } catch {
+    fullscreenWatch = null;
+    return false;
+  }
+}
+
+function syncFullscreenWatcher() {
+  if (!settings.fullscreenSuppress) {
+    stopFullscreenWatcher();
+    if (presence.has(presenceGuard.REASONS.FULLSCREEN)) releasePresenceSuppression(presenceGuard.REASONS.FULLSCREEN);
+    return;
+  }
+  startFullscreenWatcher();
+}
+
+// ---------------------------------------------------------------- Phase 7 · companion
+
+function companionDisplayName() {
+  if (!petMemory) return 'Lumi';
+  try {
+    const summary = petMemory.summary();
+    return summary.displayName || 'Lumi';
+  } catch {
+    return 'Lumi';
+  }
+}
+
+function companionContext() {
+  let memory = {};
+  if (petMemory) {
+    try {
+      const summary = petMemory.summary();
+      const snapshot = petMemory.snapshot();
+      memory = {
+        ...summary,
+        topArtists: snapshot.topArtists,
+        topTracks: snapshot.topTracks,
+        todayListenSec: listenMeter ? listenMeter.todaySec() : 0,
+      };
+    } catch {
+      memory = {};
+    }
+  }
+  const snapshot = focusTimer ? focusTimer.getSnapshot() : null;
+  return {
+    player: {
+      title: lastPlayerState.title,
+      artist: lastPlayerState.artist,
+      playing: !!lastPlayerState.playing,
+      hasTrack: !!lastPlayerState.hasTrack,
+      muted: !!lastPlayerState.muted,
+      volume: Number.isFinite(lastPlayerState.volume) ? lastPlayerState.volume : 0.85,
+    },
+    focus: snapshot
+      ? { phase: snapshot.phase, active: snapshot.active, remainingMs: snapshot.remainingMs }
+      : { phase: 'idle', active: false, remainingMs: 0 },
+    memory,
+    settings: { dnd: !!settings.dnd, voiceEnabled: !!settings.voiceEnabled },
+    now: Date.now(),
+  };
+}
+
+function companionPublicConfig() {
+  const info = companionRouter
+    ? companionRouter.describe({
+        enabled: !!settings.companionAiEnabled,
+        baseUrl: companionConfig.baseUrl,
+        model: companionConfig.model,
+        apiKey: companionConfig.apiKey,
+      })
+    : { enabled: false, configured: false, baseUrl: '', model: '', hasApiKey: false };
+  return {
+    ...info,
+    enabled: !!settings.companionAiEnabled,
+    voiceEnabled: !!settings.voiceEnabled,
+    encryptionAvailable: encryptionAvailable(),
+    lastRoute: companionLastRoute,
+    defaultModel: companion.MODEL_DEFAULTS.model,
+  };
+}
+
+function encryptionAvailable() {
+  try {
+    return typeof safeStorage !== 'undefined' && typeof safeStorage.isEncryptionAvailable === 'function'
+      ? !!safeStorage.isEncryptionAvailable()
+      : false;
+  } catch {
+    return false;
+  }
+}
+
+function encryptSecret(text) {
+  if (!text) return '';
+  try {
+    if (encryptionAvailable()) {
+      const buffer = safeStorage.encryptString(text);
+      return 'v1:' + buffer.toString('base64');
+    }
+  } catch {
+    /* 加密不可用时绝不落明文，直接丢弃 */
+  }
+  return '';
+}
+
+function decryptSecret(encoded) {
+  const raw = typeof encoded === 'string' ? encoded : '';
+  if (!raw.startsWith('v1:')) return '';
+  try {
+    if (!encryptionAvailable()) return '';
+    const buffer = Buffer.from(raw.slice(3), 'base64');
+    return safeStorage.decryptString(buffer) || '';
+  } catch {
+    return '';
+  }
+}
+
+// 密钥只以 safeStorage 密文形式落在 state.json，内存里也不参与任何日志 / 导出。
+function loadCompanionConfig() {
+  const saved = store ? store.get('companion') : null;
+  const raw = saved && typeof saved === 'object' ? saved : {};
+  companionConfig = {
+    baseUrl: companion.validateBaseUrl(raw.baseUrl),
+    model: typeof raw.model === 'string' ? raw.model.slice(0, 80) : '',
+    apiKeyEnc: typeof raw.apiKeyEnc === 'string' ? raw.apiKeyEnc : '',
+    apiKey: '',
+  };
+  if (companionConfig.apiKeyEnc) companionConfig.apiKey = decryptSecret(companionConfig.apiKeyEnc);
+}
+
+function persistCompanionConfig() {
+  if (!store) return;
+  store.set('companion', {
+    baseUrl: companionConfig.baseUrl,
+    model: companionConfig.model,
+    apiKeyEnc: companionConfig.apiKeyEnc,
+  });
+}
+
+function updateCompanionConfig(patch) {
+  const input = patch && typeof patch === 'object' ? patch : {};
+  if (Object.prototype.hasOwnProperty.call(input, 'baseUrl')) {
+    companionConfig.baseUrl = companion.validateBaseUrl(input.baseUrl);
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'model')) {
+    companionConfig.model = typeof input.model === 'string' ? input.model.trim().slice(0, 80) : '';
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'apiKey')) {
+    const key = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+    if (key) {
+      companionConfig.apiKey = key;
+      companionConfig.apiKeyEnc = encryptSecret(key);
+      companionLastRoute = '';
+    } else {
+      companionConfig.apiKey = '';
+      companionConfig.apiKeyEnc = '';
+    }
+  }
+  persistCompanionConfig();
+  broadcastSystemStatus();
+  return companionPublicConfig();
+}
+
+/** 桌宠气泡 + 灯光口型：语音门控在主进程算好，渲染层只负责真正朗读。 */
+function petSay(text, mood) {
+  const clean = companion.sanitizeSpeakText(text, 90);
+  if (!clean) return false;
+  const plan = companion.resolveVoicePlan({
+    enabled: !!settings.voiceEnabled,
+    text: clean,
+    hour: new Date().getHours(),
+    dnd: !!settings.dnd,
+    focusing: !!(focusTimer && focusTimer.isEngaged()),
+  });
+  sendToPet('pet:say', {
+    text: clean,
+    mood: mood === 'focus' ? 'focus' : mood === 'happy' ? 'happy' : 'idle',
+    at: Date.now(),
+    voice: { speak: plan.speak, reason: plan.reason, text: plan.text, enabled: !!settings.voiceEnabled },
+  });
+  return true;
+}
+
+function sendVolumeStep(delta) {
+  const step = Number(delta);
+  if (!Number.isFinite(step) || step === 0) return false;
+  return sendToMain('player:volume-step', { delta: step });
+}
+
+/** 伙伴动作只走白名单：main 是最终的执行闸门。 */
+function performCompanionAction(action) {
+  const safe = companion.sanitizeAction(action && action.action, action && action.args);
+  const name = safe.action;
+  if (name === companion.ACTIONS.NONE) return safe;
+  if (companion.PLAYER_ACTIONS.has(name)) {
+    runPlayerCommand(name);
+    return safe;
+  }
+  switch (name) {
+    case companion.ACTIONS.VOLUME_SET:
+      sendToMain('player:set-volume', { volume: safe.args.volume });
+      break;
+    case companion.ACTIONS.FOCUS_START:
+      startFocus({ minutes: safe.args.minutes });
+      break;
+    case companion.ACTIONS.FOCUS_STOP:
+      stopFocus();
+      break;
+    case companion.ACTIONS.LYRICS_OPEN:
+      updateSettings({ desktopLyrics: true });
+      break;
+    case companion.ACTIONS.LYRICS_CLOSE:
+      updateSettings({ desktopLyrics: false });
+      break;
+    case companion.ACTIONS.LYRICS_TOGGLE:
+      updateSettings({ desktopLyrics: !settings.desktopLyrics });
+      break;
+    case companion.ACTIONS.LYRICS_LOCK:
+      updateSettings({ lyricsClickThrough: true });
+      break;
+    case companion.ACTIONS.LYRICS_UNLOCK:
+      updateSettings({ lyricsClickThrough: false });
+      break;
+    default:
+      break;
+  }
+  return safe;
+}
+
+async function askCompanion(text) {
+  const input = companion.normalizeInput(text);
+  if (!input) return { ok: false, error: 'empty', reply: '' };
+  const context = companionContext();
+  let result = null;
+  try {
+    result = await companion.converse(input, context, {
+      router: settings.companionAiEnabled ? companionRouter : null,
+      modelConfig: {
+        enabled: !!settings.companionAiEnabled,
+        baseUrl: companionConfig.baseUrl,
+        model: companionConfig.model,
+        apiKey: companionConfig.apiKey,
+      },
+      history: companionHistory.slice(-4),
+    });
+  } catch {
+    // 本地大脑理论上不会抛错；真抛了也退回一句安全回复，绝不把异常抛给界面。
+    result = { reply: '刚才走神了一下，再说一遍？', mood: 'idle', action: 'none', args: {}, source: 'local', reason: 'error' };
+  }
+  companionLastRoute = result.reason || '';
+  const applied = performCompanionAction(result);
+  companionHistory.push({ role: 'user', content: input }, { role: 'assistant', content: result.reply });
+  if (companionHistory.length > 8) companionHistory = companionHistory.slice(companionHistory.length - 8);
+  petSay(result.reply, result.mood);
+  return {
+    ok: true,
+    reply: result.reply,
+    mood: result.mood,
+    action: applied.action,
+    args: applied.args,
+    source: result.source,
+    route: companionLastRoute,
+    name: companionDisplayName(),
+  };
+}
+
+function openCompanionInput() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    setTimeout(() => sendToMain('companion:open-input', {}), 900);
+    return true;
+  }
+  if (isMini || !mainWindow.isVisible()) exitMini();
+  mainWindow.show();
+  mainWindow.focus();
+  return sendToMain('companion:open-input', {});
+}
+
+function refreshCompanionShortcut() {
+  try {
+    if (companionShortcutRegistered) {
+      globalShortcut.unregister(systemShell.COMPANION_SHORTCUT.accelerator);
+      companionShortcutRegistered = false;
+    }
+    // 仅在启用全局快捷键时可选注册；被占用时静默跳过，不占用核心快捷键状态表。
+    if (!settings.globalShortcutsEnabled || IS_SNAPSHOT) return false;
+    companionShortcutRegistered = globalShortcut.register(systemShell.COMPANION_SHORTCUT.accelerator, () => {
+      openCompanionInput();
+    });
+  } catch {
+    companionShortcutRegistered = false;
+  }
+  return companionShortcutRegistered;
+}
+
 // ---------------------------------------------------------------- pet glide
 
 function stopPetGlide() {
@@ -1372,6 +2192,42 @@ function refreshTrayMenu() {
     {
       label: petVisible ? '隐藏桌面宠物' : '显示桌面宠物',
       click: () => togglePetVisibility(),
+    },
+    // 误判全屏 / 手动收起后的兜底入口：一键把桌宠叫回来。
+    {
+      label: '恢复桌宠显示',
+      enabled: presence.isSuppressed() || !petVisible,
+      click: () => forceRestorePet(),
+    },
+    { type: 'separator' },
+    {
+      label: '跟 Lumi 说一句',
+      click: () => openCompanionInput(),
+    },
+    {
+      label: '桌面歌词',
+      type: 'checkbox',
+      checked: !!settings.desktopLyrics,
+      click: (item) => updateSettings({ desktopLyrics: !!item.checked }),
+    },
+    {
+      label: '歌词窗点击穿透（不挡桌面操作）',
+      type: 'checkbox',
+      enabled: !!settings.desktopLyrics,
+      checked: !!settings.lyricsClickThrough,
+      click: (item) => updateSettings({ lyricsClickThrough: !!item.checked }),
+    },
+    {
+      label: '全屏应用时自动隐藏桌宠',
+      type: 'checkbox',
+      checked: !!settings.fullscreenSuppress,
+      click: (item) => updateSettings({ fullscreenSuppress: !!item.checked }),
+    },
+    {
+      label: '语音朗读桌宠台词（可选）',
+      type: 'checkbox',
+      checked: !!settings.voiceEnabled,
+      click: (item) => updateSettings({ voiceEnabled: !!item.checked }),
     },
     { type: 'separator' },
     {
@@ -1691,7 +2547,17 @@ function setupIpc() {
 
   // 播放器状态 -> 宠物（通过主进程做中转，宠物窗口始终同步）
   ipcMain.on('player:state', (_e, state) => {
+    const previousPlaying = !!(lastPlayerState && lastPlayerState.playing);
     lastPlayerState = state || lastPlayerState;
+    // Phase 7：今日听歌时长由主进程按播放态累计，供「我今天听了多久」回答。
+    if (listenMeter) {
+      try {
+        listenMeter.tick(!!lastPlayerState.playing, Date.now());
+      } catch {
+        /* ignore */
+      }
+    }
+    if (previousPlaying !== !!lastPlayerState.playing) broadcastSystemStatus();
     // 播放中即使主窗口隐藏（迷你桌宠模式），也要保持节拍定时器不降频；
     // 暂停/空闲时恢复后台节流以节省电量与 CPU。
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1725,8 +2591,56 @@ function setupIpc() {
 
   ipcMain.on('pet:command', (_e, cmd) => {
     // 桌宠发来的命令与全局快捷键 / 托盘共用同一条白名单派发路径。
-    runPlayerCommand(typeof cmd === 'string' ? cmd : '');
+    const name = typeof cmd === 'string' ? cmd : '';
+    if (name === 'volume-up' || name === 'volume-down') {
+      sendVolumeStep(name === 'volume-up' ? overlay.VOLUME.step : -overlay.VOLUME.step);
+      return;
+    }
+    runPlayerCommand(name);
   });
+
+  // Phase 7：桌宠悬停滚轮调音量。delta 由渲染层做防抖后给出，这里只做二次钳制。
+  ipcMain.on('pet:volume-step', (_e, payload) => {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const delta = Number(data.delta);
+    if (!Number.isFinite(delta) || delta === 0) return;
+    const clamped = Math.max(-overlay.VOLUME.step * 4, Math.min(overlay.VOLUME.step * 4, delta));
+    sendVolumeStep(clamped);
+  });
+
+  // ---- Phase 7：桌面歌词窗 ----
+  ipcMain.on('lyrics:update', (_e, payload) => handleLyricsUpdate(payload));
+  ipcMain.handle('lyrics:get-state', () => lyricsPublicState());
+  ipcMain.handle('lyrics:toggle', (_e, force) =>
+    setDesktopLyricsEnabled(typeof force === 'boolean' ? force : !settings.desktopLyrics)
+  );
+  ipcMain.handle('lyrics:set-lock', (_e, locked) => {
+    updateSettings({ lyricsClickThrough: typeof locked === 'boolean' ? locked : true });
+    return lyricsPublicState();
+  });
+  ipcMain.handle('lyrics:font', (_e, delta) => {
+    setLyricsFontScale(delta);
+    return lyricsPublicState();
+  });
+  ipcMain.handle('lyrics:close', () => {
+    updateSettings({ desktopLyrics: false });
+    return lyricsPublicState();
+  });
+  // 歌词窗自己拖动后回报位置（原生 -webkit-app-region: drag 之外的兜底路径）。
+  ipcMain.on('lyrics:move', (_e, pos) => {
+    if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return;
+    if (store) store.setDeferred('lyricsPos', { x: Math.round(pos.x), y: Math.round(pos.y) });
+  });
+
+  // ---- Phase 7：在场守卫 ----
+  ipcMain.handle('presence:get-state', () => presencePublicState());
+  ipcMain.handle('presence:force-restore', () => forceRestorePet());
+
+  // ---- Phase 7：本地对话伙伴（可选模型 / 可选语音）----
+  ipcMain.handle('companion:ask', (_e, text) => askCompanion(text));
+  ipcMain.handle('companion:get-config', () => companionPublicConfig());
+  ipcMain.handle('companion:update-config', (_e, patch) => updateCompanionConfig(patch));
+  ipcMain.handle('companion:open-input', () => openCompanionInput());
 
   ipcMain.on('pet:open-player', () => exitMini());
   ipcMain.on('pet:quit', () => {
@@ -1740,6 +2654,19 @@ function setupIpc() {
       { label: '播放 / 暂停', click: () => mainWindow && mainWindow.webContents.send('hotkey', 'toggle') },
       { label: '上一首', click: () => mainWindow && mainWindow.webContents.send('hotkey', 'prev') },
       { label: '下一首', click: () => mainWindow && mainWindow.webContents.send('hotkey', 'next') },
+      { type: 'separator' },
+      // Phase 7：桌宠右键就是最轻的对话入口。
+      { label: '跟 Lumi 说一句', click: () => openCompanionInput() },
+      {
+        label: settings.desktopLyrics ? '关闭桌面歌词' : '打开桌面歌词',
+        click: () => updateSettings({ desktopLyrics: !settings.desktopLyrics }),
+      },
+      {
+        label: settings.lyricsClickThrough ? '解锁歌词窗（可拖动定位）' : '锁定歌词窗（点击穿透）',
+        enabled: !!settings.desktopLyrics,
+        click: () => updateSettings({ lyricsClickThrough: !settings.lyricsClickThrough }),
+      },
+      { label: '恢复桌宠显示', click: () => forceRestorePet() },
       { type: 'separator' },
       { label: '退出', click: () => { quiting = true; app.quit(); } },
     ]).popup({ window: petWindow });
@@ -1872,6 +2799,26 @@ if (!gotLock) {
     settings = systemShell.normalizeSettings(store.get('settings'));
     if (!systemShell.settingsEqual(store.get('settings'), settings)) store.set('settings', settings);
 
+    // Phase 7：歌词窗字号 / 可选模型配置都在启动时读回，密钥只在此解密到内存。
+    const savedFontScale = Number(store.get('lyricsFontScale'));
+    lyricsFontScale = Number.isFinite(savedFontScale)
+      ? overlay.stepFontScale(savedFontScale, 0)
+      : overlay.FONT_SCALE.initial;
+    lastLyrics = overlay.normalizeLyricsUpdate({
+      line: '',
+      nextLine: '',
+      playing: false,
+      title: '',
+      artist: '',
+      index: -1,
+    });
+    listenMeter = companion.createListenMeter();
+    companionRouter = companion.createModelRouter({
+      fetchImpl: typeof fetch === 'function' ? fetch : null,
+      logger: console,
+    });
+    loadCompanionConfig();
+
     // Phase 5：番茄钟状态独立落在 userData/focus-state.json；断电后在这里续跑或结算。
     focusStore = new focus.FocusStore(dir);
     focusTimer = focus.createFocusTimer();
@@ -1890,6 +2837,7 @@ if (!gotLock) {
 
     registerProtocol();
     setupIpc();
+    setupPowerMonitor();
     createMainWindow();
     ensurePet();
 
@@ -1946,6 +2894,7 @@ if (!gotLock) {
     stopWindowDrag();
     stopCursorTracking();
     stopPetGlide();
+    stopFullscreenWatcher();
     if (focusTicker) {
       clearInterval(focusTicker);
       focusTicker = null;

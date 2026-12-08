@@ -1,0 +1,275 @@
+/* ---------------------------------------------------------------
+   Lumi · 桌面歌词独立窗（Phase 7 / P7-1）
+
+   透明、无边框、置顶。两种形态：
+   - locked（默认）：整窗点击穿透，只有歌词本身，不挡任何桌面操作；
+   - 解锁：可拖动定位，顶部浮出轻量工具条（锁 / 字号 -/+ / 关闭）。
+
+   动画只用 transform / opacity：逐行高亮靠 translateY + opacity 过渡，
+   没有滤镜、没有 canvas、没有逐帧 rAF。
+--------------------------------------------------------------- */
+
+:root {
+  --lyrics-scale: 1;
+  --lyrics-cyan: #6ef4f6;
+  --lyrics-cyan-soft: rgba(110, 244, 246, 0.42);
+  --lyrics-ink: #eef7fa;
+  --lyrics-ink-dim: rgba(232, 245, 250, 0.52);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+  color: var(--lyrics-ink);
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+/* 整窗默认可拖动：解锁后按住任意空白处即可移动位置。 */
+body {
+  -webkit-app-region: drag;
+}
+
+body.locked {
+  -webkit-app-region: no-drag;
+  pointer-events: none;
+}
+
+.lyrics-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: calc(6px * var(--lyrics-scale));
+  height: 100%;
+  padding: calc(12px * var(--lyrics-scale)) calc(22px * var(--lyrics-scale));
+  border-radius: calc(18px * var(--lyrics-scale));
+  background:
+    radial-gradient(120% 160% at 12% 0%, rgba(110, 244, 246, 0.14), transparent 62%),
+    linear-gradient(180deg, rgba(12, 16, 22, 0.82), rgba(8, 11, 15, 0.72));
+  border: 1px solid rgba(140, 232, 240, 0.16);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.38);
+  transition: border-color 260ms ease, background 260ms ease;
+}
+
+body.locked .lyrics-shell {
+  /* 锁定时再淡一点，完全不抢桌面视线。 */
+  background:
+    radial-gradient(120% 160% at 12% 0%, rgba(110, 244, 246, 0.1), transparent 62%),
+    linear-gradient(180deg, rgba(10, 13, 18, 0.7), rgba(7, 9, 13, 0.58));
+  border-color: rgba(140, 232, 240, 0.1);
+}
+
+body.nolyrics .lyrics-shell {
+  background:
+    radial-gradient(120% 160% at 12% 0%, rgba(110, 244, 246, 0.08), transparent 60%),
+    linear-gradient(180deg, rgba(10, 13, 18, 0.58), rgba(7, 9, 13, 0.46));
+}
+
+/* ------------------------------------------------------------- 歌词两行 */
+
+.lyrics-body {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4px * var(--lyrics-scale));
+  min-height: 0;
+}
+
+.lyrics-current {
+  font-size: calc(25px * var(--lyrics-scale));
+  line-height: 1.28;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #f6feff;
+  text-shadow:
+    0 0 calc(14px * var(--lyrics-scale)) var(--lyrics-cyan-soft),
+    0 1px 2px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transform: translateY(0);
+  opacity: 1;
+  transition: transform 420ms cubic-bezier(0.22, 0.85, 0.3, 1), opacity 320ms ease;
+}
+
+.lyrics-next {
+  font-size: calc(14px * var(--lyrics-scale));
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--lyrics-ink-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: transform 420ms cubic-bezier(0.22, 0.85, 0.3, 1), opacity 320ms ease;
+}
+
+/* 换行瞬间：新句从下方轻轻推上来，下一句同步淡出。 */
+.lyrics-body.is-swapping .lyrics-current {
+  transform: translateY(9px);
+  opacity: 0;
+}
+
+.lyrics-body.is-swapping .lyrics-next {
+  transform: translateY(6px);
+  opacity: 0;
+}
+
+body.nolyrics .lyrics-current {
+  font-size: calc(21px * var(--lyrics-scale));
+  text-shadow: none;
+  color: rgba(238, 247, 250, 0.9);
+}
+
+body.nolyrics .lyrics-next {
+  color: rgba(232, 245, 250, 0.38);
+}
+
+body.paused .lyrics-current {
+  opacity: 0.72;
+}
+
+/* ------------------------------------------------------------- 底部状态 */
+
+.lyrics-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: calc(14px * var(--lyrics-scale));
+  /* 给右下角的浮动工具条留出永不重叠的空间。 */
+  padding-right: calc(96px * var(--lyrics-scale));
+  font-size: calc(11px * var(--lyrics-scale));
+  color: rgba(200, 226, 234, 0.46);
+  letter-spacing: 0.02em;
+}
+
+.lyrics-live {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(200, 226, 234, 0.28);
+  transition: background 300ms ease, transform 300ms ease, opacity 300ms ease;
+}
+
+body.playing .lyrics-live {
+  background: var(--lyrics-cyan);
+  box-shadow: 0 0 8px var(--lyrics-cyan-soft);
+  animation: lyrics-breathe 2.6s ease-in-out infinite;
+}
+
+body.nolyrics .lyrics-foot {
+  opacity: 0;
+}
+
+.lyrics-meta {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes lyrics-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.72);
+    opacity: 0.62;
+  }
+}
+
+/* ------------------------------------------------------------- 悬浮工具条 */
+
+/* 解锁时浮在卡片右下角的轻量工具条：完全落在窗口内，不会被裁掉。 */
+.lyrics-toolbar {
+  position: absolute;
+  right: calc(10px * var(--lyrics-scale));
+  bottom: calc(4px * var(--lyrics-scale));
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: rgba(9, 12, 17, 0.82);
+  border: 1px solid rgba(140, 232, 240, 0.2);
+  backdrop-filter: blur(10px) saturate(1.2);
+  -webkit-app-region: no-drag;
+  opacity: 0;
+  transform: translateY(4px) scale(0.94);
+  pointer-events: none;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+body:not(.locked) .lyrics-toolbar {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.lyrics-btn {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(224, 245, 250, 0.72);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.lyrics-btn:hover {
+  background: rgba(110, 244, 246, 0.16);
+  color: #f2feff;
+}
+
+.lyrics-btn.is-on {
+  color: var(--lyrics-cyan);
+}
+
+.lyrics-btn svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lyrics-btn-sep {
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: rgba(140, 232, 240, 0.22);
+}
+
+/* 解锁时给一圈极淡的边光，提示"可拖动 / 可操作"。 */
+body:not(.locked) .lyrics-shell {
+  border-color: rgba(140, 232, 240, 0.34);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyrics-current,
+  .lyrics-next,
+  .lyrics-toolbar,
+  .lyrics-live {
+    transition: none;
+    animation: none;
+  }
+}

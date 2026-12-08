@@ -1601,6 +1601,47 @@
     }
   });
 
+  /* ---------------------------------------------------------------
+     Phase 7 · 跟唱律动
+
+     桌面歌词每推进一行，主进程会转发给桌宠。这里给一次"轻柔跟唱"：
+     点头 + 面罩声波轻推，绝不打断正在播放的 Sequence / 原子动作。
+     守卫全部收在这里，渲染层只管调用，避免两处条件漂移。
+  ---------------------------------------------------------------- */
+
+  const SING_ALONG = Object.freeze({ minGapMs: 1100, intensity: 0.55, speed: 1.15, visorStrength: 0.62 });
+
+  let lastSingAlongAt = 0;
+
+  /**
+   * @param {object} [options] { minGapMs, intensity, speed, force }
+   * @returns {boolean} 是否真的做了一次跟唱
+   */
+  function singAlong(options = {}) {
+    if (reduceMotion) return false;
+    if (state.paused || document.hidden) return false;
+    // 剧场（Sequence）进行中绝不插队，避免把多步表演打断成半截。
+    if (state.sequence) return false;
+    // 只在听歌态（vibe_chill / vibe_groove / vibe_hype）跟唱；睡眠、专注、待机不动。
+    if ((state.stance || '').indexOf('vibe_') !== 0) return false;
+    if (clock() < state.busyUntil) return false;
+    const gap = Number.isFinite(options.minGapMs) ? Math.max(0, options.minGapMs) : SING_ALONG.minGapMs;
+    if (lastSingAlongAt && clock() - lastSingAlongAt < gap) return false;
+
+    const played = playAtom('quickNod', {
+      params: {
+        intensity: Number.isFinite(options.intensity) ? options.intensity : SING_ALONG.intensity,
+        speed: Number.isFinite(options.speed) ? options.speed : SING_ALONG.speed,
+      },
+      force: !!options.force,
+    });
+    if (!played) return false;
+    lastSingAlongAt = clock();
+    // 面罩 eq 只在听歌态会自动进入，这里顺手推一下电平，形成"唱到这一句"的视觉。
+    pulseVisorEq(Number.isFinite(options.visorStrength) ? options.visorStrength : SING_ALONG.visorStrength);
+    return true;
+  }
+
   window.lumiMotion = {
     // legacy API
     sleep,
@@ -1636,6 +1677,8 @@
     longpressStart,
     longpressEnd,
     dizzy,
+    // Phase 7：桌面歌词逐行跟唱
+    singAlong,
   };
 
   applyStance('calm_float', { keepMood: true });

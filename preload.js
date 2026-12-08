@@ -89,4 +89,35 @@ contextBridge.exposeInMainWorld('lumi', {
   focusStop: () => ipcRenderer.invoke('focus:stop'),
   focusUpdateConfig: (patch) => ipcRenderer.invoke('focus:update-config', patch),
   onFocusState: on('focus:state'),
+
+  // ---- Phase 7 · 桌面歌词独立窗（透明置顶 / 点击穿透 / 字号 / 位置）----
+  publishLyrics: (payload) => ipcRenderer.send('lyrics:update', payload),
+  lyricsGetState: () => ipcRenderer.invoke('lyrics:get-state'),
+  lyricsToggle: (force) => ipcRenderer.invoke('lyrics:toggle', force),
+  lyricsSetLock: (locked) => ipcRenderer.invoke('lyrics:set-lock', locked),
+  lyricsFont: (delta) => ipcRenderer.invoke('lyrics:font', delta),
+  lyricsClose: () => ipcRenderer.invoke('lyrics:close'),
+  lyricsMove: (pos) => ipcRenderer.send('lyrics:move', pos),
+  onLyricsState: on('lyrics:state'),
+  onLyricsLine: on('lyrics:line'),
+  onLyricsChanged: on('lyrics:changed'),
+  onLyricsLock: on('lyrics:lock'),
+
+  // ---- Phase 7 · 桌宠滚轮控音 ----
+  petVolumeStep: (payload) => ipcRenderer.send('pet:volume-step', payload),
+  onVolumeStep: on('player:volume-step'),
+  onSetVolume: on('player:set-volume'),
+
+  // ---- Phase 7 · 锁屏 / 休眠 / 全屏抑制 ----
+  presenceGetState: () => ipcRenderer.invoke('presence:get-state'),
+  presenceForceRestore: () => ipcRenderer.invoke('presence:force-restore'),
+  onPresence: on('pet:presence'),
+
+  // ---- Phase 7 · 本地对话伙伴（可选模型 / 可选语音）----
+  companionAsk: (text) => ipcRenderer.invoke('companion:ask', text),
+  companionGetConfig: () => ipcRenderer.invoke('companion:get-config'),
+  companionUpdateConfig: (patch) => ipcRenderer.invoke('companion:update-config', patch),
+  companionOpenInput: () => ipcRenderer.invoke('companion:open-input'),
+  onCompanionOpenInput: on('companion:open-input'),
+  onPetSay: on('pet:say'),
 });

@@ -365,3 +365,40 @@ test('auto launch failures and unsupported hosts degrade safely', () => {
     note: '已从系统开机启动项移除',
   });
 });
+
+// ---------------------------------------------------------------- Phase 7 设置项
+
+test('phase 7 settings default to safe values and survive dirty patches', () => {
+  const defaults = normalizeSettings(null);
+  assert.equal(defaults.desktopLyrics, false, '桌面歌词默认关闭');
+  assert.equal(defaults.lyricsClickThrough, true, '歌词窗默认点击穿透，不挡桌面');
+  assert.equal(defaults.fullscreenSuppress, true, '全屏抑制默认开启');
+  assert.equal(defaults.voiceEnabled, false, '语音默认关闭');
+  assert.equal(defaults.companionAiEnabled, false, '模型对话默认关闭');
+  // 原有 7 个设置项口径不变。
+  for (const key of ['globalShortcutsEnabled', 'autoLaunch', 'dnd', 'notificationsEnabled', 'notifyTrack', 'notifyFocus', 'notifyLateNight']) {
+    assert.equal(typeof defaults[key], 'boolean');
+  }
+
+  const merged = mergeSettings(defaults, {
+    desktopLyrics: true,
+    voiceEnabled: 'yes',
+    companionAiEnabled: 1,
+    lyricsClickThrough: null,
+    fullscreenSuppress: false,
+  });
+  assert.equal(merged.desktopLyrics, true);
+  assert.equal(merged.fullscreenSuppress, false);
+  assert.equal(merged.voiceEnabled, false, '非布尔值必须是忽略而不是强制转换');
+  assert.equal(merged.companionAiEnabled, false);
+  assert.equal(merged.lyricsClickThrough, true);
+});
+
+test('phase 7 optional shortcut stays out of the four core accelerators', () => {
+  const { COMPANION_SHORTCUT } = require('../lib/system-shell');
+  assert.equal(SHORTCUTS.length, 4, '核心快捷键数量不变');
+  assert.equal(COMPANION_SHORTCUT.accelerator, 'CommandOrControl+Alt+L');
+  assert.equal(COMPANION_SHORTCUT.id, 'companion-input');
+  const core = SHORTCUTS.map((item) => item.accelerator);
+  assert.equal(core.includes(COMPANION_SHORTCUT.accelerator), false);
+});

@@ -83,6 +83,11 @@
     stareLastY: CY,
     stareCooldownUntil: 0,
     partReactAt: {},
+    // Phase 7：真实音量与静音态（由 player:state 回传，滚轮时先本地乐观更新）。
+    volume: 0.85,
+    muted: false,
+    volumePercent: 85,
+    voiceEnabled: false,
   };
 
   let interactive = false;
@@ -845,6 +850,15 @@
     state.title = nextTitle;
     state.artist = nextArtist;
     state.hasTrack = !!s.hasTrack;
+    // Phase 7：真实音量随 player:state 回传，弧形音量条以它为准（滚轮只是乐观预览）。
+    if (Number.isFinite(s.volume)) {
+      state.volume = Math.min(1, Math.max(0, Number(s.volume)));
+      state.muted = !!s.muted;
+      paintVolumeArc(state.volume * 100);
+    } else if (typeof s.muted === 'boolean') {
+      state.muted = !!s.muted;
+      paintVolumeArc(state.muted ? 0 : state.volume * 100);
+    }
 
     const firstState = !hasInitialState;
     hasInitialState = true;
@@ -892,6 +906,253 @@
     });
   } catch {
     /* preload missing */
+  }
+
+  // ------------------------------------------------------------- Phase 7 · 滚轮控音 + 弧形音量条
+  //
+  // 指针停在桌宠本体上时：上滚 +5%、下滚 -5%，45ms 防抖后通过 pet:volume-step 交给
+  // 播放器改真实音量；胸口 .volume-arc 用 stroke-dashoffset 表达 270° 弧长，
+  // 滚动瞬间亮起百分比微标签，1.4 秒没有滚轮操作后柔和淡出。
+  // 严格不干扰单击播/停、双击开窗、拖拽与部位热区：wheel 既不冒泡成 click 也不改指针捕获。
+
+  const VOLUME_ARC = Object.freeze({ radius: 21, sweepDeg: 270, step: 0.05, debounceMs: 45, fadeMs: 1400 });
+  const VOLUME_ARC_LENGTH = 2 * Math.PI * VOLUME_ARC.radius * (VOLUME_ARC.sweepDeg / 360);
+  const VOLUME_ARC_CIRCUMFERENCE = 2 * Math.PI * VOLUME_ARC.radius;
+
+  const volumeArcEl = document.querySelector('.volume-arc');
+  const volumeTrackEl = document.querySelector('.volume-arc-track');
+  const volumeLabelEl = document.getElementById('volumeLabel');
+
+  let volumeFadeTimer = 0;
+  let volumeHoldUntil = 0;
+  let wheelLastAt = 0;
+
+  if (volumeArcEl) {
+    volumeArcEl.style.strokeDasharray = VOLUME_ARC_LENGTH.toFixed(2) + ' ' + VOLUME_ARC_CIRCUMFERENCE.toFixed(2);
+  }
+  if (volumeTrackEl) {
+    volumeTrackEl.style.strokeDasharray = VOLUME_ARC_LENGTH.toFixed(2) + ' ' + VOLUME_ARC_CIRCUMFERENCE.toFixed(2);
+    volumeTrackEl.style.strokeDashoffset = '0';
+  }
+
+  function paintVolumeArc(percent) {
+    const value = Math.min(100, Math.max(0, Math.round(Number(percent) || 0)));
+    state.volumePercent = value;
+    if (volumeArcEl) {
+      const offset = VOLUME_ARC_LENGTH * (1 - value / 100);
+      volumeArcEl.style.strokeDashoffset = offset.toFixed(2);
+    }
+    if (volumeLabelEl) volumeLabelEl.textContent = value + '%';
+    body.classList.toggle('muted', !!state.muted);
+  }
+
+  function showVolumeArc(holdMs) {
+    body.classList.add('volume-active');
+    volumeHoldUntil = Math.max(volumeHoldUntil, now() + (Number.isFinite(holdMs) ? holdMs : 0));
+    if (volumeFadeTimer) window.clearTimeout(volumeFadeTimer);
+    volumeFadeTimer = window.setTimeout(() => {
+      volumeFadeTimer = 0;
+      if (now() < volumeHoldUntil) {
+        showVolumeArc(0);
+        return;
+      }
+      body.classList.remove('volume-active');
+    }, VOLUME_ARC.fadeMs);
+  }
+
+  function sendVolumeStep(direction) {
+    if (!window.lumi || typeof window.lumi.petVolumeStep !== 'function') return false;
+    try {
+      window.lumi.petVolumeStep({ delta: direction * VOLUME_ARC.step });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function nudgeVolume(direction) {
+    const next = Math.min(1, Math.max(0, Math.round((state.volume + direction * VOLUME_ARC.step) * 100) / 100));
+    state.volume = next;
+    if (next > 0) state.muted = false;
+    paintVolumeArc(next * 100);
+    showVolumeArc();
+    sendVolumeStep(direction);
+    applyHitTest();
+  }
+
+  petWrap.addEventListener(
+    'wheel',
+    (e) => {
+      if (state.snapLock || state.dragging || press) return;
+      // 只有指针真的在桌宠本体上才响应（气泡/空白区域不抢滚轮）。
+      if (!insideBody(state.cursorLocal) && !state.hovering) return;
+      const deltaY = Number(e.deltaY);
+      if (!Number.isFinite(deltaY) || deltaY === 0) return;
+      const at = now();
+      if (wheelLastAt && at - wheelLastAt < VOLUME_ARC.debounceMs) {
+        e.preventDefault();
+        return;
+      }
+      wheelLastAt = at;
+      e.preventDefault();
+      nudgeVolume(deltaY < 0 ? 1 : -1);
+    },
+    { passive: false }
+  );
+
+  // ------------------------------------------------------------- Phase 7 · 歌词跟唱
+
+  let lastSingLine = '';
+
+  function singAlongFromLyrics(payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    if (state.snapLock || document.hidden) return false;
+    if (!state.awake || state.dragging) return false;
+    if (!payload.playing) return false;
+    const line = typeof payload.line === 'string' ? payload.line : '';
+    if (!line || line === lastSingLine) return false;
+    lastSingLine = line;
+    // 跟唱守卫（vibe_* 听歌态 / 无 Sequence / 未暂停）全部在 pet-motion 里统一判断。
+    return !!motion('singAlong', { intensity: 0.55 });
+  }
+
+  if (typeof window.lumi.onLyricsLine === 'function') {
+    window.lumi.onLyricsLine((payload) => {
+      singAlongFromLyrics(payload);
+    });
+  }
+
+  // ------------------------------------------------------------- Phase 7 · 锁屏 / 休眠抑制
+
+  function forcePresenceSleep() {
+    cancelSleepTimer();
+    stopBlinking();
+    stopNoteLoop();
+    clearParticles();
+    clearTransientTimers();
+    releaseCoreHold();
+    hideTrackBubble();
+    state.awake = false;
+    state.hovering = false;
+    state.hoverPart = null;
+    state.dragging = false;
+    setClass('sleeping', true);
+    setClass('awake', false);
+    setClass('happy', false);
+    setClass('dancing', false);
+    setClass('tracking', false);
+    setClass('hud-on', false);
+    body.classList.add('presence-asleep');
+    // 全部微动与呼吸动画停住：锁屏 / 休眠期间桌宠是零动画的静帧。
+    try {
+      window.lumiMotion?.pauseAll?.();
+      window.lumiMotion?.sleep?.();
+    } catch {
+      /* motion library optional */
+    }
+    applyHitTest();
+  }
+
+  function resumeFromPresence() {
+    body.classList.remove('presence-asleep');
+    try {
+      window.lumiMotion?.resume?.();
+    } catch {
+      /* ignore */
+    }
+    if (!state.awake) wakeUp(false);
+    state.dancing = false;
+    updatePlayState();
+    startBlinking();
+    scheduleSleepCheck();
+    applyHitTest();
+  }
+
+  if (typeof window.lumi.onPresence === 'function') {
+    window.lumi.onPresence((payload) => {
+      const mode = payload && payload.mode;
+      if (mode === 'sleep') forcePresenceSleep();
+      else if (mode === 'wake') resumeFromPresence();
+    });
+  }
+
+  // ------------------------------------------------------------- Phase 7 · 对话回应（气泡 + 口型 + 语音）
+
+  let speechVoices = [];
+  function refreshVoices() {
+    try {
+      speechVoices = window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function'
+        ? window.speechSynthesis.getVoices() || []
+        : [];
+    } catch {
+      speechVoices = [];
+    }
+  }
+  refreshVoices();
+  try {
+    window.speechSynthesis?.addEventListener?.('voiceschanged', refreshVoices);
+  } catch {
+    /* 某些平台没有 voiceschanged */
+  }
+
+  function pickChineseVoice() {
+    if (!speechVoices.length) refreshVoices();
+    if (!speechVoices.length) return null;
+    const zh = speechVoices.filter((voice) => /^zh/i.test(String(voice.lang || '')));
+    if (!zh.length) return null;
+    return zh.find((voice) => /xiaoxiao|xiaoyi|huihui|yaoyao|tingting|mei|female/i.test(String(voice.name || ''))) || zh[0];
+  }
+
+  // 系统没有可用语音 / 免打扰 / 专注 / 深夜时一律静默：主进程已经把前三类算好，
+  // 这里补最后一层"系统是否真的有语音"的判断，任何异常都不出声也不报错。
+  function speakCompanionLine(text, plan) {
+    const voicePlan = plan && typeof plan === 'object' ? plan : {};
+    if (!voicePlan.speak) return false;
+    if (state.snapLock || document.hidden) return false;
+    if (typeof window.speechSynthesis === 'undefined') return false;
+    const sentence = String(voicePlan.text || text || '').trim();
+    if (!sentence) return false;
+    const voice = pickChineseVoice();
+    if (!voice) return false;
+    try {
+      const utter = new SpeechSynthesisUtterance(sentence.slice(0, 90));
+      utter.voice = voice;
+      utter.lang = 'zh-CN';
+      utter.rate = 0.92;
+      utter.pitch = 1.06;
+      utter.volume = 0.9;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utter);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function replyMoodToBubble(mood) {
+    if (mood === 'happy') return 'happy';
+    if (mood === 'focus') return 'focus';
+    return 'idle';
+  }
+
+  if (typeof window.lumi.onPetSay === 'function') {
+    window.lumi.onPetSay((payload) => {
+      if (!payload || typeof payload.text !== 'string' || !payload.text.trim()) return;
+      if (state.snapLock) return;
+      const text = payload.text.trim();
+      // 气泡自带打字机与"说话口型"（lumiMotion.setSpeaking），这里只补一个回应小动作。
+      const shown = window.lumiBubble && typeof window.lumiBubble.show === 'function'
+        ? window.lumiBubble.show({ text, mood: replyMoodToBubble(payload.mood), scene: 'companion' }, { holdMs: 6400, allowSleeping: true })
+        : false;
+      if (!shown) showTrackBubble(text, 6000);
+      const debug = motion('getDebugState');
+      const busy = !!(debug && (debug.sequence || debug.busy));
+      if (!busy && !document.hidden) {
+        motion('playAtom', payload.mood === 'happy' ? 'happyPulse' : 'quickNod', { params: { intensity: 0.7 } });
+      }
+      speakCompanionLine(text, payload.voice);
+      broadcastPetEvent({ type: 'companion_reply', part: 'body', source: payload.source || 'local' });
+    });
   }
 
   // ------------------------------------------------------------- interactions
@@ -1469,6 +1730,9 @@
   try {
     window.lumi.onPetSettings?.((settings) => {
       p5.suppressDnd = !!(settings && settings.dnd);
+      // Phase 7：语音开关与桌面歌词状态下发给桌宠，气泡/口型据此决定是否朗读。
+      state.voiceEnabled = !!(settings && settings.voiceEnabled);
+      body.classList.toggle('voice-enabled', state.voiceEnabled);
       applySpeechSuppression();
     });
   } catch {
@@ -2200,6 +2464,58 @@
     },
   };
 
+  // 验证 / 调试扶手（CDP、preview、Phase 7 验收截图都用它，不引入任何常驻调试 UI）。
+  window.lumiPetPhase7 = {
+    getVolume() {
+      return {
+        percent: state.volumePercent,
+        volume: state.volume,
+        muted: state.muted,
+        active: body.classList.contains('volume-active'),
+        label: volumeLabelEl ? volumeLabelEl.textContent : '',
+      };
+    },
+    setVolume(percent, holdMs) {
+      paintVolumeArc(percent);
+      showVolumeArc(Number.isFinite(holdMs) ? holdMs : 0);
+      return state.volumePercent;
+    },
+    holdVolume(ms) {
+      showVolumeArc(Number.isFinite(ms) ? ms : 6000);
+      return state.volumePercent;
+    },
+    wheel(direction, times = 1) {
+      const count = Math.max(1, Math.min(20, Math.round(Number(times) || 1)));
+      for (let i = 0; i < count; i += 1) nudgeVolume(direction < 0 ? -1 : 1);
+      return state.volumePercent;
+    },
+    singAlong(payload) {
+      return singAlongFromLyrics(payload || { line: '验收：这一句在跟唱', playing: true });
+    },
+    say(text, mood) {
+      return window.lumiBubble?.show?.({ text: String(text || ''), mood: mood || 'idle' }, { holdMs: 8000, allowSleeping: true }) || false;
+    },
+    speak(text) {
+      return speakCompanionLine(text, { speak: true, text });
+    },
+    presenceSleep: () => forcePresenceSleep(),
+    presenceWake: () => resumeFromPresence(),
+    getDebugState() {
+      const motionState = motion('getDebugState') || null;
+      return {
+        volume: state.volumePercent,
+        muted: state.muted,
+        volumeActive: body.classList.contains('volume-active'),
+        presenceAsleep: body.classList.contains('presence-asleep'),
+        voiceEnabled: state.voiceEnabled,
+        voices: speechVoices.length,
+        lastSingLine,
+        stance: motionState ? motionState.stance : '',
+        sequence: motionState ? motionState.sequence : null,
+      };
+    },
+  };
+
   // ------------------------------------------------------------- boot
 
   // The pet is awake as soon as the app starts. It only dozes off after two
@@ -2207,6 +2523,7 @@
   state.awake = true;
   setClass('sleeping', false);
   setClass('awake', true);
+  paintVolumeArc(state.volume * 100);
   showHint();
   motion('wake');
   startBlinking();

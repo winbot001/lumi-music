@@ -1,0 +1,565 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const {
+  ACTIONS,
+  ACTION_LIST,
+  ACTION_WHITELIST,
+  PLAYER_ACTIONS,
+  FOCUS_MINUTES,
+  VOICE_REASONS,
+  MODEL_REASONS,
+  normalizeInput,
+  parseIntent,
+  normalizeContext,
+  composeReply,
+  ask,
+  sanitizeAction,
+  sanitizeSpeakText,
+  isQuietHour,
+  resolveVoicePlan,
+  voiceUtteranceOptions,
+  createListenMeter,
+  validateBaseUrl,
+  buildChatUrl,
+  buildChatRequest,
+  parseChatResponse,
+  redactSecrets,
+  createModelRouter,
+  buildModelMessages,
+  converse,
+  formatMinutes,
+} = require('../lib/pet-companion.js');
+
+// 固定随机源：所有回复断言都不受 Math.random 影响。
+const rng = () => 0;
+
+const CTX = {
+  player: { title: '雨巷收音机', artist: '林间电台', playing: true, hasTrack: true, muted: false, volume: 0.6 },
+  focus: { phase: 'idle', active: false, remainingMs: 0 },
+  memory: {
+    displayName: 'Lumi',
+    tier: 'warm',
+    affinity: 42,
+    seenDays: 9,
+    totalListenMinutes: 320,
+    todayListenSec: 720,
+    topArtists: [{ name: '林间电台', count: 18 }, { name: 'Aurora', count: 11 }],
+    topTracks: [{ name: '雨巷收音机', artist: '林间电台', count: 9 }],
+  },
+  settings: { dnd: false, voiceEnabled: false },
+  now: new Date(2026, 4, 12, 15, 30).getTime(),
+  hour: 15,
+  rng,
+};
+
+// ---------------------------------------------------------------- 输入归一化
+
+test('companion: normalizeInput 归一化全角与空白，并截断超长输入', () => {
+  assert.equal(normalizeInput('  下一首  '), '下一首');
+  assert.equal(normalizeInput('ＮＥＸＴ　２５'), 'NEXT 25');
+  assert.equal(normalizeInput(null), '');
+  assert.equal(normalizeInput(123), '');
+  assert.equal(normalizeInput('a'.repeat(400)).length, 200);
+});
+
+// ---------------------------------------------------------------- 白名单
+
+test('companion: 动作白名单不可变且不含危险动作', () => {
+  assert.ok(ACTION_LIST.length >= 15);
+  assert.ok(Object.isFrozen(ACTION_LIST));
+  for (const action of ACTION_LIST) {
+    assert.equal(typeof action, 'string');
+    assert.ok(ACTION_WHITELIST.has(action));
+  }
+  for (const bad of ['exec', 'shell', 'rm', 'open-url', 'eval', 'run']) {
+    assert.equal(ACTION_WHITELIST.has(bad), false);
+  }
+  assert.equal(PLAYER_ACTIONS.has(ACTIONS.NEXT), true);
+  assert.equal(PLAYER_ACTIONS.has(ACTIONS.FOCUS_START), false);
+});
+
+test('companion: sanitizeAction 只放行白名单并钳制参数', () => {
+  assert.deepEqual(sanitizeAction('next'), { action: 'next', args: {} });
+  assert.deepEqual(sanitizeAction('NEXT'), { action: 'next', args: {} });
+  assert.deepEqual(sanitizeAction('exec', { cmd: 'calc' }), { action: 'none', args: {} });
+  assert.deepEqual(sanitizeAction('none'), { action: 'none', args: {} });
+  assert.deepEqual(sanitizeAction(null), { action: 'none', args: {} });
+  assert.deepEqual(sanitizeAction('focus-start', { minutes: 999 }), { action: 'focus-start', args: { minutes: 180 } });
+  assert.deepEqual(sanitizeAction('focus-start', { minutes: -5 }), { action: 'focus-start', args: { minutes: 1 } });
+  assert.deepEqual(sanitizeAction('focus-start', {}), { action: 'focus-start', args: { minutes: FOCUS_MINUTES.fallback } });
+  assert.deepEqual(sanitizeAction('volume-up'), { action: 'volume-up', args: { delta: 0.05 } });
+  assert.deepEqual(sanitizeAction('volume-down'), { action: 'volume-down', args: { delta: -0.05 } });
+  assert.deepEqual(sanitizeAction('volume-set', { volume: 2 }), { action: 'volume-set', args: { volume: 1 } });
+});
+
+// ---------------------------------------------------------------- 意图解析
+
+test('companion: 切歌与播控指令都能本地识别', () => {
+  const cases = [
+    ['下一首', ACTIONS.NEXT],
+    ['换一首吧', ACTIONS.NEXT],
+    ['上一首', ACTIONS.PREV],
+    ['暂停', ACTIONS.PAUSE],
+    ['先暂停一下', ACTIONS.PAUSE],
+    ['继续播放', ACTIONS.PLAY],
+    ['播放吧', ACTIONS.PLAY],
+    ['静音', ACTIONS.MUTE_TOGGLE],
+    ['取消静音', ACTIONS.MUTE_TOGGLE],
+    ['声音大一点', ACTIONS.VOLUME_UP],
+    ['太吵了，调小点', ACTIONS.VOLUME_DOWN],
+  ];
+  for (const [text, action] of cases) {
+    const intent = parseIntent(text);
+    assert.equal(intent.kind, 'action', text + ' 应识别为指令');
+    assert.equal(intent.action, action, text);
+  }
+});
+
+test('companion: 专注指令识别分钟数（阿拉伯 / 中文 / 半小时）', () => {
+  const table = [
+    ['开始专注', FOCUS_MINUTES.fallback],
+    ['来一个 25 分钟的番茄', 25],
+    ['开始专注 45 分钟', 45],
+    ['专注一下', FOCUS_MINUTES.fallback],
+    ['开个番茄钟 15 分钟', 15],
+    ['开始 2 小时专注', 120],
+    ['半小时专注', 30],
+    ['四十分钟番茄', 40],
+    ['专注 999 分钟', 180],
+  ];
+  for (const [text, minutes] of table) {
+    const intent = parseIntent(text);
+    assert.equal(intent.kind, 'action', text);
+    assert.equal(intent.action, ACTIONS.FOCUS_START, text);
+    assert.equal(intent.args.minutes, minutes, text);
+  }
+  const stop = parseIntent('停止专注');
+  assert.equal(stop.action, ACTIONS.FOCUS_STOP);
+  const finish = parseIntent('结束番茄');
+  assert.equal(finish.action, ACTIONS.FOCUS_STOP);
+});
+
+test('companion: 桌面歌词开关 / 穿透锁定识别正确', () => {
+  const cases = [
+    ['打开桌面歌词', ACTIONS.LYRICS_OPEN],
+    ['显示歌词', ACTIONS.LYRICS_OPEN],
+    ['关闭桌面歌词', ACTIONS.LYRICS_CLOSE],
+    ['收起歌词', ACTIONS.LYRICS_CLOSE],
+    ['锁定桌面歌词', ACTIONS.LYRICS_LOCK],
+    ['歌词窗解锁', ACTIONS.LYRICS_UNLOCK],
+    ['桌面歌词切换', ACTIONS.LYRICS_TOGGLE],
+  ];
+  for (const [text, action] of cases) {
+    const intent = parseIntent(text);
+    assert.equal(intent.kind, 'action', text);
+    assert.equal(intent.action, action, text);
+  }
+});
+
+test('companion: 提问不会被误判成指令', () => {
+  const questions = [
+    ['现在放什么歌', 'now-playing'],
+    ['这首歌谁唱的', 'artist'],
+    ['我今天听了多久', 'listen-total'],
+    ['最常听谁', 'top-artist'],
+    ['最常听的歌是哪首', 'top-track'],
+    ['我们关系怎么样', 'relationship'],
+    ['专注还剩多久', 'focus-status'],
+  ];
+  for (const [text, intentName] of questions) {
+    const intent = parseIntent(text);
+    assert.equal(intent.kind, 'question', text + ' -> ' + intent.kind);
+    assert.equal(intent.intent, intentName, text);
+  }
+});
+
+test('companion: 空输入与纯闲聊分类', () => {
+  assert.equal(parseIntent('').kind, 'empty');
+  assert.equal(parseIntent('   ').kind, 'empty');
+  assert.equal(parseIntent(null).kind, 'empty');
+  assert.equal(parseIntent('今天好安静').kind, 'chat');
+  assert.equal(parseIntent('你好').kind, 'chat');
+});
+
+// ---------------------------------------------------------------- 问答回复
+
+test('companion: 音乐问答结合实时播放状态与记忆', () => {
+  const nowPlaying = ask('现在放什么歌', CTX);
+  assert.equal(nowPlaying.reply.includes('雨巷收音机'), true);
+  assert.equal(nowPlaying.reply.includes('正在放'), true);
+  assert.equal(nowPlaying.action, ACTIONS.NONE);
+  assert.equal(nowPlaying.source, 'local');
+
+  const paused = ask('现在放什么歌', { ...CTX, player: { ...CTX.player, playing: false } });
+  assert.equal(paused.reply.includes('暂停在'), true);
+
+  const empty = ask('现在放什么歌', { ...CTX, player: { hasTrack: false } });
+  assert.equal(empty.reply.includes('还没放歌'), true);
+
+  const artist = ask('这首歌谁唱的', CTX);
+  assert.equal(artist.reply.includes('林间电台'), true);
+
+  const artistMissing = ask('这首歌谁唱的', { ...CTX, player: { ...CTX.player, artist: '' } });
+  assert.equal(artistMissing.reply.includes('没写歌手名'), true);
+});
+
+test('companion: 听歌时长与最常听歌手回答可用', () => {
+  const today = ask('我今天听了多久', CTX);
+  assert.equal(today.reply.includes('12 分钟'), true);
+  assert.equal(today.reply.includes('今天'), true);
+
+  const cumulative = ask('我今天听了多久', { ...CTX, memory: { ...CTX.memory, todayListenSec: 0 } });
+  assert.equal(cumulative.reply.includes('5 小时'), true);
+
+  const fresh = ask('我今天听了多久', { ...CTX, memory: { ...CTX.memory, todayListenSec: 0, totalListenMinutes: 0 } });
+  assert.equal(fresh.reply.includes('还没开始听'), true);
+
+  const top = ask('最常听谁', CTX);
+  assert.equal(top.reply.includes('林间电台'), true);
+  assert.equal(top.reply.includes('18'), true);
+  assert.equal(top.reply.includes('Aurora'), true);
+
+  const topEmpty = ask('最常听谁', { ...CTX, memory: { ...CTX.memory, topArtists: [] } });
+  assert.equal(topEmpty.reply.includes('还没攒够记录'), true);
+
+  const track = ask('最常听的歌是哪首', CTX);
+  assert.equal(track.reply.includes('雨巷收音机'), true);
+});
+
+test('companion: 关系度问答使用记忆数据', () => {
+  const result = ask('我们关系怎么样', CTX);
+  assert.equal(result.reply.includes('9 天'), true);
+  assert.equal(result.reply.includes('42'), true);
+  assert.equal(result.reply.includes('warm'), true);
+});
+
+test('companion: 指令回复带确认文案与受控动作', () => {
+  const next = ask('下一首', CTX);
+  assert.equal(next.action, ACTIONS.NEXT);
+  assert.equal(typeof next.reply, 'string');
+  assert.ok(next.reply.length > 0);
+
+  const focus = ask('开始专注 25 分钟', CTX);
+  assert.equal(focus.action, ACTIONS.FOCUS_START);
+  assert.deepEqual(focus.args, { minutes: 25 });
+  assert.equal(focus.mood, 'focus');
+  assert.equal(focus.reply.includes('25 分钟'), true);
+
+  const louder = ask('声音大一点', CTX);
+  assert.equal(louder.action, ACTIONS.VOLUME_UP);
+  assert.equal(Math.abs(louder.args.volume - 0.65) < 1e-9, true);
+  assert.equal(louder.reply.includes('65%'), true);
+
+  const lyrics = ask('打开桌面歌词', CTX);
+  assert.equal(lyrics.action, ACTIONS.LYRICS_OPEN);
+});
+
+test('companion: 音量边界正确钳制在 0~1', () => {
+  const loud = ask('大声点', { ...CTX, player: { ...CTX.player, volume: 1 } });
+  assert.equal(loud.args.volume, 1);
+  const quiet = ask('小声点', { ...CTX, player: { ...CTX.player, volume: 0 } });
+  assert.equal(quiet.args.volume, 0);
+});
+
+test('companion: 闲聊按关系度与时段给出短句，且不含客服腔', () => {
+  const cold = ask('今天好安静', { ...CTX, memory: { ...CTX.memory, tier: 'cold' }, hour: 9 });
+  const close = ask('今天好安静', { ...CTX, memory: { ...CTX.memory, tier: 'close' }, hour: 9 });
+  assert.equal(typeof cold.reply, 'string');
+  assert.equal(typeof close.reply, 'string');
+  for (const result of [cold, close]) {
+    assert.equal(result.action, ACTIONS.NONE);
+    assert.equal(result.reply.length <= 40, true, '闲聊必须是短句');
+    for (const banned of ['您好，很高兴', '有什么可以帮您', '作为一个AI']) {
+      assert.equal(result.reply.includes(banned), false);
+    }
+  }
+  const sad = ask('今天好累', CTX);
+  assert.ok(/累|慢|睡|松/.test(sad.reply));
+});
+
+test('companion: 上下文缺失时也不抛错', () => {
+  for (const bad of [undefined, null, {}, [], 42]) {
+    assert.doesNotThrow(() => ask('现在放什么歌', bad));
+    assert.doesNotThrow(() => ask('下一首', bad));
+    assert.doesNotThrow(() => normalizeContext(bad));
+  }
+  const context = normalizeContext({});
+  assert.equal(context.player.volume, 0.85);
+  assert.equal(context.memory.displayName, 'Lumi');
+  assert.deepEqual(context.memory.topArtists, []);
+});
+
+test('companion: 上下文清洗掉控制字符与超长字段', () => {
+  const context = normalizeContext({
+    player: { title: 'a\u0000b\nc', artist: 'x'.repeat(200), volume: 5 },
+    memory: { topArtists: [{ name: '', count: 3 }, null, { name: 'A', count: 2 }] },
+  });
+  assert.equal(context.player.title.includes('\u0000'), false);
+  assert.equal(context.player.artist.length, 40);
+  assert.equal(context.player.volume, 1);
+  assert.deepEqual(context.memory.topArtists, [{ name: 'A', count: 2 }]);
+});
+
+test('companion: formatMinutes 覆盖分钟与小时', () => {
+  assert.equal(formatMinutes(0), '0 分钟');
+  assert.equal(formatMinutes(59), '59 分钟');
+  assert.equal(formatMinutes(60), '1 小时');
+  assert.equal(formatMinutes(125), '2 小时 5 分钟');
+});
+
+// ---------------------------------------------------------------- 语音
+
+test('companion: sanitizeSpeakText 去掉 Markdown 与表情并截断到一句', () => {
+  assert.equal(sanitizeSpeakText('**好**的 `现在` 播放'), '好的 现在 播放');
+  assert.equal(sanitizeSpeakText('🎵 一起听歌吧 🎶'), '一起听歌吧');
+  assert.equal(sanitizeSpeakText(''), '');
+  assert.equal(sanitizeSpeakText(null), '');
+  const long = sanitizeSpeakText('第一句话很长很长。第二句话也很长很长。第三句还没说完', 20);
+  assert.equal(long.endsWith('。') || long.endsWith('…'), true);
+  assert.equal(long.length <= 21, true);
+});
+
+test('companion: 深夜窗口是 23:00~05:59', () => {
+  for (const hour of [23, 0, 3, 5]) assert.equal(isQuietHour(hour), true, String(hour));
+  for (const hour of [6, 12, 18, 22]) assert.equal(isQuietHour(hour), false, String(hour));
+});
+
+test('companion: 语音计划默认关闭，免打扰/专注/深夜/无语音全部静默', () => {
+  const ok = resolveVoicePlan({ enabled: true, text: '一起听歌吧', hour: 15, hasVoice: true });
+  assert.deepEqual(ok, { speak: true, reason: VOICE_REASONS.OK, text: '一起听歌吧' });
+
+  const table = [
+    [{ enabled: false, text: 'x' }, VOICE_REASONS.DISABLED],
+    [{ enabled: true, text: '' }, VOICE_REASONS.EMPTY],
+    [{ enabled: true, text: 'x', hasVoice: false }, VOICE_REASONS.NO_VOICE],
+    [{ enabled: true, text: 'x', dnd: true }, VOICE_REASONS.DND],
+    [{ enabled: true, text: 'x', focusing: true }, VOICE_REASONS.FOCUS],
+    [{ enabled: true, text: 'x', hour: 2 }, VOICE_REASONS.LATE_NIGHT],
+    [{ enabled: true, text: 'x', reducedMotion: true }, VOICE_REASONS.REDUCED],
+  ];
+  for (const [input, reason] of table) {
+    const plan = resolveVoicePlan({ hasVoice: true, hour: 15, ...input });
+    assert.equal(plan.speak, false, reason);
+    assert.equal(plan.reason, reason);
+  }
+  assert.equal(resolveVoicePlan().speak, false);
+  assert.equal(resolveVoicePlan({ enabled: true, text: 'x', hour: 2, allowLateNight: true }).speak, true);
+});
+
+test('companion: voiceUtteranceOptions 优先中文且语速柔和', () => {
+  const options = voiceUtteranceOptions();
+  assert.equal(options.lang, 'zh-CN');
+  assert.ok(options.rate > 0.5 && options.rate <= 1.2);
+  assert.ok(options.pitch >= 1);
+  assert.equal(voiceUtteranceOptions({ rate: 9 }).rate, 2);
+  assert.equal(voiceUtteranceOptions({ rate: 0.1 }).rate, 0.5);
+});
+
+// ---------------------------------------------------------------- 听歌计时
+
+test('companion: 听歌计时只累计播放中时间，跨天归零', () => {
+  let now = new Date(2026, 4, 12, 10, 0).getTime();
+  const meter = createListenMeter({ now: () => now });
+  meter.tick(true, now);
+  now += 60_000;
+  assert.equal(meter.todaySec(now), 60);
+  meter.tick(false, now);
+  now += 60_000;
+  assert.equal(meter.todaySec(now), 60, '暂停期间不计时');
+  meter.tick(true, now);
+  now += 30_000;
+  assert.equal(meter.todaySec(now), 90);
+  assert.equal(meter.snapshot().playing, true);
+
+  // 跨到第二天 0 点：只结算新一天内的 5 分钟，昨天的时长不会被带过来。
+  now = new Date(2026, 4, 13, 0, 5).getTime();
+  assert.equal(meter.todaySec(now), 300);
+  meter.tick(false, now);
+  assert.equal(meter.todaySec(now + 3_600_000), 300, '新一天停止播放后不再增长');
+});
+
+test('companion: 听歌计时对非法时间参数安全', () => {
+  const meter = createListenMeter();
+  assert.doesNotThrow(() => meter.tick(true, 'nope'));
+  assert.equal(Number.isFinite(meter.todaySec()), true);
+  meter.reset();
+  assert.equal(meter.snapshot().todaySec, 0);
+});
+
+// ---------------------------------------------------------------- 模型路由
+
+test('companion: baseUrl 只接受 http/https，路径自动补全', () => {
+  assert.equal(validateBaseUrl('https://api.example.com/v1'), 'https://api.example.com/v1');
+  assert.equal(validateBaseUrl('https://api.example.com/v1/'), 'https://api.example.com/v1');
+  for (const bad of ['', null, undefined, 'ftp://x.com', 'file:///etc/passwd', 'javascript:alert(1)', 'not a url', 42]) {
+    assert.equal(validateBaseUrl(bad), '', String(bad));
+  }
+  assert.equal(buildChatUrl('https://a.com/v1'), 'https://a.com/v1/chat/completions');
+  assert.equal(buildChatUrl('https://a.com'), 'https://a.com/v1/chat/completions');
+  assert.equal(buildChatUrl('https://a.com/v1/chat/completions'), 'https://a.com/v1/chat/completions');
+  assert.equal(buildChatUrl('ftp://a.com'), '');
+});
+
+test('companion: buildChatRequest 产出 OpenAI 兼容请求体', () => {
+  const request = buildChatRequest({
+    baseUrl: 'https://a.com/v1',
+    model: 'lumi-local',
+    messages: [
+      { role: 'system', content: '系统' },
+      { role: 'user', content: '你好' },
+      { role: 'user', content: '' },
+      null,
+    ],
+  });
+  assert.equal(request.url, 'https://a.com/v1/chat/completions');
+  assert.equal(request.body.model, 'lumi-local');
+  assert.equal(request.body.stream, false);
+  assert.equal(request.body.messages.length, 2);
+  assert.ok(request.body.max_tokens > 0);
+});
+
+test('companion: parseChatResponse 兼容异常结构', () => {
+  assert.equal(parseChatResponse({ choices: [{ message: { content: ' 嗨 ' } }] }), '嗨');
+  assert.equal(parseChatResponse({ choices: [{ delta: { content: '流式' } }] }), '流式');
+  for (const bad of [null, {}, { choices: [] }, { choices: [{}] }, { choices: [{ message: { content: '' } }] }]) {
+    assert.equal(parseChatResponse(bad), '');
+  }
+});
+
+test('companion: redactSecrets 抹掉日志里的密钥', () => {
+  assert.equal(redactSecrets('Bearer sk-abcdef123', ['sk-abcdef123']), 'Bearer ***');
+  assert.equal(redactSecrets('a sk-abcdef123 b sk-abcdef123', 'sk-abcdef123'), 'a *** b ***');
+  assert.equal(redactSecrets('short', ['ab']), 'short', '过短的密钥不参与替换');
+  assert.equal(redactSecrets(null, []), '');
+});
+
+test('companion: 默认关闭的路由器不会发请求', async () => {
+  let called = 0;
+  const router = createModelRouter({ fetchImpl: async () => { called += 1; return { ok: true, json: async () => ({}) }; } });
+  const result = await router.complete({ enabled: false, baseUrl: 'https://a.com', apiKey: 'sk-x' }, { messages: [] });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, MODEL_REASONS.DISABLED);
+  assert.equal(called, 0);
+});
+
+test('companion: 未配置或坏地址直接降级，不发请求', async () => {
+  let called = 0;
+  const router = createModelRouter({ fetchImpl: async () => { called += 1; return { ok: true, json: async () => ({}) }; } });
+  const noKey = await router.complete({ enabled: true, baseUrl: 'https://a.com' }, {});
+  assert.equal(noKey.reason, MODEL_REASONS.UNCONFIGURED);
+  const nothing = await router.complete({ enabled: true }, {});
+  assert.equal(nothing.reason, MODEL_REASONS.UNCONFIGURED, '完全没填也算未配置');
+  const badUrl = await router.complete({ enabled: true, baseUrl: 'ftp://a.com', apiKey: 'sk-x' }, {});
+  assert.equal(badUrl.reason, MODEL_REASONS.BAD_URL);
+  const emptyUrlWithKey = await router.complete({ enabled: true, baseUrl: '', apiKey: 'sk-x' }, {});
+  assert.equal(emptyUrlWithKey.reason, MODEL_REASONS.BAD_URL);
+  assert.equal(called, 0);
+});
+
+test('companion: 模型成功返回文本，HTTP/网络/解析失败都归类', async () => {
+  const makeRouter = (impl) => createModelRouter({ fetchImpl: impl, timeoutMs: 50 });
+  const ok = await makeRouter(async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '夜里听这个很配。' } }] }) }))
+    .complete({ enabled: true, baseUrl: 'https://a.com/v1', apiKey: 'sk-secret' }, { messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.text, '夜里听这个很配。');
+
+  const http = await makeRouter(async () => ({ ok: false, status: 500, json: async () => ({}) }))
+    .complete({ enabled: true, baseUrl: 'https://a.com/v1', apiKey: 'sk-secret' }, {});
+  assert.equal(http.reason, MODEL_REASONS.HTTP);
+
+  const network = await makeRouter(async () => { throw new Error('offline'); })
+    .complete({ enabled: true, baseUrl: 'https://a.com/v1', apiKey: 'sk-secret' }, {});
+  assert.equal(network.reason, MODEL_REASONS.NETWORK);
+
+  const parse = await makeRouter(async () => ({ ok: true, status: 200, json: async () => ({ choices: [] }) }))
+    .complete({ enabled: true, baseUrl: 'https://a.com/v1', apiKey: 'sk-secret' }, {});
+  assert.equal(parse.reason, MODEL_REASONS.PARSE);
+});
+
+test('companion: 超时被归类为 timeout 而不是崩溃', async () => {
+  const router = createModelRouter({
+    timeoutMs: 20,
+    fetchImpl: (url, init) =>
+      new Promise((resolve, reject) => {
+        const signal = init && init.signal;
+        if (signal) {
+          signal.addEventListener('abort', () => {
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        }
+      }),
+  });
+  const result = await router.complete({ enabled: true, baseUrl: 'https://a.com/v1', apiKey: 'sk-secret' }, { messages: [] });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, MODEL_REASONS.TIMEOUT);
+});
+
+test('companion: describe 只暴露 hasApiKey，绝不回传密钥', () => {
+  const router = createModelRouter({ fetchImpl: async () => ({}) });
+  const info = router.describe({ enabled: true, baseUrl: 'https://a.com/v1/', model: 'm', apiKey: 'sk-very-secret' });
+  assert.equal(info.hasApiKey, true);
+  assert.equal(info.configured, true);
+  assert.equal(info.baseUrl, 'https://a.com/v1');
+  assert.equal(JSON.stringify(info).includes('sk-very-secret'), false);
+});
+
+test('companion: 模型 Prompt 不含密钥，且带最少上下文', () => {
+  const messages = buildModelMessages({ context: CTX, text: '随便聊聊', apiKey: 'sk-very-secret' });
+  const joined = messages.map((item) => item.content).join('\n');
+  assert.equal(joined.includes('sk-very-secret'), false);
+  assert.equal(joined.includes('雨巷收音机'), true);
+  assert.equal(messages[0].role, 'system');
+  assert.equal(messages[messages.length - 1].role, 'user');
+});
+
+// ---------------------------------------------------------------- 总入口
+
+test('companion: converse 指令永远走本地，不碰模型', async () => {
+  let called = 0;
+  const router = {
+    complete: async () => {
+      called += 1;
+      return { ok: true, text: '模型回复' };
+    },
+  };
+  const result = await converse('下一首', CTX, { router });
+  assert.equal(result.source, 'local');
+  assert.equal(result.action, ACTIONS.NEXT);
+  assert.equal(called, 0);
+
+  const question = await converse('现在放什么歌', CTX, { router });
+  assert.equal(question.source, 'local');
+  assert.equal(called, 0);
+});
+
+test('companion: converse 闲聊优先模型，失败无缝降级到本地', async () => {
+  const okRouter = { complete: async () => ({ ok: true, text: '今天风好像挺软的。' }) };
+  const viaModel = await converse('今天风好大', CTX, { router: okRouter });
+  assert.equal(viaModel.source, 'model');
+  assert.equal(viaModel.reply, '今天风好像挺软的。');
+  assert.equal(viaModel.action, ACTIONS.NONE);
+
+  const failRouter = { complete: async () => ({ ok: false, reason: MODEL_REASONS.TIMEOUT, text: '' }) };
+  const fallback = await converse('今天风好大', CTX, { router: failRouter });
+  assert.equal(fallback.source, 'local');
+  assert.equal(fallback.reason, MODEL_REASONS.TIMEOUT);
+  assert.ok(fallback.reply.length > 0);
+
+  const throwRouter = { complete: async () => { throw new Error('boom'); } };
+  const safe = await converse('今天风好大', CTX, { router: throwRouter });
+  assert.equal(safe.source, 'local');
+
+  const noRouter = await converse('今天风好大', CTX);
+  assert.equal(noRouter.source, 'local');
+});
+
+test('companion: composeReply 直接接受意图对象', () => {
+  const reply = composeReply(parseIntent('下一首'), CTX);
+  assert.equal(reply.action, ACTIONS.NEXT);
+  assert.equal(reply.kind, 'action');
+});

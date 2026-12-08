@@ -1,0 +1,326 @@
+/* ---------------------------------------------------------------
+   Lumi · 对话与语音（Phase 7 / P4）
+
+   播放器侧栏的对话入口、极简毛玻璃单行输入框，以及设置页里的
+   「对话与语音（可选）」字段样式。桌宠自己的气泡样式仍在 pet-bubble.css。
+   动画只允许 transform / opacity，不引入滤镜级开销。
+--------------------------------------------------------------- */
+
+/* ------------------------------------------------------------- 侧栏入口 */
+
+.companion-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 9px 11px;
+  border: 1px solid rgba(140, 232, 240, 0.14);
+  border-radius: 13px;
+  background: linear-gradient(160deg, rgba(110, 244, 246, 0.08), rgba(12, 16, 22, 0.42));
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 160ms ease, border-color 160ms ease, background 160ms ease;
+}
+
+.companion-entry:hover {
+  transform: translateY(-1px);
+  border-color: rgba(140, 232, 240, 0.34);
+  background: linear-gradient(160deg, rgba(110, 244, 246, 0.14), rgba(12, 16, 22, 0.5));
+}
+
+.companion-entry:active {
+  transform: translateY(0) scale(0.995);
+}
+
+.companion-entry-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border-radius: 9px;
+  background: rgba(110, 244, 246, 0.12);
+  color: #8ff7f8;
+}
+
+.companion-entry-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.companion-entry-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.companion-entry-meta b {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.companion-entry-meta small {
+  font-size: 10.5px;
+  color: rgba(216, 232, 238, 0.52);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ------------------------------------------------------------- 极简输入框 */
+
+.companion-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  z-index: 60;
+  width: min(560px, calc(100vw - 48px));
+  transform: translateX(-50%);
+  opacity: 1;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.companion-bar[hidden] {
+  display: none;
+}
+
+.companion-bar.is-entering {
+  opacity: 0;
+  transform: translateX(-50%) translateY(10px);
+}
+
+.companion-bar-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px 7px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(140, 232, 240, 0.26);
+  background: rgba(11, 15, 21, 0.78);
+  backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.4);
+}
+
+.companion-bar-face {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: rgba(110, 244, 246, 0.14);
+  color: #93f8f9;
+}
+
+.companion-bar-face svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.companion-bar-pulse {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1px solid rgba(110, 244, 246, 0.42);
+  opacity: 0;
+  transform: scale(0.86);
+}
+
+.companion-bar.is-thinking .companion-bar-pulse {
+  animation: companion-pulse 1.5s ease-out infinite;
+}
+
+@keyframes companion-pulse {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.86);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.28);
+  }
+}
+
+.companion-bar-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: #f2fdff;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  outline: none;
+}
+
+/* 全局 input:focus-visible 会给一个方框描边，这里改成整颗胶囊的高亮。 */
+.companion-bar-input:focus,
+.companion-bar-input:focus-visible {
+  outline: none;
+}
+
+.companion-bar-card:focus-within {
+  border-color: rgba(140, 232, 246, 0.5);
+  background: rgba(13, 18, 25, 0.86);
+}
+
+.companion-bar-card {
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.companion-bar-input::placeholder {
+  color: rgba(206, 226, 232, 0.42);
+}
+
+.companion-bar-send,
+.companion-bar-close {
+  flex: 0 0 auto;
+  height: 26px;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.companion-bar-send {
+  padding: 0 13px;
+  background: rgba(110, 244, 246, 0.86);
+  color: #06212a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.companion-bar-send:hover {
+  background: #9ffcfd;
+}
+
+.companion-bar-send:active {
+  transform: scale(0.97);
+}
+
+.companion-bar-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  background: transparent;
+  color: rgba(214, 234, 240, 0.5);
+}
+
+.companion-bar-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2fdff;
+}
+
+.companion-bar-close svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.companion-bar-reply {
+  margin: 7px auto 0;
+  max-width: 92%;
+  padding: 0 6px;
+  color: rgba(216, 240, 245, 0.72);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.companion-bar-reply.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.companion-bar-reply b {
+  color: #9ffcfd;
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------- 设置页字段 */
+
+.settings-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  margin: 12px 0 4px;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.settings-field-wide {
+  grid-column: 1 / -1;
+}
+
+.settings-field > span {
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: rgba(214, 232, 238, 0.5);
+}
+
+.settings-field input {
+  width: 100%;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid rgba(140, 232, 240, 0.16);
+  border-radius: 9px;
+  background: rgba(9, 12, 17, 0.55);
+  color: #eef9fc;
+  font-size: 12px;
+  outline: none;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.settings-field input:focus {
+  border-color: rgba(140, 232, 240, 0.44);
+  background: rgba(9, 12, 17, 0.78);
+}
+
+.settings-field input::placeholder {
+  color: rgba(206, 226, 232, 0.34);
+}
+
+@media (max-width: 720px) {
+  .settings-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .companion-bar {
+    bottom: 84px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-entry,
+  .companion-bar,
+  .companion-bar-reply,
+  .companion-bar-pulse {
+    transition: none;
+    animation: none;
+  }
+}

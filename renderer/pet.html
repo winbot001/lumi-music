@@ -117,6 +117,11 @@
                 <circle cx="140" cy="196" r="25" fill="#262E37" stroke="#717E8A" stroke-width="1.4" />
                 <circle cx="140" cy="196" r="19.5" fill="#11161B" />
                 <circle class="core-ring" cx="140" cy="196" r="15.5" fill="none" stroke="#56E6EC" stroke-width="2" opacity=".72" />
+                <!-- Phase 7 · 胸口弧形音量条：只用 stroke-dashoffset / opacity，无滤镜。
+                     轨道与填充各自一圈，rotate(135) 让缺口正好落在正下方。 -->
+                <circle class="volume-arc-track" cx="140" cy="196" r="21" fill="none" stroke="#7AF6F7" stroke-width="2.4" stroke-linecap="round" transform="rotate(135 140 196)" />
+                <circle class="volume-arc" cx="140" cy="196" r="21" fill="none" stroke="#6EF4F6" stroke-width="2.4" stroke-linecap="round" transform="rotate(135 140 196)" />
+                <text class="volume-label" id="volumeLabel" x="140" y="233" text-anchor="middle" dominant-baseline="middle">0%</text>
                 <circle class="core-halo" cx="140" cy="196" r="17" fill="url(#haloGrad)" />
                 <circle class="core-light" cx="140" cy="196" r="7.5" fill="url(#coreGrad)" />
                 <circle class="core-tint" cx="140" cy="196" r="11.5" />

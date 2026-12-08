@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self';"
+    />
+    <title>Lumi 桌面歌词</title>
+    <link rel="stylesheet" href="lyrics.css" />
+  </head>
+  <body class="locked nolyrics">
+    <main class="lyrics-shell" id="lyricsShell" aria-live="polite">
+      <div class="lyrics-toolbar" id="lyricsToolbar">
+        <button class="lyrics-btn" type="button" data-act="lock" title="锁定并点击穿透（不挡任何桌面操作）" aria-label="锁定歌词窗">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.2" y="10.4" width="13.6" height="9.4" rx="3" /><path d="M8.4 10.4V8.2a3.6 3.6 0 0 1 7.2 0v2.2" /></svg>
+        </button>
+        <button class="lyrics-btn" type="button" data-act="font-down" title="字号减小" aria-label="字号减小">A−</button>
+        <button class="lyrics-btn" type="button" data-act="font-up" title="字号增大" aria-label="字号增大">A+</button>
+        <span class="lyrics-btn-sep" aria-hidden="true"></span>
+        <button class="lyrics-btn" type="button" data-act="close" title="关闭桌面歌词" aria-label="关闭桌面歌词">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.6 6.6 10.8 10.8m0-10.8L6.6 17.4" /></svg>
+        </button>
+      </div>
+
+      <div class="lyrics-body">
+        <div class="lyrics-current" id="lyricsCurrent">还没有在播放</div>
+        <div class="lyrics-next" id="lyricsNext">Lumi 会在这里陪你逐句听</div>
+      </div>
+
+      <div class="lyrics-foot" id="lyricsFoot">
+        <span class="lyrics-live" id="lyricsLive" aria-hidden="true"></span>
+        <span class="lyrics-meta" id="lyricsMeta"></span>
+      </div>
+    </main>
+    <script src="lyrics.js"></script>
+  </body>
+</html>
