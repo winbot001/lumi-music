@@ -1,0 +1,316 @@
+/* ---------------------------------------------------------------
+   Lumi · Phase 3 speech bubble + speaking lights
+   Loaded after pet.css on purpose: this file owns all bubble upgrades
+   and the no-TTS "lip sync" pulse, so pet.css stays untouched.
+
+   Geometry: the formal pet window is 260 x 236. The HUD sits at the
+   very top (6px), the robot head starts around y=100 after the 4/3
+   scene scale, so a two-line bubble + action row still clears the face.
+   Every animation here is transform/opacity only — no filters, no
+   layout-thrashing properties.
+----------------------------------------------------------------- */
+
+#hud.hud {
+  top: 6px;
+  left: 6px;
+  right: 6px;
+  z-index: 8;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-5px);
+  transition:
+    opacity 0.24s ease,
+    transform 0.28s cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+
+body.hud-on #hud.hud {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* 预览调试窗把 HUD 隐藏掉是为了不挡状态库面板；Phase 3 需要能在预览里
+   直接试气泡，这里只恢复顶部气泡，底部调试面板布局不变。 */
+body.preview #hud.hud {
+  display: flex;
+}
+
+#hud.hud .bubble {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 3px 7px;
+  width: auto;
+  min-width: 96px;
+  max-width: 236px;
+  max-height: 104px;
+  padding: 7px 11px 8px;
+  border-radius: 13px;
+  background: rgba(250, 253, 255, 0.95);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--glass-shadow);
+  pointer-events: none;
+  transform-origin: 50% 100%;
+}
+
+/* 气泡小尾巴：纯装饰，不占热区。 */
+#hud.hud .bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  background: rgba(250, 253, 255, 0.95);
+  border-right: 1px solid var(--glass-line);
+  border-bottom: 1px solid var(--glass-line);
+  border-radius: 0 0 2px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+#hud.hud .status-dot {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: start;
+  width: 7px;
+  height: 7px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--mood, #56e6ec);
+  box-shadow: 0 0 0 2px rgba(86, 230, 236, 0.18);
+  transition: background 0.35s ease, box-shadow 0.35s ease;
+}
+
+/* 情绪色温：青蓝 / 暖金 / 珊瑚红 / 淡紫 / 琥珀 */
+#hud.hud .bubble[data-mood="idle"] {
+  --mood: #4fd8e8;
+  --mood-soft: rgba(79, 216, 232, 0.16);
+  --mood-line: rgba(79, 216, 232, 0.42);
+}
+
+#hud.hud .bubble[data-mood="happy"] {
+  --mood: #f2c66b;
+  --mood-soft: rgba(242, 198, 107, 0.18);
+  --mood-line: rgba(242, 198, 107, 0.46);
+}
+
+#hud.hud .bubble[data-mood="sulky"] {
+  --mood: #ff7b6b;
+  --mood-soft: rgba(255, 123, 107, 0.18);
+  --mood-line: rgba(255, 123, 107, 0.48);
+}
+
+#hud.hud .bubble[data-mood="late_night"] {
+  --mood: #b79cff;
+  --mood-soft: rgba(183, 156, 255, 0.18);
+  --mood-line: rgba(183, 156, 255, 0.46);
+}
+
+#hud.hud .bubble[data-mood="focus"] {
+  --mood: #ffb35c;
+  --mood-soft: rgba(255, 179, 92, 0.2);
+  --mood-line: rgba(255, 179, 92, 0.5);
+}
+
+#hud.hud .bubble[data-mood="happy"] .status-dot {
+  box-shadow: 0 0 0 2px rgba(242, 198, 107, 0.22);
+}
+
+#hud.hud .bubble[data-mood="sulky"] .status-dot {
+  box-shadow: 0 0 0 2px rgba(255, 123, 107, 0.22);
+}
+
+#hud.hud .bubble[data-mood="late_night"] .status-dot {
+  box-shadow: 0 0 0 2px rgba(183, 156, 255, 0.22);
+}
+
+#hud.hud .bubble[data-mood="focus"] .status-dot {
+  box-shadow: 0 0 0 2px rgba(255, 179, 92, 0.24);
+}
+
+#hud.hud .bubble-text {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  max-width: 204px;
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1.42;
+  letter-spacing: 0.01em;
+  color: #334450;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* 微型快捷动作：默认完全穿透；只有 host 命中按钮时才恢复可点。 */
+#hud.hud .bubble-action {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 19px;
+  margin-top: 3px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--mood-line, rgba(92, 236, 240, 0.42));
+  background: var(--mood-soft, rgba(92, 236, 240, 0.16));
+  color: #235a63;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  cursor: default;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-1px);
+  transition: opacity 0.18s ease, transform 0.18s ease, background 0.18s ease;
+}
+
+#hud.hud .bubble.has-action .bubble-action {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+#hud.hud .bubble-action[hidden] {
+  display: none;
+}
+
+/* 只有指针真正悬到按钮上，pet.js 的 hitTest 才会加 action-hot；
+   同时主进程把窗口切成可点，普通纯文本气泡依旧完全穿透。 */
+#hud.hud .bubble-action.action-hot {
+  pointer-events: auto;
+  cursor: pointer;
+  background: var(--mood-soft, rgba(92, 236, 240, 0.26));
+  transform: translateY(0) scale(1.04);
+}
+
+#hud.hud .bubble-action:focus-visible {
+  outline: 1px solid var(--mood-line, rgba(92, 236, 240, 0.6));
+  outline-offset: 1px;
+}
+
+/* ---------------------------------------------------------------
+   No-TTS speaking lights
+   While the typewriter runs, pet-bubble.js adds body.speaking and calls
+   window.lumiMotion.setSpeaking(true). Chest core and both side lights
+   pulse on different rhythms so a silent screen recording reads as
+   "it is talking". Transform/opacity only.
+----------------------------------------------------------------- */
+
+body.speaking .core-light,
+body.speaking .core-ring,
+body.speaking .side-light {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+body.speaking .core-light {
+  animation: speak-core 0.36s ease-in-out infinite !important;
+}
+
+body.speaking .core-ring {
+  animation: speak-ring 0.72s ease-in-out infinite !important;
+}
+
+body.speaking .side-light-left {
+  animation: speak-side-left 0.48s ease-in-out infinite !important;
+}
+
+body.speaking .side-light-right {
+  animation: speak-side-right 0.48s ease-in-out infinite 0.14s !important;
+}
+
+@keyframes speak-core {
+  0%,
+  100% {
+    opacity: 0.82;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes speak-ring {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes speak-side-left {
+  0%,
+  100% {
+    opacity: 0.32;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+@keyframes speak-side-right {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+  50% {
+    opacity: 0.32;
+    transform: scale(0.86);
+  }
+}
+
+/* 睡眠 / 页面隐藏 / 导演暂停时，灯效必须彻底停住。 */
+body.speaking.sleeping .core-light,
+body.speaking.sleeping .core-ring,
+body.speaking.sleeping .side-light,
+body.speaking.motion-paused .core-light,
+body.speaking.motion-paused .core-ring,
+body.speaking.motion-paused .side-light,
+body.speaking.motion-hidden .core-light,
+body.speaking.motion-hidden .core-ring,
+body.speaking.motion-hidden .side-light {
+  animation: none !important;
+}
+
+body.sleeping .core-light,
+body.sleeping .core-ring,
+body.sleeping .side-light {
+  transform-box: border-box;
+}
+
+/* ---------------------------------------------------------------
+   Accessibility / low-power
+----------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  #hud.hud,
+  #hud.hud .bubble,
+  #hud.hud .bubble-action {
+    transition-duration: 0.01ms !important;
+  }
+
+  body.speaking .core-light,
+  body.speaking .core-ring,
+  body.speaking .side-light-left,
+  body.speaking .side-light-right {
+    animation: none !important;
+  }
+}
