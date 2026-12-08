@@ -202,7 +202,14 @@
       !!hitPart(p) ||
       !!hitPart({ x: p.x, y: p.y + 9 });
     const overPanel = isPreview && pointInDebugPanel(state.cursorWindow);
-    wantInteractive = state.dragging || overBody || overPanel;
+    // Phase 3: a bubble with a quick-action button is clickable *only* while
+    // the pointer hovers that button; plain text bubbles stay pass-through.
+    const overBubbleAction = !!(
+      window.lumiBubble &&
+      typeof window.lumiBubble.hitTest === 'function' &&
+      window.lumiBubble.hitTest(state.cursorWindow)
+    );
+    wantInteractive = state.dragging || overBody || overPanel || overBubbleAction;
     setInteractive(wantInteractive);
   }
 
@@ -217,28 +224,28 @@
     );
   }
 
+  // Phase 3: all bubble rendering (typewriter, wrapping, mood dot, optional
+  // action, speaking lights) lives in renderer/pet-bubble.js. These legacy
+  // helpers stay as the snapshot / no-LumiSpeech compatibility facade.
   function hideTrackBubble() {
     window.clearTimeout(bubbleTimer);
     bubbleTimer = 0;
     state.bubbleFlash = false;
     setClass('hud-on', false);
+    window.lumiBubble?.hide?.();
   }
 
   function showTrackBubble(title, ms = 2800) {
-    if (!title || !statusText) return;
-    window.clearTimeout(bubbleTimer);
-    statusText.replaceChildren();
-    const note = document.createElement('span');
-    note.className = 'status-note';
-    note.textContent = '♪ ';
-    statusText.append(note, document.createTextNode(title));
+    if (!title) return;
     state.bubbleFlash = true;
-    setClass('hud-on', true);
-    bubbleTimer = window.setTimeout(() => {
-      bubbleTimer = 0;
+    const shown = window.lumiBubble?.show?.(
+      { id: 'track.' + title, scene: 'track_change', text: '♪ ' + title, mood: 'idle' },
+      { holdMs: ms, allowSleeping: true }
+    );
+    if (!shown) {
       state.bubbleFlash = false;
       setClass('hud-on', false);
-    }, ms);
+    }
   }
 
   function flashBubble() {}
@@ -469,6 +476,7 @@
         burst('spark', 3);
       }
       motion('wake');
+      speak('idle_wake', {});
       showHint();
     }
 
@@ -721,6 +729,7 @@
     const [summary, detail] = copies[hoverCopyIndex % copies.length];
     hoverCopyIndex += 1;
     setStatus(summary, detail);
+    speak('interact', { sub: 'hover' });
   }
 
   function pauseTransientMotion() {
@@ -822,6 +831,7 @@
 
   window.lumi.onState((s) => {
     if (!s || typeof s !== 'object') return;
+    const wasPlaying = state.playing;
     const nextPlaying = !!s.playing;
     const nextTitle = s.title || '';
     const nextArtist = s.artist || '';
@@ -832,18 +842,23 @@
     state.artist = nextArtist;
     state.hasTrack = !!s.hasTrack;
 
-    if (!hasInitialState) {
-      hasInitialState = true;
-      lastAnnouncedTrackKey = nextKey;
-      if (nextPlaying && nextTitle) showTrackBubble(nextTitle);
-    } else if (nextKey && nextKey !== lastAnnouncedTrackKey) {
-      lastAnnouncedTrackKey = nextKey;
-      showTrackBubble(nextTitle);
+    const firstState = !hasInitialState;
+    hasInitialState = true;
+    const trackChanged = !firstState && !!nextKey && nextKey !== lastAnnouncedTrackKey;
+
+    // Phase 3 owns the spoken commentary. The old title bubble is kept only
+    // as a fallback when pet-speech.js is unavailable (and for snapshots).
+    if (nextPlaying && nextTitle && !p3.firstPlayDone) {
+      p3.firstPlayDone = true;
+      onFirstPlay(nextTitle, nextArtist);
+    } else if (trackChanged) {
+      onTrackChanged(nextTitle, nextArtist);
     } else if (!nextKey) {
-      lastAnnouncedTrackKey = '';
       hideTrackBubble();
     }
+    lastAnnouncedTrackKey = nextKey;
 
+    syncListening(wasPlaying, nextPlaying);
     updatePlayState();
   });
 
@@ -982,6 +997,7 @@
       clickTimer = 0;
       lastClickToggle = { at: now(), hasTrack: state.hasTrack, title: state.title, playing: state.playing };
       motion('interact');
+      registerPoke();
       togglePlayback();
     }, CLICK_ACTION_DELAY);
   }
@@ -1049,6 +1065,342 @@
   // Bubble is click-through feedback only; controls live in right-click menu & direct body gestures.
 
   calibrateClickDelay();
+
+  // ------------------------------------------------------------- Phase 3 · speech bridge
+  //
+  // Everything below is additive and grouped in one block so the Phase 2
+  // worktree (mask micro-screen / hot zones / drag inertia) can merge cleanly.
+  // Speech decisions live in renderer/pet-speech.js, bubble rendering in
+  // renderer/pet-bubble.js; this block only maps desktop events to scenes.
+
+  const p3 = {
+    firstPlayDone: false,
+    bootGreeted: false,
+    trackTimes: [],
+    rapidAnnouncedAt: 0,
+    listeningAccum: 0,
+    listeningSince: 0,
+    listenAnnounced: new Set(),
+    lateNightKey: '',
+    pokes: [],
+  };
+
+  // RB-01：名字从配置读取，默认 Lumi；台词模板里永不写死。
+  const DISPLAY_NAME =
+    (window.__lumiPetConfig && String(window.__lumiPetConfig.displayName || '').trim()) || 'Lumi';
+  try {
+    window.lumiSpeech?.setDisplayName?.(DISPLAY_NAME);
+    window.lumiBubble?.configure?.({ displayName: DISPLAY_NAME });
+  } catch {
+    /* optional bridges */
+  }
+
+  function p3Now() {
+    const injected = typeof window.__petNow === 'function' ? Number(window.__petNow()) : NaN;
+    return Number.isFinite(injected) ? injected : Date.now();
+  }
+
+  function p3Hour() {
+    return new Date(p3Now()).getHours();
+  }
+
+  function p3Bucket(hour) {
+    if (window.LumiPetLines && typeof window.LumiPetLines.bucketForHour === 'function') {
+      return window.LumiPetLines.bucketForHour(hour);
+    }
+    if (hour >= 5 && hour < 12) return 'morning';
+    if (hour >= 12 && hour < 18) return 'afternoon';
+    if (hour >= 18 && hour < 23) return 'evening';
+    return 'late_night';
+  }
+
+  function p3NightKey() {
+    const date = new Date(p3Now());
+    const anchor = new Date(date.getTime());
+    if (date.getHours() < 5) anchor.setDate(anchor.getDate() - 1);
+    return anchor.getFullYear() + '-' + (anchor.getMonth() + 1) + '-' + anchor.getDate();
+  }
+
+  function hasSpeech() {
+    return !!(window.lumiSpeech && typeof window.lumiSpeech.trigger === 'function');
+  }
+
+  // Single funnel: ask the engine, then let the bubble render the spoken line.
+  function speak(scene, ctx, opts) {
+    if (state.snapLock || document.hidden) return null;
+    if (!hasSpeech()) return null;
+    let result = null;
+    try {
+      result = window.lumiSpeech.trigger(scene, ctx || {}, opts || {});
+    } catch {
+      return null;
+    }
+    if (result && result.spoken) {
+      window.lumiBubble?.show?.(result);
+      // The action button may land right under a resting pointer; refresh the
+      // window hit-test so it becomes clickable without another mouse move.
+      applyHitTest();
+    }
+    return result;
+  }
+
+  function onFirstPlay(title, artist) {
+    if (!hasSpeech()) {
+      showTrackBubble(title);
+      return;
+    }
+    speak('play_first', { title, artist, source: 'natural' });
+  }
+
+  function onTrackChanged(title, artist) {
+    const at = p3Now();
+    p3.trackTimes = p3.trackTimes.filter((stamp) => at - stamp <= 30000);
+    p3.trackTimes.push(at);
+    if (!hasSpeech()) {
+      showTrackBubble(title);
+      return;
+    }
+    speak('track_change', { title, artist, source: 'natural' });
+    if (p3.trackTimes.length >= 3 && at - p3.rapidAnnouncedAt > 30000) {
+      p3.rapidAnnouncedAt = at;
+      schedule(() => speak('rapid_skip', { count: p3.trackTimes.length }), 420);
+    }
+  }
+
+  function syncListening(wasPlaying, isPlaying) {
+    const at = p3Now();
+    if (isPlaying && !wasPlaying) {
+      p3.listeningSince = at;
+    } else if (!isPlaying && wasPlaying && p3.listeningSince) {
+      p3.listeningAccum += Math.max(0, at - p3.listeningSince);
+      p3.listeningSince = 0;
+    }
+  }
+
+  function getListeningMinutes() {
+    const at = p3Now();
+    const live = state.playing && p3.listeningSince ? Math.max(0, at - p3.listeningSince) : 0;
+    return Math.floor((p3.listeningAccum + live) / 60000);
+  }
+
+  function checkListening() {
+    if (state.snapLock || document.hidden || !state.playing) return;
+    const minutes = getListeningMinutes();
+    const next = minutes >= 120 ? 120 : minutes >= 60 ? 60 : 0;
+    if (!next || p3.listenAnnounced.has(next)) return;
+    p3.listenAnnounced.add(next);
+    speak('long_listen', { minutes: next }, { proactive: true });
+  }
+
+  function checkLateNight() {
+    if (state.snapLock || document.hidden || !state.playing) return;
+    const hour = p3Hour();
+    if (hour < 23 && hour >= 5) return;
+    const key = p3NightKey();
+    if (p3.lateNightKey === key) return;
+    p3.lateNightKey = key;
+    speak('late_night', {}, { proactive: true });
+  }
+
+  function bootGreeting() {
+    if (p3.bootGreeted || state.snapLock) return;
+    p3.bootGreeted = true;
+    speak('boot', { bucket: p3Bucket(p3Hour()) }, { proactive: true });
+  }
+
+  // Five quick pokes in six seconds -> sulky overheat reaction.
+  function registerPoke() {
+    const at = p3Now();
+    p3.pokes = p3.pokes.filter((stamp) => at - stamp <= 6000);
+    p3.pokes.push(at);
+    if (p3.pokes.length < 5) return;
+    p3.pokes = [];
+    speak('overheat_poke', { count: 5 });
+    motion('setStance', 'sulky', { force: true });
+    schedule(() => {
+      motion('setStance', state.playing ? 'vibe_groove' : 'calm_float', { force: true });
+    }, 9000);
+  }
+
+  // Phase 2 broadcasts part touches / long press / dizzy / stare-avoid on
+  // `lumi:pet-event`; this map makes them usable the moment that lands.
+  const PET_EVENT_SUBS = {
+    head: 'head',
+    face: 'head',
+    visor: 'head',
+    eye: 'head',
+    eyes: 'head',
+    cheek: 'head',
+    antenna: 'antenna',
+    aerial: 'antenna',
+    core: 'core',
+    chest: 'core',
+    heart: 'core',
+    screen: 'core',
+    arm: 'arm',
+    hand: 'arm',
+    palm: 'arm',
+    shoulder: 'arm',
+    longpress: 'longpress',
+    long_press: 'longpress',
+    hold: 'longpress',
+    held: 'longpress',
+    dizzy: 'dizzy',
+    spin: 'dizzy',
+    shake: 'dizzy',
+    wobble: 'dizzy',
+    stare_avoid: 'stare_avoid',
+    stareavoid: 'stare_avoid',
+    stare: 'stare_avoid',
+    lookaway: 'stare_avoid',
+    avoid: 'stare_avoid',
+    hover: 'hover',
+    enter: 'hover',
+    pointerenter: 'hover',
+  };
+
+  function mapPetEvent(detail) {
+    if (!detail || typeof detail !== 'object') return '';
+    const candidates = [detail.sub, detail.type, detail.action, detail.part, detail.zone, detail.name, detail.region];
+    for (const candidate of candidates) {
+      if (candidate === undefined || candidate === null) continue;
+      const key = String(candidate).trim().toLowerCase();
+      if (PET_EVENT_SUBS[key]) return PET_EVENT_SUBS[key];
+    }
+    return '';
+  }
+
+  window.addEventListener('lumi:pet-event', (event) => {
+    const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
+    const sub = mapPetEvent(detail);
+    if (!sub) return;
+    speak('interact', { sub, source: 'pet-event' });
+  });
+
+  // When a bubble appears/disappears the hoverable action zone changes; refresh
+  // the transparent-window hit test immediately even if the cursor is still.
+  window.addEventListener('lumi:bubble-state', () => applyHitTest());
+
+  window.addEventListener('lumi:bubble-action', (event) => {
+    const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
+    const action = detail.action && typeof detail.action === 'object' ? detail.action : {};
+    const id = String(detail.id || action.id || '');
+    if (id === 'rest_hint') {
+      try {
+        window.lumi.petCommand('pause');
+      } catch {
+        /* preload missing */
+      }
+      window.lumiBubble?.show?.({
+        id: 'rest_ack',
+        scene: 'long_listen',
+        text: '好，五分钟。歌替你按下了。',
+        mood: 'idle',
+      });
+    } else if (id === 'ack') {
+      window.lumiBubble?.show?.({
+        id: 'ack',
+        scene: 'focus',
+        text: '嗯，我收声。',
+        mood: 'focus',
+      });
+    }
+  });
+
+  // Preview-only test section: appended into the existing scrollable debug
+  // column so the panel layout / order of motion controls is untouched.
+  function mountSpeechDebugPanel() {
+    if (!isPreview || !debugPanel || !hasSpeech()) return;
+    const columns = debugPanel.querySelectorAll('.dbg-col');
+    if (!columns.length) return;
+    const section = debugSection('台词 / 气泡（P3）');
+    const defs = [
+      ['开机', 'boot', { bucket: p3Bucket(p3Hour()) }, {}],
+      ['首播', 'play_first', { title: '晴天', artist: '周杰伦' }, {}],
+      ['切歌', 'track_change', { title: '夜曲', artist: '周杰伦' }, {}],
+      ['连切', 'rapid_skip', {}, {}],
+      ['连听 1h', 'long_listen', { minutes: 60 }, {}],
+      ['连听 2h', 'long_listen', { minutes: 120 }, {}],
+      ['深夜', 'late_night', {}, {}],
+      ['唤醒', 'idle_wake', {}, {}],
+      ['悬停', 'interact', { sub: 'hover' }, {}],
+      ['天线', 'interact', { sub: 'antenna' }, {}],
+      ['连戳', 'overheat_poke', { count: 5 }, {}],
+      ['专注开始', 'focus', { sub: 'focus_start' }, {}],
+      ['专注最后5分', 'focus', { sub: 'focus_last5' }, {}],
+      ['专注结束', 'focus', { sub: 'focus_done' }, {}],
+      [
+        '带按钮气泡',
+        null,
+        null,
+        { direct: { text: '听了一小时，站起来走两步？', mood: 'idle', action: { id: 'rest_hint', label: '歇 5 分钟' } } },
+      ],
+    ];
+    for (const [label, scene, ctx, extra] of defs) {
+      const btn = debugButton(label, '', () => {
+        if (extra.direct) {
+          window.lumiBubble?.show?.(extra.direct);
+          return;
+        }
+        speak(scene, ctx, { force: true });
+      });
+      btn.title = scene ? scene : 'bubble-action';
+      section.grid.append(btn);
+    }
+    const muteBtn = debugButton('总开关', '', (button) => {
+      const enabled = window.lumiSpeech.getEnabled ? !window.lumiSpeech.getEnabled() : false;
+      window.lumiSpeech.setEnabled?.(enabled);
+      button.classList.toggle('is-active', enabled === false);
+      button.textContent = enabled ? '总开关：开' : '总开关：关';
+    });
+    section.grid.append(muteBtn);
+    columns[columns.length - 1].append(section.wrap);
+  }
+
+  // Exposed for preview / CDP verification and for injectable timers.
+  window.lumiPetPhase3 = {
+    speak,
+    hasSpeech,
+    getListeningMinutes,
+    processPetEvent: (detail) => window.dispatchEvent(new CustomEvent('lumi:pet-event', { detail })),
+    // Verification/debug hook: feed a window-local cursor point through the
+    // same hit-test path used by the 45ms cursor poll.
+    simulateCursor(point) {
+      if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+      state.cursorWindow = { x: point.x, y: point.y };
+      const bounds = scene.getBoundingClientRect();
+      state.cursorLocal = {
+        x: (point.x - bounds.left) / SCENE_SCALE,
+        y: (point.y - bounds.top) / SCENE_SCALE,
+      };
+      applyHitTest();
+      return wantInteractive;
+    },
+    setClock(fn) {
+      if (typeof fn === 'function') window.__petNow = fn;
+      else delete window.__petNow;
+    },
+    simulateListening(minutes) {
+      const value = Math.max(60, Math.round(Number(minutes) || 60));
+      p3.listenAnnounced.add(value >= 120 ? 120 : 60);
+      return speak('long_listen', { minutes: value }, { proactive: true, force: true });
+    },
+    getDebugState() {
+      return {
+        firstPlayDone: p3.firstPlayDone,
+        bootGreeted: p3.bootGreeted,
+        listeningMinutes: getListeningMinutes(),
+        trackTimes: p3.trackTimes.length,
+        hasSpeech: hasSpeech(),
+        speech: hasSpeech() ? window.lumiSpeech.getState?.() : null,
+        bubble: window.lumiBubble?.getState?.() || null,
+      };
+    },
+  };
+
+  schedule(bootGreeting, 1200);
+  window.setInterval(checkListening, 10000);
+  window.setInterval(checkLateNight, 30000);
 
   // ------------------------------------------------------------- snapshot hook
 
@@ -1435,6 +1787,7 @@
   startBlinking();
   scheduleSleepCheck();
   buildDebugPanel();
+  mountSpeechDebugPanel();
   schedule(() => {
     if (!state.awake) applyHitTest();
   }, 600);

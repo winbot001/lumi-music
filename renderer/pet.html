@@ -8,6 +8,7 @@
     />
     <title>Lumi</title>
     <link rel="stylesheet" href="pet.css" />
+    <link rel="stylesheet" href="pet-bubble.css" />
   </head>
   <body class="sleeping">
     <svg class="sprite" aria-hidden="true">
@@ -21,9 +22,10 @@
     </svg>
 
     <div class="hud" id="hud" aria-live="polite">
-      <div class="bubble" id="bubble">
-        <span class="status-dot"></span>
+      <div class="bubble" id="bubble" data-mood="idle">
+        <span class="status-dot" id="statusDot" aria-hidden="true"></span>
         <span class="bubble-text" id="statusText"></span>
+        <button class="bubble-action" id="bubbleAction" type="button" hidden></button>
       </div>
     </div>
 
@@ -289,6 +291,9 @@
     <script src="pet-motion-library.js"></script>
     <script src="pet-director.js"></script>
     <script src="pet-motion.js"></script>
+    <script src="pet-lines.js"></script>
+    <script src="pet-speech.js"></script>
+    <script src="pet-bubble.js"></script>
     <script src="pet.js"></script>
   </body>
 </html>
