@@ -283,6 +283,147 @@
 
                 </g>
               </g>
+
+              <!-- Pack A · 生活化道具层：纯矢量、默认 display:none，
+                   只有 body.stance-<activity> 命中时才显形。
+                   全部动画只用 transform / opacity，无 feGaussianBlur；
+                   睡眠 / 隐藏 / 暂停 / reduced-motion 由 pet.css 统一停摆。 -->
+﻿              <g id="propLayer" data-prop="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="woodFishGrad" x1="112" y1="214" x2="168" y2="250" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stop-color="#6B523C" />
+                    <stop offset="0.5" stop-color="#3A2A1D" />
+                    <stop offset="1" stop-color="#1C1510" />
+                  </linearGradient>
+                  <linearGradient id="woodGrainGrad" x1="112" y1="220" x2="168" y2="244" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stop-color="#FFE3A6" stop-opacity="1" />
+                    <stop offset="0.5" stop-color="#F2B45C" stop-opacity=".8" />
+                    <stop offset="1" stop-color="#FFD88A" stop-opacity=".35" />
+                  </linearGradient>
+                  <radialGradient id="fishGlowGrad" cx="0.5" cy="0.5" r="0.5">
+                    <stop offset="0" stop-color="#FFD27A" stop-opacity=".34" />
+                    <stop offset="0.6" stop-color="#FFB35C" stop-opacity=".12" />
+                    <stop offset="1" stop-color="#FFB35C" stop-opacity="0" />
+                  </radialGradient>
+                  <linearGradient id="holoPanelGrad" x1="110" y1="202" x2="176" y2="230" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stop-color="#1B4052" stop-opacity=".98" />
+                    <stop offset="1" stop-color="#0B1D24" stop-opacity=".98" />
+                  </linearGradient>
+                  <linearGradient id="holoBeamGrad" x1="114" y1="206" x2="178" y2="206" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stop-color="#6EF4F6" stop-opacity=".08" />
+                    <stop offset="0.5" stop-color="#B6FDFF" stop-opacity=".62" />
+                    <stop offset="1" stop-color="#6EF4F6" stop-opacity=".08" />
+                  </linearGradient>
+                  <linearGradient id="broomGrad" x1="150" y1="236" x2="188" y2="276" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stop-color="#EAF2F8" />
+                    <stop offset="1" stop-color="#9EAEBB" />
+                  </linearGradient>
+                  <radialGradient id="cupGlowGrad" cx="0.5" cy="0.5" r="0.5">
+                    <stop offset="0" stop-color="#FFE6B0" stop-opacity=".95" />
+                    <stop offset="0.55" stop-color="#FFC96B" stop-opacity=".4" />
+                    <stop offset="1" stop-color="#FFB35C" stop-opacity="0" />
+                  </radialGradient>
+                  <radialGradient id="dustGrad" cx="0.5" cy="0.5" r="0.5">
+                    <stop offset="0" stop-color="#FFFFFF" stop-opacity="1" />
+                    <stop offset="0.45" stop-color="#CDF6FF" stop-opacity=".85" />
+                    <stop offset="1" stop-color="#8FFBFF" stop-opacity="0" />
+                  </radialGradient>
+                </defs>
+
+                <!-- 1) 敲木鱼：圆润深色科技木鱼 + 暖金木纹高光 + 右手小木槌 -->
+                <g class="prop prop-wooden-fish">
+                  <ellipse class="fish-shadow" cx="140" cy="249" rx="29" ry="4.2" />
+                  <ellipse class="fish-glow" cx="140" cy="234" rx="32" ry="17" />
+                  <g class="fish-bob">
+                    <path class="fish-body" d="M112 236 C109 224 121 214 140 214 C159 214 171 224 168 236 C166 246 154 250 140 250 C126 250 114 246 112 236 Z" />
+                    <path class="fish-lip" d="M128 230 C134 225 146 225 152 230 C146 237 134 237 128 230 Z" />
+                    <path class="fish-grain" d="M115 234 C117 224 126 218 136 216" />
+                    <path class="fish-grain grain-2" d="M120 243 C128 238 142 237 156 241" />
+                    <path class="fish-grain grain-3" d="M118 226 C126 221 138 220 152 224" />
+                    <circle class="fish-led" cx="161" cy="227" r="1.8" />
+                    <circle class="fish-led led-2" cx="165" cy="233" r="1.2" />
+                  </g>
+                  <circle class="fish-spark" cx="151" cy="212" r="1.8" />
+                  <g class="prop-mallet">
+                    <path class="mallet-handle" d="M195 237 C176 233 160 226 146 218" />
+                    <g class="mallet-head" transform="rotate(-18 147 219)">
+                      <rect x="136" y="210" width="19" height="12" rx="5.6" />
+                      <rect class="mallet-band" x="137" y="213.5" width="7" height="2.2" rx="1.1" />
+                    </g>
+                  </g>
+                </g>
+
+                <!-- 2) 打字工作：倾斜迷你全息笔记本 / 青蓝微光键盘 -->
+                <g class="prop prop-typing">
+                  <g class="holo-halo" transform="translate(143 217)">
+                    <ellipse cx="0" cy="0" rx="38" ry="18" />
+                  </g>
+                  <g class="holo-board" transform="rotate(-7 143 217)">
+                    <path class="holo-deck" d="M108 228 L172 228 L178 202 L114 202 Z" />
+                    <path class="holo-edge" d="M108 228 L172 228 L178 202 L114 202 Z" />
+                    <path class="holo-screen-line" d="M117 206 L170 206" />
+                    <g class="holo-keys">
+                      <rect class="key" x="116" y="211" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="125" y="211" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="134" y="211" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="143" y="211" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="152" y="211" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="161" y="211" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="114" y="216.5" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="123" y="216.5" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="132" y="216.5" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="141" y="216.5" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="150" y="216.5" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="159" y="216.5" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="168" y="216.5" width="7" height="2.6" rx="1.2" />
+                      <rect class="key" x="120" y="222" width="48" height="2.8" rx="1.3" />
+                    </g>
+                    <rect class="holo-beam" x="114" y="202" width="64" height="27" rx="3" />
+                  </g>
+                  <g class="holo-cursor">
+                    <rect x="171" y="208" width="1.6" height="7" rx=".8" />
+                  </g>
+                </g>
+
+                <!-- 3) 扫地整理：右手斜持静电扫帚 + 脚下 3 颗光屑 -->
+                <g class="prop prop-sweeping">
+                  <g class="broom-rig">
+                    <path class="broom-shaft" d="M196 236 C188 243 176 252 164 261" />
+                    <path class="broom-grip" d="M196 234 C200 233 202 236 199 239" />
+                    <g class="broom-head" transform="rotate(-24 162 263)">
+                      <rect class="broom-plate" x="142" y="257" width="36" height="6.2" rx="3.1" />
+                      <path class="broom-fiber" d="M145 262 L143 274" />
+                      <path class="broom-fiber" d="M152 262 L151 275" />
+                      <path class="broom-fiber" d="M159 262 L159 276" />
+                      <path class="broom-fiber" d="M166 262 L167 275" />
+                      <path class="broom-fiber" d="M173 262 L175 274" />
+                    </g>
+                    <circle class="broom-static" cx="191" cy="232" r="2.4" />
+                  </g>
+                  <circle class="dust dust-1" cx="150" cy="268" r="7" />
+                  <circle class="dust dust-2" cx="166" cy="272" r="6" />
+                  <circle class="dust dust-3" cx="142" cy="274" r="5" />
+                </g>
+
+                <!-- 4) 捧杯休息：发暖光的迷你能量杯 + 两缕柔和蒸汽 -->
+                <g class="prop prop-charging">
+                  <ellipse class="cup-glow" cx="140" cy="232" rx="30" ry="21" />
+                  <g class="steam steam-1">
+                    <path d="M131 220 C122 212 133 203 126 193" />
+                  </g>
+                  <g class="steam steam-2">
+                    <path d="M150 221 C159 213 148 204 155 194" />
+                  </g>
+                  <g class="cup-rig">
+                    <path class="cup-body" d="M124 224 L156 224 L154 242 C152 248 128 248 126 242 Z" />
+                    <path class="cup-handle" d="M156 227 C164 227 164 237 155 237" />
+                    <ellipse class="cup-liquid" cx="140" cy="225" rx="12" ry="3.4" />
+                    <ellipse class="cup-rim" cx="140" cy="224" rx="14" ry="4" />
+                    <path class="cup-band" d="M126 233 L154 233" />
+                    <circle class="cup-chip" cx="140" cy="239" r="2" />
+                  </g>
+                </g>
+              </g>
             </svg>
           </div>
         </div>
@@ -296,6 +437,7 @@
     <script src="pet-hit-zones.js"></script>
     <script src="pet-motion-library.js"></script>
     <script src="pet-director.js"></script>
+    <script src="pet-sfx.js"></script>
     <script src="pet-motion.js"></script>
     <script src="pet-lines.js"></script>
     <script src="pet-speech.js"></script>

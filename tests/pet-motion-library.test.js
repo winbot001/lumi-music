@@ -17,6 +17,11 @@ const REQUIRED_STANCES = [
   'shy_peek',
   'sulky',
   'focus_quiet',
+  // Pack A · 四套生活化活动姿态
+  'wooden_fish',
+  'typing_work',
+  'sweeping_tidy',
+  'charging_sip',
 ];
 
 const REQUIRED_SEQUENCES = [
@@ -34,8 +39,8 @@ const REQUIRED_SEQUENCES = [
 
 const NEW_MOODS = ['drowsy', 'shy', 'sulky', 'starry', 'dizzy', 'calm_closed'];
 
-test('catalog keeps 12 stances, 10 sequences, 28 atoms and is internally consistent', () => {
-  assert.equal(lib.STANCE_IDS.length, 12);
+test('catalog keeps 16 stances, 10 sequences, 28 atoms and is internally consistent', () => {
+  assert.equal(lib.STANCE_IDS.length, 16);
   assert.deepEqual([...lib.STANCE_IDS].sort(), [...REQUIRED_STANCES].sort());
   assert.equal(lib.SEQUENCE_IDS.length, 10);
   assert.deepEqual([...lib.SEQUENCE_IDS].sort(), [...REQUIRED_SEQUENCES].sort());
@@ -168,4 +173,30 @@ test('arm transform conversion keeps shoulders attached and uses pure rotation s
   // 肩关节轴心必须与 #shoulderL/#shoulderR 圆心一致
   assert.deepEqual(lib.ARM_GEOMETRY.L.shoulder, { x: 88, y: 179 });
   assert.deepEqual(lib.ARM_GEOMETRY.R.shoulder, { x: 192, y: 179 });
+});
+test('Pack A: four activity stances stay inside ARM_LIMITS and map to prop nodes', () => {
+  assert.deepEqual(lib.ACTIVITY_STANCES, ['wooden_fish', 'typing_work', 'sweeping_tidy', 'charging_sip']);
+  for (const id of lib.ACTIVITY_STANCES) {
+    const stance = lib.STANCES[id];
+    assert.equal(stance.id, id);
+    assert.equal(stance.group, 'activity');
+    assert.ok(lib.ACTIVITY_LABELS[id], id + ' missing label');
+    assert.ok(lib.ACTIVITY_PROPS[id], id + ' missing prop mapping');
+    assert.ok(lib.MOODS.includes(stance.mood));
+    assert.ok(lib.CORE_TEMPERATURES[stance.core.temperature]);
+    assert.ok(stance.dwell[0] > 0 && stance.dwell[0] < stance.dwell[1]);
+    assert.ok(stance.tags.length > 0);
+    for (const next of stance.next) assert.ok(lib.STANCES[next], id + ' -> ' + next);
+  }
+
+  // 16 套 Stance 的手臂全部落在几何安全包络内，且不需要二分收敛。
+  for (const id of lib.STANCE_IDS) {
+    for (const side of ['L', 'R']) {
+      const raw = lib.STANCES[id].arms[side];
+      assert.ok(Number.isFinite(raw.lift) && Number.isFinite(raw.fold) && Number.isFinite(raw.shrug));
+      const pose = lib.clampArmPose(side, raw);
+      assert.equal(pose.adjusted, false, id + ' ' + side + ' needed clamping');
+      assert.equal(lib.isArmPoseSafe(side, pose), true, id + ' ' + side + ' collides');
+    }
+  }
 });

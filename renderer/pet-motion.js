@@ -41,6 +41,8 @@
   const sideLightRight = document.querySelector('.side-light-right');
   const visorDisplay = document.querySelector('.visor-display');
   const visorEqBars = [...document.querySelectorAll('[data-eq-bar]')];
+  // Pack A：纯矢量按需道具层（敲木鱼 / 打字 / 扫地 / 能量杯）。
+  const propLayer = document.getElementById('propLayer');
   const matrixColumns = [...document.querySelectorAll('[data-rain-column]')].map((col, idx) => ({
     el: col,
     cells: [...col.querySelectorAll('[data-matrix]')],
@@ -91,6 +93,9 @@
     stanceLock: false,
     longpress: false,
     dizzyUntil: 0,
+    // Pack A · 生活化活动
+    activity: null,
+    woodTaps: 0,
   };
 
   let idleTimer = 0;
@@ -241,6 +246,8 @@
       state.stance = 'deep_sleep';
       return state.stance;
     }
+    // 切到非活动姿态时，活动循环必须一起收掉，避免道具层还亮着人却在待机。
+    if (state.activity && !ACTIVITIES.includes(id)) stopActivity({ keepStance: true });
     const stance = LIB.STANCES[id];
     state.stance = id;
     state.armOverride = null;
@@ -690,7 +697,13 @@
         stance: state.stance,
         now: clock(),
         allowSequences: state.mode === 'dance' || stanceData().group === 'listen',
+        // Pack A：待机 / 休息期由导演低频接管一段生活化活动。
+        allowActivity: activityAllowed(),
       });
+      if (decision.kind === 'activity' && decision.stance) {
+        setActivity(decision.stance, { auto: true, dwellMs: decision.dwellMs });
+        return;
+      }
       if (decision.stance && LIB.STANCES[decision.stance]) {
         applyStance(decision.stance);
       }
@@ -747,6 +760,7 @@
     if (state.speaking) return 'wave';
     if (state.mood === 'dizzy' || state.mood === 'starry' || state.mood === 'drowsy') return 'glyph';
     if (state.sequence === 'signal_hunt') return 'radar';
+    if (state.activity === 'charging_sip') return 'ring';
     if (state.chargingCore || state.stance === 'focus_quiet') return 'ring';
     if (state.stance.indexOf('vibe_') === 0) return 'eq';
     if (state.stance === 'curious_scan') return 'radar';
@@ -1109,6 +1123,236 @@
     return true;
   }
 
+  /* ---------------------------------------------------------------
+     Pack A · 生活化道具活动
+
+     四套活动共用同一条时间轴：进入 → 循环微动作（敲 / 打 / 扫 / 冒蒸汽）
+     → 到点收场回待机。道具层的显隐 100% 由 body.stance-* 决定（CSS 侧
+     display:none 默认隐藏），这里只负责"什么时候切姿态、什么时候响一声"。
+     任何一步都不碰播放器控制，也不写 memory：木鱼计数由 pet.js 消费
+     lumi:pet-woodfish-tap 事件后走 memoryRecord。
+  ---------------------------------------------------------------- */
+
+const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.slice() : [];
+  const ACTIVITY_TICK_MS = 420;
+  const ACTIVITY_TAIL_MS = 700;
+  const WOODFISH_INTERVAL_MS = 2000;
+  const SWEEP_INTERVAL_MS = 2600;
+  const TYPE_INTERVAL_MS = 640;
+  const ACTIVITY_DEFAULT_DWELL_MS = 16000;
+
+  let activityTimer = 0;
+  let activityToken = 0;
+  let activityUntil = 0;
+  let lastWoodTapAt = -Infinity;
+  let lastTypeTapAt = -Infinity;
+  let lastSweepAt = -Infinity;
+  let lastTypeNodAt = 0;
+  let typeSide = 'L';
+  let fishTapTimer = 0;
+
+  function sfx(name) {
+    try {
+      const engine = window.LumiPetSfx && typeof window.LumiPetSfx.defaultSfx === 'function'
+        ? window.LumiPetSfx.defaultSfx()
+        : null;
+      if (engine && typeof engine.play === 'function') engine.play(name);
+    } catch {
+      /* 声音永远不是主功能：任何异常都静默吞掉 */
+    }
+  }
+
+  function activityAllowed() {
+    if (state.mode === 'sleep' || state.paused || document.hidden || reduceMotion) return false;
+    if (state.stanceLock) return false;
+    const group = stanceData().group;
+    return group === 'idle' || group === 'activity' || group === 'emotion';
+  }
+
+  function clearActivityTimer() {
+    activityToken += 1;
+    if (activityTimer) {
+      window.clearTimeout(activityTimer);
+      activityTimer = 0;
+    }
+  }
+
+  function startActivityLoop() {
+    clearActivityTimer();
+    if (!state.activity) return;
+    const token = activityToken;
+    activityTimer = window.setTimeout(() => activityTick(token), ACTIVITY_TICK_MS);
+  }
+
+  function activityTick(token) {
+    activityTimer = 0;
+    if (token !== activityToken || !state.activity) return;
+    const now = clock();
+    if (activityUntil && now >= activityUntil) {
+      stopActivity({ reason: 'timeout' });
+      return;
+    }
+    if (!state.paused && !document.hidden && !reduceMotion && state.mode !== 'sleep') {
+      if (state.activity === 'wooden_fish') {
+        if (now - lastWoodTapAt >= WOODFISH_INTERVAL_MS - ACTIVITY_TICK_MS / 2) tapWoodenFish({ auto: true });
+      } else if (state.activity === 'typing_work') {
+        typingTap(now);
+      } else if (state.activity === 'sweeping_tidy') {
+        if (now - lastSweepAt >= SWEEP_INTERVAL_MS) {
+          lastSweepAt = now;
+          sfx('sweep_whoosh');
+        }
+      }
+    }
+    activityTimer = window.setTimeout(() => activityTick(token), ACTIVITY_TICK_MS);
+  }
+
+  function flashFishTap() {
+    if (!propLayer) return;
+    const fish = propLayer.querySelector('.prop-wooden-fish');
+    if (!fish) return;
+    fish.classList.remove('is-tapping');
+    // 强制样式失效，连续两下也能重新播放那一次 Q 弹。
+    void fish.getBoundingClientRect();
+    fish.classList.add('is-tapping');
+    window.clearTimeout(fishTapTimer);
+    fishTapTimer = window.setTimeout(() => fish.classList.remove('is-tapping'), 300);
+  }
+
+  // 打字：双前臂交替小幅轻敲（仍在 ARM_LIMITS 安全带内），偶尔停一下点头思考。
+  function typingTap(now) {
+    if (now - lastTypeTapAt < TYPE_INTERVAL_MS) return;
+    lastTypeTapAt = now;
+    const stance = stanceData();
+    if (stance.id !== 'typing_work') return;
+    typeSide = typeSide === 'L' ? 'R' : 'L';
+    const side = typeSide;
+    const base = LIB.clampPose(side, stance.arms[side]);
+    const nudge = LIB.clampArmPose(side, {
+      lift: base.lift - 2,
+      fold: base.fold + 6,
+      shrug: base.shrug,
+    });
+    animate(
+      side === 'L' ? forearmL : forearmR,
+      [
+        { transform: forearmTransform(side, base.fold) },
+        { transform: forearmTransform(side, nudge.fold), offset: 0.32 },
+        { transform: forearmTransform(side, base.fold) },
+      ],
+      300,
+      'ease-out'
+    );
+    sfx('type_tap');
+    if (!lastTypeNodAt) lastTypeNodAt = now;
+    if (now - lastTypeNodAt > 8200) {
+      // 停顿思考：轻轻点一下头，不动手臂。
+      lastTypeNodAt = now;
+      animate(
+        head,
+        [
+          { transform: `rotate(${stance.head.tilt}deg) translateY(${stance.head.rise}px)` },
+          {
+            transform: `rotate(${(stance.head.tilt + 3).toFixed(2)}deg) translateY(${(stance.head.rise + 4).toFixed(2)}px)`,
+            offset: 0.4,
+          },
+          { transform: `rotate(${stance.head.tilt}deg) translateY(${stance.head.rise}px)` },
+        ],
+        720,
+        'ease-in-out'
+      );
+    }
+  }
+
+  /**
+   * 手敲木鱼：手动点击与 2s 自动节拍共用同一条路径。
+   * @param {{auto?: boolean}} [options]
+   * @returns {{ ok: boolean, count?: number, reason?: string }}
+   */
+  function tapWoodenFish(options = {}) {
+    if (state.activity !== 'wooden_fish') return { ok: false, reason: 'inactive' };
+    if (state.paused || document.hidden || state.mode === 'sleep') return { ok: false, reason: 'paused' };
+    const now = clock();
+    const auto = options.auto === true;
+    if (!auto && now - lastWoodTapAt < 160) return { ok: false, reason: 'cooldown' };
+    lastWoodTapAt = now;
+    state.woodTaps += 1;
+    flashFishTap();
+    sfx('wooden_fish');
+    try {
+      window.dispatchEvent(
+        new CustomEvent('lumi:pet-woodfish-tap', {
+          detail: { count: state.woodTaps, auto, at: Date.now() },
+        })
+      );
+    } catch {
+      /* CustomEvent 在极端环境下不可用也不影响动画 */
+    }
+    return { ok: true, count: state.woodTaps };
+  }
+
+  function defaultRestStance() {
+    if (state.mode === 'dance') return 'vibe_groove';
+    if (state.mode === 'hover') return 'curious_scan';
+    return 'calm_float';
+  }
+
+  /**
+   * 进入 / 切换生活化活动。
+   * @param {string} name wooden_fish | typing_work | sweeping_tidy | charging_sip | stop
+   * @param {{auto?: boolean, dwellMs?: number, lockStance?: boolean, force?: boolean}} [options]
+   */
+  function setActivity(name, options = {}) {
+    const id = typeof name === 'string' ? name.trim() : '';
+    if (!id || id === 'none' || id === 'stop' || id === 'activity-stop') return stopActivity(options);
+    if (!LIB.STANCES[id] || !ACTIVITIES.includes(id)) return false;
+    if (state.mode === 'sleep' && !options.force) return false;
+    if (reduceMotion && !options.force) return false;
+    // 先清计时器但保留旧姿态，避免 applyStance 内部把活动又收一遍。
+    clearActivityTimer();
+    activityUntil = 0;
+    const auto = options.auto === true;
+    cancelActions();
+    state.activity = id;
+    const applied = applyStance(id, { force: true });
+    if (!applied) {
+      state.activity = null;
+      return false;
+    }
+    if (state.mode === 'sleep') state.mode = 'awake';
+    // 木鱼从"进入后 2s"开始自动敲，避免刚坐下就抢一拍；手动点击仍然即时。
+    lastWoodTapAt = clock();
+    lastTypeTapAt = -Infinity;
+    lastSweepAt = -Infinity;
+    lastTypeNodAt = 0;
+    // 显式指令（对话 / 调试栏 / 番茄钟）常驻到喊停；导演自动进入的到点收场。
+    activityUntil = auto ? clock() + Math.max(4000, Number(options.dwellMs) || ACTIVITY_DEFAULT_DWELL_MS) : 0;
+    state.stanceLock = auto ? state.stanceLock && options.lockStance === true : options.lockStance !== false;
+    if (propLayer) propLayer.dataset.prop = id;
+    startActivityLoop();
+    return true;
+  }
+
+  /**
+   * 收掉活动，回到待机 / 听歌姿态。
+   * @param {{keepStance?: boolean, reason?: string, stance?: string}} [options]
+   */
+  function stopActivity(options = {}) {
+    const had = state.activity;
+    clearActivityTimer();
+    activityUntil = 0;
+    state.activity = null;
+    if (propLayer) propLayer.dataset.prop = 'none';
+    if (!had) return false;
+    if (options.keepStance === true) return true;
+    if (state.mode === 'sleep') return true;
+    state.stanceLock = false;
+    const next = options.stance && LIB.STANCES[options.stance] ? options.stance : defaultRestStance();
+    applyStance(next, { force: true });
+    if (state.auto && moveIdle()) scheduleDirector(random(1800, 3400));
+    return true;
+  }
+
   // ------------------------------------------------------------- matrix rain
 
   const MATRIX_TRAIL_COLORS = ['#e2ffec', '#67ff9c', '#3de076', '#21b655', '#15843c', '#0e5b29'];
@@ -1186,6 +1430,7 @@
     state.tracking = false;
     state.stanceLock = false;
     state.mode = 'sleep';
+    stopActivity({ keepStance: true });
     cancelActions();
     clearIdleTimer();
     stopMatrix();
@@ -1433,6 +1678,7 @@
   function pauseAll() {
     state.paused = true;
     body.classList.add('motion-paused');
+    clearActivityTimer();
     cancelActions();
     clearIdleTimer();
     stopMatrix();
@@ -1445,12 +1691,14 @@
     body.classList.remove('motion-paused');
     setMood(defaultMood());
     if (state.mode === 'sleep') startMatrix();
+    if (state.activity) startActivityLoop();
     if (moveIdle()) scheduleDirector(random(700, 1500));
   }
 
   function snapshot(name) {
     state.snapLock = true;
     state.auto = false;
+    stopActivity({ keepStance: true });
     cancelActions();
     clearIdleTimer();
     stopMatrix();
@@ -1554,6 +1802,11 @@
         L: { ...LIB.ARM_PRESETS[id].L },
         R: { ...LIB.ARM_PRESETS[id].R },
       })),
+      activities: ACTIVITIES.map((id) => ({
+        id,
+        label: (LIB.ACTIVITY_LABELS && LIB.ACTIVITY_LABELS[id]) || LIB.STANCES[id].label,
+        prop: (LIB.ACTIVITY_PROPS && LIB.ACTIVITY_PROPS[id]) || '',
+      })),
     };
   }
 
@@ -1588,6 +1841,10 @@
       stanceLock: state.stanceLock,
       tier: tierDebouncer ? tierDebouncer.appliedTier : null,
       dizzy: clock() < state.dizzyUntil,
+      activity: state.activity,
+      activityUntil,
+      woodenFishTaps: state.woodTaps,
+      prop: propLayer ? propLayer.dataset.prop || 'none' : 'none',
     };
   }
 
@@ -1679,6 +1936,18 @@
     dizzy,
     // Phase 7：桌面歌词逐行跟唱
     singAlong,
+    // Pack A：生活化活动与手敲木鱼
+    setActivity,
+    stopActivity,
+    tapWoodenFish,
+    getActivity() {
+      return {
+        activity: state.activity,
+        until: activityUntil,
+        taps: state.woodTaps,
+        stance: state.stance,
+      };
+    },
   };
 
   applyStance('calm_float', { keepMood: true });

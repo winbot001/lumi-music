@@ -2079,3 +2079,558 @@ body.preview .debug-panel {
     scroll-behavior: auto;
   }
 }
+
+/* --------------------------------------------------------------- Pack A · life props
+   四套生活化道具（敲木鱼 / 打字工作 / 扫地整理 / 捧杯休息）。
+   约定：
+   - 道具层默认 display:none，只有 body.stance-<activity> 命中时才显形；
+   - 动画只用 transform / opacity，零 filter / 零 feGaussianBlur；
+   - 睡眠 / 隐藏 / 暂停 / 快照 / reduced-motion 一律停摆，不留后台开销。 */
+
+#propLayer {
+  display: none;
+}
+
+#propLayer .prop {
+  display: none;
+}
+
+body.stance-wooden_fish #propLayer,
+body.stance-typing_work #propLayer,
+body.stance-sweeping_tidy #propLayer,
+body.stance-charging_sip #propLayer {
+  display: inline;
+}
+
+body.stance-wooden_fish #propLayer .prop-wooden-fish,
+body.stance-typing_work #propLayer .prop-typing,
+body.stance-sweeping_tidy #propLayer .prop-sweeping,
+body.stance-charging_sip #propLayer .prop-charging {
+  display: inline;
+}
+
+body.sleeping #propLayer,
+body.motion-hidden #propLayer,
+body.motion-paused #propLayer,
+body.snap #propLayer {
+  display: none;
+}
+
+body.sleeping #propLayer *,
+body.motion-hidden #propLayer *,
+body.motion-paused #propLayer *,
+body.snap #propLayer *,
+body.freeze #propLayer * {
+  animation-play-state: paused !important;
+}
+
+/* --- 1) 敲木鱼 ------------------------------------------------- */
+
+.fish-shadow {
+  fill: rgba(16, 28, 38, 0.26);
+}
+
+.fish-glow {
+  fill: url(#fishGlowGrad);
+}
+
+.fish-spark {
+  fill: #ffe3a6;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.prop-wooden-fish.is-tapping .fish-spark {
+  animation: prop-fish-spark 0.3s ease-out;
+}
+
+@keyframes prop-fish-spark {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  40% {
+    opacity: 0.95;
+    transform: scale(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+.fish-body {
+  fill: url(#woodFishGrad);
+  stroke: url(#woodGrainGrad);
+  stroke-width: 1.5;
+}
+
+.fish-lip {
+  fill: #171009;
+  stroke: rgba(255, 214, 140, 0.45);
+  stroke-width: 0.6;
+  opacity: 0.95;
+}
+
+.fish-grain {
+  fill: none;
+  stroke: url(#woodGrainGrad);
+  stroke-width: 1.1;
+  stroke-linecap: round;
+}
+
+.grain-2 {
+  stroke-width: 0.85;
+  opacity: 0.8;
+}
+
+.grain-3 {
+  stroke-width: 0.7;
+  opacity: 0.55;
+}
+
+.fish-led {
+  fill: #ffd27a;
+}
+
+.led-2 {
+  fill: #fff0c0;
+  opacity: 0.8;
+}
+
+.fish-bob {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: prop-fish-bob 2s cubic-bezier(0.33, 1.35, 0.48, 1) infinite;
+}
+
+.prop-mallet {
+  transform-box: view-box;
+  transform-origin: 196px 236px;
+  animation: prop-mallet-tap 2s cubic-bezier(0.33, 1.4, 0.5, 1) infinite;
+}
+
+.mallet-handle {
+  fill: none;
+  stroke: #5e6f7c;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+}
+
+.mallet-head rect {
+  fill: #f5fafe;
+  stroke: #46525e;
+  stroke-width: 1.1;
+}
+
+.mallet-head .mallet-band {
+  fill: #ffd27a;
+  stroke: none;
+}
+
+.prop-wooden-fish.is-tapping .fish-bob {
+  animation: prop-fish-tap 0.3s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+.prop-wooden-fish.is-tapping .prop-mallet {
+  animation: prop-mallet-tap 0.3s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+@keyframes prop-fish-bob {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  14% {
+    transform: translateY(-1.4px) scale(1.015, 0.985);
+  }
+  26% {
+    transform: translateY(0.8px) scale(0.97, 1.045);
+  }
+  40% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes prop-fish-tap {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  40% {
+    transform: translateY(1.2px) scale(1.05, 0.93);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes prop-mallet-tap {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  22% {
+    transform: rotate(-9deg);
+  }
+  30% {
+    transform: rotate(1.5deg);
+  }
+  46% {
+    transform: rotate(0deg);
+  }
+}
+
+/* --- 2) 打字工作 -------------------------------------------------- */
+
+.holo-halo ellipse {
+  fill: rgba(86, 230, 236, 0.1);
+  stroke: rgba(110, 244, 246, 0.28);
+  stroke-width: 0.8;
+  animation: prop-holo-halo 3.6s ease-in-out infinite;
+}
+
+.holo-board {
+  animation: prop-holo-float 3.4s ease-in-out infinite;
+}
+
+.holo-deck {
+  fill: url(#holoPanelGrad);
+}
+
+.holo-edge {
+  fill: none;
+  stroke: rgba(140, 250, 253, 0.78);
+  stroke-width: 1.2;
+}
+
+.holo-screen-line {
+  stroke: rgba(143, 251, 255, 0.5);
+  stroke-width: 0.7;
+  stroke-linecap: round;
+}
+
+.holo-keys .key {
+  fill: #8ffbff;
+  opacity: 0.5;
+  animation: prop-key-glow 1.9s ease-in-out infinite;
+}
+
+.holo-keys .key:nth-child(2n) {
+  animation-delay: 0.22s;
+}
+
+.holo-keys .key:nth-child(3n) {
+  animation-delay: 0.44s;
+}
+
+.holo-keys .key:nth-child(5n) {
+  animation-delay: 0.66s;
+}
+
+.holo-beam {
+  fill: url(#holoBeamGrad);
+  opacity: 0.35;
+  animation: prop-holo-beam 2.6s ease-in-out infinite;
+}
+
+.holo-cursor rect {
+  fill: #8ffbff;
+  opacity: 0.9;
+  animation: prop-holo-cursor 1.1s steps(1, end) infinite;
+}
+
+@keyframes prop-holo-float {
+  0%,
+  100% {
+    transform: rotate(-7deg) translateY(0);
+  }
+  50% {
+    transform: rotate(-7deg) translateY(-1.6px);
+  }
+}
+
+@keyframes prop-holo-halo {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+@keyframes prop-key-glow {
+  0%,
+  100% {
+    opacity: 0.32;
+  }
+  42% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes prop-holo-beam {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  50% {
+    opacity: 0.48;
+  }
+}
+
+@keyframes prop-holo-cursor {
+  0%,
+  48% {
+    opacity: 0.95;
+  }
+  49%,
+  100% {
+    opacity: 0.12;
+  }
+}
+
+/* --- 3) 扫地整理 -------------------------------------------------- */
+
+.broom-rig {
+  transform-box: view-box;
+  transform-origin: 196px 236px;
+  animation: prop-broom-sweep 2.6s ease-in-out infinite;
+}
+
+.broom-shaft {
+  fill: none;
+  stroke: url(#broomGrad);
+  stroke-width: 4.2;
+  stroke-linecap: round;
+}
+
+.broom-grip {
+  fill: none;
+  stroke: rgba(143, 251, 255, 0.6);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.broom-plate {
+  fill: #3d4954;
+  stroke: #8d9aa6;
+  stroke-width: 0.8;
+}
+
+.broom-fiber {
+  fill: none;
+  stroke: #c8d6e2;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0.9;
+}
+
+.broom-static {
+  fill: #8ffbff;
+  opacity: 0.7;
+}
+
+.dust {
+  fill: url(#dustGrad);
+  opacity: 0;
+}
+
+.dust-1 {
+  animation: prop-dust 2.6s ease-out infinite;
+}
+
+.dust-2 {
+  animation: prop-dust 2.6s ease-out 0.7s infinite;
+}
+
+.dust-3 {
+  animation: prop-dust 2.6s ease-out 1.5s infinite;
+}
+
+@keyframes prop-broom-sweep {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  44% {
+    transform: rotate(7deg);
+  }
+  62% {
+    transform: rotate(3deg);
+  }
+}
+
+@keyframes prop-dust {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.7);
+  }
+  22% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-8px, -8px) scale(0.4);
+  }
+}
+
+/* --- 4) 捧杯休息 -------------------------------------------------- */
+
+.cup-glow {
+  fill: url(#cupGlowGrad);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: prop-cup-glow 3.2s ease-in-out infinite;
+}
+
+.cup-rig {
+  animation: prop-cup-breathe 3.2s ease-in-out infinite;
+}
+
+.cup-body {
+  fill: #2f2419;
+  stroke: rgba(255, 214, 140, 0.95);
+  stroke-width: 1.3;
+}
+
+.cup-handle {
+  fill: none;
+  stroke: rgba(255, 201, 107, 0.72);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.cup-liquid {
+  fill: #ffd88a;
+  opacity: 0.92;
+  animation: prop-cup-liquid 3.2s ease-in-out infinite;
+}
+
+.cup-rim {
+  fill: none;
+  stroke: #ffe6b0;
+  stroke-width: 1.1;
+  opacity: 0.85;
+}
+
+.cup-band {
+  stroke: rgba(255, 179, 92, 0.55);
+  stroke-width: 0.9;
+}
+
+.cup-chip {
+  fill: #fff0c0;
+  opacity: 0.9;
+}
+
+.steam path {
+  fill: none;
+  stroke: #ffc96b;
+  stroke-width: 4;
+  stroke-opacity: 1;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+.steam-1 path {
+  animation: prop-steam 3.2s ease-out infinite;
+}
+
+.steam-2 path {
+  animation: prop-steam 3.2s ease-out 1.6s infinite;
+}
+
+@keyframes prop-cup-breathe {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-0.9px);
+  }
+}
+
+@keyframes prop-cup-glow {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes prop-cup-liquid {
+  0%,
+  100% {
+    opacity: 0.82;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes prop-steam {
+  0% {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  28% {
+    opacity: 0.88;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-11px);
+  }
+}
+
+/* --- 功德 +1 飘字（HTML 层 #particles） ---------------------------- */
+
+.particle.merit {
+  width: auto;
+  height: auto;
+  padding: 0 3px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  color: #ffd27a;
+  text-shadow: 0 1px 2px rgba(60, 34, 6, 0.72), 0 0 5px rgba(255, 210, 122, 0.45);
+  animation-name: merit-rise;
+}
+
+.particle.merit.alt {
+  color: #cdf6ff;
+  text-shadow: 0 1px 2px rgba(20, 62, 74, 0.42);
+}
+
+@keyframes merit-rise {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.72);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(calc(var(--dx) * 0.2), calc(var(--dy) * 0.2)) scale(1);
+  }
+  70% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) scale(0.94);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #propLayer,
+  #propLayer * {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+}
