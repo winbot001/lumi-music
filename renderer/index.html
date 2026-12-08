@@ -50,6 +50,7 @@
       <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.2" r="7.3" /><path d="M12 9.6v3.9l2.5 1.6M9.2 3.2h5.6M12 3.2v2.7M18.2 6.9l1.5-1.5" /></symbol>
       <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.6 4.6L19 6.9" /></symbol>
+      <symbol id="i-broom" viewBox="0 0 24 24"><path d="m15.2 3.6-6.6 6.6M5.6 9.4l9 9M4.4 10.8c-1.7 2.7-2.6 5.6-2.6 8.4 2.8 0 5.7-.9 8.4-2.6l-5.8-5.8Z" /></symbol>
     </svg>
 
     <div class="app">
@@ -349,12 +350,18 @@
                       <span><b>导入本地音乐</b><small>选择文件夹扫描全部音频（FLAC / MP3 / WAV / M4A 等）</small></span>
                       <span class="setting-value">选择目录</span>
                     </button>
+                    <button id="btnTidyLibrary" class="setting-row" type="button">
+                      <span class="setting-icon"><svg><use href="#i-broom" /></svg></span>
+                      <span><b>整理失效曲目与缓存</b><small>移除硬盘上已删除的歌曲条目，清理没有曲目引用的孤立封面缓存；绝不删除音乐文件</small></span>
+                      <span id="tidyLibraryValue" class="setting-value">整理</span>
+                    </button>
                     <button id="btnClearLib" class="setting-row danger-row" type="button">
                       <span class="setting-icon"><svg><use href="#i-trash" /></svg></span>
                       <span><b>清空资料库</b><small>仅从播放器列表移除，不会删除硬盘上的音频文件</small></span>
                       <span class="setting-value">清空</span>
                     </button>
                   </div>
+                  <p id="tidyResultHint" class="settings-note">整理只清理失效条目与无人引用的封面缓存，硬盘上的音乐文件一个都不会动。</p>
                 </div>
 
                 <div class="settings-group">
@@ -520,6 +527,18 @@
                     <button class="setting-row" data-system-toggle="dnd" type="button" aria-pressed="false">
                       <span class="setting-icon"><svg><use href="#i-volume-off" /></svg></span>
                       <span><b>免打扰模式</b><small>静音所有系统通知与主动打扰，桌宠也保持安静</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                  </div>
+                  <div class="settings-list">
+                    <button class="setting-row" data-system-toggle="patrolEnabled" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
+                      <span><b>桌面漫步</b><small>允许桌宠闲暇时沿屏幕底部来回穿梭巡航，鼠标靠近与专注时自动停步</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="sfxEnabled" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
+                      <span><b>机器人轻拟声音效</b><small>摸头、敲木鱼、专注完成时播放极轻提示音（免打扰与深夜自动静默）</small></span>
                       <span class="switch" aria-hidden="true"></span>
                     </button>
                   </div>

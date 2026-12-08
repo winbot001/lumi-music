@@ -34,6 +34,9 @@ const focus = require('./lib/focus');
 const presenceGuard = require('./lib/presence-guard');
 const overlay = require('./lib/overlay');
 const companion = require('./lib/pet-companion');
+// 包 B：屏幕巡航 / 贴边偷看与安全曲库整理的纯逻辑内核（都不 require electron，可单测）。
+const petPatrol = require('./lib/pet-patrol');
+const libraryTidy = require('./lib/library-tidy');
 
 const ROOT = __dirname;
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.aiff', '.aif']);
@@ -43,6 +46,16 @@ const SERVED_IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 const IS_SNAPSHOT = process.argv.includes('--snapshot');
 const IS_PET_PREVIEW = process.argv.includes('--pet-preview');
 const IS_DEV = !app.isPackaged;
+
+// 验收 / 自动化联调可用 LUMI_USER_DATA_DIR 把 userData 指向临时目录，
+// 避免验证「整理曲库」时碰到真实用户数据；生产环境不设置即保持默认。
+if (process.env.LUMI_USER_DATA_DIR) {
+  try {
+    app.setPath('userData', path.resolve(process.env.LUMI_USER_DATA_DIR));
+  } catch {
+    /* 路径非法时保持默认 userData，不影响启动 */
+  }
+}
 
 const PLAYER_SIZE = { width: 1080, height: 700 };
 const COMPACT_SIZE = { width: 440, height: 700 };
@@ -62,6 +75,53 @@ let lastPlayerState = { playing: false, title: '', artist: '', cover: '', beat: 
 let lastBeat = null;
 let petDrag = null;
 let petGlide = null;
+
+// 包 B：屏幕巡航。walking / peeking 用一个 33ms 帧定时器，resting / paused
+// 只有一个 setTimeout —— 休息期零高频定时器，守住低 CPU 红线。
+const petCruise = {
+  machine: null,
+  timer: null,
+  frameTimer: null,
+  plan: null,
+  index: 0,
+  phase: petPatrol.PHASES.IDLE,
+  reason: '',
+  direction: '',
+  side: '',
+  heldByRenderer: new Set(),
+};
+// 包 B：生活化活动（敲木鱼 / 敲代码 / 扫地 / 捧杯）与轻拟声音效开关。
+const PET_ACTIVITIES = Object.freeze({
+  wooden_fish: Object.freeze({ label: '安静敲木鱼', durationMs: 0 }),
+  typing_work: Object.freeze({ label: '敲代码工作', durationMs: 0 }),
+  sweeping_tidy: Object.freeze({ label: '扫地整理', durationMs: 4200 }),
+  charging_sip: Object.freeze({ label: '捧杯休息', durationMs: 0 }),
+  auto: Object.freeze({ label: '恢复自动待机', durationMs: 0 }),
+});
+const PET_ACTIVITY_ALIASES = Object.freeze({
+  'wooden-fish': 'wooden_fish',
+  wooden_fish: 'wooden_fish',
+  'typing-work': 'typing_work',
+  typing_work: 'typing_work',
+  'sweeping-tidy': 'sweeping_tidy',
+  sweeping_tidy: 'sweeping_tidy',
+  'charging-sip': 'charging_sip',
+  charging_sip: 'charging_sip',
+  stop: 'auto',
+  auto: 'auto',
+});
+// 伙伴动作白名单的包 B 扩展：与 lib/pet-companion 的既有白名单并存，主进程仍是最终闸门。
+const PACK_B_COMPANION_ACTIONS = Object.freeze({
+  'activity-wooden-fish': 'wooden_fish',
+  'activity-typing-work': 'typing_work',
+  'activity-sweeping-tidy': 'sweeping_tidy',
+  'activity-charging-sip': 'charging_sip',
+  'activity-stop': 'auto',
+});
+const PACK_B_LIBRARY_TIDY_ACTION = 'library-tidy';
+let petActivity = { activity: 'auto', since: 0, durationMs: 0 };
+let petActivityTimer = null;
+let lastPetCursorNear = false;
 // ---------------------------------------------------------------- system shell state
 let settings = systemShell.normalizeSettings(null);
 let shortcutRegistry = null;
@@ -636,6 +696,9 @@ function createPetWindow() {
     focusable: true,
     acceptFirstMouse: true,
     roundedCorners: false,
+    // 包 B：Windows 的 WS_THICKFRAME 会在 150% DPI 下让 260 宽报成 261，
+    // 关掉不可见的调整边框，保证巡航时窗口严格是 260×236、永不滚雪球放大。
+    thickFrame: false,
     title: 'Lumi',
     webPreferences: {
       preload: path.join(ROOT, 'preload.js'),
@@ -657,6 +720,8 @@ function createPetWindow() {
   petWindow.webContents.on('did-finish-load', () => {
     syncPet();
     broadcastPetSettings();
+    // 包 B：桌宠加载完成后再补发当前活动态。
+    broadcastPetActivityState();
     // 记忆快照必须在桌宠脚本注册 onMemoryState 之后送达：load 完成事件满足该时序。
     broadcastMemoryState();
     // 桌宠可能比播放器晚加载：补发当前专注快照，恢复中的专注不会漏表演。
@@ -671,18 +736,29 @@ function createPetWindow() {
     if (!IS_SNAPSHOT) {
       petWindow.showInactive();
       startCursorTracking();
+      // 窗口真正可见之后再评估巡航，避免把「刚加载」误判成隐藏。
+      syncPetPatrol();
+    }
+    // Windows 150% DPI 会把构造时的 260 宽取整成 262/263；这里立刻用
+    // setBounds 归一化一次，保证静止时也是 260×236。
+    if (!IS_PET_PREVIEW) {
+      const initial = petWindow.getBounds();
+      applyPetBounds({ x: initial.x, y: initial.y });
+      if (!IS_SNAPSHOT) broadcastPetPatrolState();
     }
   });
 
   petWindow.on('show', () => {
     startCursorTracking();
     syncPet();
+    syncPetPatrol();
     refreshTrayMenu();
   });
   petWindow.on('hide', () => {
     stopCursorTracking();
     stopPetGlide();
     petDrag = null;
+    pausePetPatrol(petPatrol.YIELD_REASONS.HIDDEN);
     refreshTrayMenu();
   });
 
@@ -691,11 +767,14 @@ function createPetWindow() {
       const b = petWindow.getBounds();
       // 拖动时 setPosition 约每 45ms 一次，这里只更新内存并延后落盘。
       store.setDeferred('petPos', { x: b.x, y: b.y });
+      // 非巡航帧期间（用户拖动 / 惯性滑行）同步状态机位置，下一段巡航从这里出发。
+      if (petCruise.machine && !petCruise.plan) petCruise.machine.place({ x: b.x, y: b.y });
     }
   });
 
   petWindow.on('closed', () => {
     stopPetGlide();
+    stopPetPatrol();
     petWindow = null;
     stopCursorTracking();
     petDrag = null;
@@ -807,13 +886,27 @@ function startCursorTracking() {
       if (petDrag.sampler) petDrag.sampler.push(nextX, nextY, Date.now());
       lastCursor = p;
     }
+    let bounds = null;
+    try {
+      bounds = petWindow.getBounds();
+    } catch {
+      bounds = null;
+    }
+    // 包 B：指针靠近 / 离开桌宠时立刻礼让停步或恢复（窗口自己走过来也算）。
+    if (!IS_SNAPSHOT && !IS_PET_PREVIEW && bounds) {
+      const near = cursorNearBounds(p, bounds);
+      if (near !== lastPetCursorNear) {
+        lastPetCursorNear = near;
+        syncPetPatrol();
+      }
+    }
     if (Math.abs(p.x - lastCursor.x) < 2 && Math.abs(p.y - lastCursor.y) < 2) return;
     lastCursor = p;
+    if (!bounds) return;
     try {
-      const b = petWindow.getBounds();
       petWindow.webContents.send('cursor:pos', {
-        x: p.x - b.x,
-        y: p.y - b.y,
+        x: p.x - bounds.x,
+        y: p.y - bounds.y,
         screenX: p.x,
         screenY: p.y,
       });
@@ -852,6 +945,9 @@ function broadcastPetSettings() {
       // Phase 7：语音朗读开关与桌面歌词开关注入桌宠窗口，供气泡口型与跟唱使用。
       voiceEnabled: !!settings.voiceEnabled,
       desktopLyrics: !!settings.desktopLyrics,
+      // 包 B：轻拟声音效与「桌面漫步」都透传给桌宠窗口，渲染层不再读主进程配置。
+      sfxEnabled: !!settings.sfxEnabled,
+      patrolEnabled: !!settings.patrolEnabled,
     });
   } catch {
     /* 窗口可能正在加载 */
@@ -971,6 +1067,8 @@ function togglePetVisibility() {
     stopCursorTracking();
     stopPetGlide();
     petDrag = null;
+    // 包 B：用户收起桌宠时立刻停止巡航，叫回来后再重新评估。
+    pausePetPatrol(petPatrol.YIELD_REASONS.HIDDEN);
     refreshTrayMenu();
     broadcastSystemStatus();
     return false;
@@ -984,6 +1082,7 @@ function togglePetVisibility() {
   startCursorTracking();
   syncPet();
   broadcastPetSettings();
+  syncPetPatrol();
   refreshTrayMenu();
   broadcastSystemStatus();
   return true;
@@ -1023,6 +1122,8 @@ function applySystemSettings() {
   refreshShortcutStatuses();
   refreshCompanionShortcut();
   broadcastPetSettings();
+  // 包 B：桌面漫步开关即时生效（关闭立刻收步，打开先短歇再走）。
+  syncPetPatrol();
   // Phase 7：桌面歌词窗、全屏抑制检测器都要跟着设置即时生效。
   syncDesktopLyrics();
   syncFullscreenWatcher();
@@ -1123,6 +1224,8 @@ function sendFocusStateTo(win, event) {
 function broadcastFocusState(event) {
   sendFocusStateTo(mainWindow, event);
   sendFocusStateTo(petWindow, event);
+  // 包 B：专注开始 / 暂停 / 结束都即时改变巡航礼让状态。
+  syncPetPatrol();
   refreshTrayMenu();
   return focusStatePayload(event);
 }
@@ -1966,6 +2069,11 @@ function sendVolumeStep(delta) {
 
 /** 伙伴动作只走白名单：main 是最终的执行闸门。 */
 function performCompanionAction(action) {
+  const rawName = typeof (action && action.action) === 'string' ? action.action.trim().toLowerCase() : '';
+  // 包 B：生活化活动与曲库整理属于新增白名单，先于旧白名单校验执行。
+  if (rawName && runPackBCompanionAction(rawName)) {
+    return { action: rawName, args: {} };
+  }
   const safe = companion.sanitizeAction(action && action.action, action && action.args);
   const name = safe.action;
   if (name === companion.ACTIONS.NONE) return safe;
@@ -2140,6 +2248,503 @@ function startPetGlide(velocity) {
   };
 }
 
+// ================================================================ Pack B
+// 屏幕来回穿梭（桌面巡航 + 贴边偷看） / 生活化活动 / 安全曲库整理
+
+/**
+ * 当前小时：允许用 LUMI_PATROL_HOUR=0~23 覆盖，仅用于验收「深夜不巡航」，
+ * 生产环境不设置该变量时永远读系统时钟。
+ */
+function patrolHour() {
+  const forced = Number(process.env.LUMI_PATROL_HOUR);
+  if (Number.isInteger(forced) && forced >= 0 && forced <= 23) return forced;
+  return new Date().getHours();
+}
+
+/** 验收/联调可选：让每段巡航固定去左缘 / 右缘 / 中间（生产不设置即随机）。 */
+function patrolTargetHint() {
+  const hint = String(process.env.LUMI_PATROL_TARGET || '').toLowerCase();
+  return hint === 'left' || hint === 'right' || hint === 'center' ? hint : '';
+}
+
+function patrolDisplays() {
+  try {
+    return screen.getAllDisplays().map((display) => ({ id: display.id, workArea: { ...display.workArea } }));
+  } catch {
+    return [];
+  }
+}
+
+function currentPetBounds() {
+  if (!petWindowAlive()) return null;
+  try {
+    const bounds = petWindow.getBounds();
+    return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+  } catch {
+    return null;
+  }
+}
+
+/** 指针是否就在桌宠附近（礼让停步的第一层判断，渲染层的 hover 是第二层）。 */
+function cursorNearBounds(point, bounds, margin = 48) {
+  if (!point || !bounds) return false;
+  return (
+    point.x >= bounds.x - margin &&
+    point.x <= bounds.x + bounds.width + margin &&
+    point.y >= bounds.y - margin &&
+    point.y <= bounds.y + bounds.height + margin
+  );
+}
+
+function ensurePatrolMachine() {
+  if (petCruise.machine) return petCruise.machine;
+  petCruise.machine = petPatrol.createPatrolMachine({
+    displays: patrolDisplays(),
+    size: PET_SIZE,
+    now: () => Date.now(),
+    targetHint: patrolTargetHint(),
+  });
+  const bounds = currentPetBounds();
+  if (bounds) petCruise.machine.place(bounds);
+  return petCruise.machine;
+}
+
+function petPatrolYieldReason() {
+  let focusing = false;
+  try {
+    const snapshot = focusTimer ? focusTimer.getSnapshot() : null;
+    focusing = !!(snapshot && snapshot.phase === focus.PHASES.FOCUSING);
+  } catch {
+    focusing = false;
+  }
+  let cursorNear = false;
+  try {
+    cursorNear = cursorNearBounds(screen.getCursorScreenPoint(), currentPetBounds());
+  } catch {
+    cursorNear = false;
+  }
+  return petPatrol.resolveYield({
+    enabled: settings.patrolEnabled !== false,
+    pointerHold: petCruise.heldByRenderer.size > 0,
+    cursorNear,
+    focusing,
+    presenceSuppressed: presence.isSuppressed(),
+    hidden: !petVisibleNow(),
+    hour: patrolHour(),
+    isSnapshot: IS_SNAPSHOT,
+    isPetPreview: IS_PET_PREVIEW,
+  });
+}
+
+// 固定宽高：这是 Windows 125% / 150% DPI 下不滚雪球放大的根本保障。
+// 坐标每帧都按当前显示器 workArea 再钳制一次，拔插副屏 / 任务栏变化也跑不丢。
+function applyPetBounds(frame) {
+  if (!frame || !petWindowAlive()) return false;
+  let x = Math.round(frame.x);
+  let y = Math.round(frame.y);
+  if (petCruise.machine) {
+    const area = petCruise.machine.getArea();
+    if (area) {
+      const point = petPatrol.clampPoint({ x, y }, area, PET_SIZE);
+      x = point.x;
+      y = point.y;
+    }
+  }
+  try {
+    petWindow.setBounds({ x, y, width: PET_SIZE.width, height: PET_SIZE.height });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function persistPetPosition() {
+  const bounds = currentPetBounds();
+  if (bounds && store) store.set('petPos', { x: bounds.x, y: bounds.y });
+}
+
+function broadcastPetPatrolState(extra = {}) {
+  if (!petWindowAlive()) return;
+  const bounds = currentPetBounds();
+  const payload = {
+    mode: petCruise.phase,
+    phase: petCruise.phase,
+    paused: petCruise.phase === petPatrol.PHASES.PAUSED,
+    reason: petCruise.reason || '',
+    direction: petCruise.direction || '',
+    side: petCruise.side || '',
+    x: bounds ? bounds.x : 0,
+    y: bounds ? bounds.y : 0,
+    width: bounds ? bounds.width : PET_SIZE.width,
+    height: bounds ? bounds.height : PET_SIZE.height,
+    hour: patrolHour(),
+    at: Date.now(),
+    ...extra,
+  };
+  try {
+    petWindow.webContents.send('pet:patrol-state', payload);
+  } catch {
+    /* 窗口可能正在重载 */
+  }
+}
+
+function clearPatrolTimer() {
+  if (petCruise.timer) clearTimeout(petCruise.timer);
+  petCruise.timer = null;
+}
+
+function clearPatrolFrameTimer() {
+  if (petCruise.frameTimer) clearInterval(petCruise.frameTimer);
+  petCruise.frameTimer = null;
+}
+
+/** 深夜挂起后，下一个 06:00 自动重新评估；其它礼让原因都由事件驱动恢复。 */
+function schedulePatrolMorningWake(reason) {
+  clearPatrolTimer();
+  if (reason !== petPatrol.YIELD_REASONS.LATE_NIGHT) return;
+  const now = new Date();
+  const next = new Date(now);
+  next.setHours(6, 0, 0, 0);
+  if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 1);
+  const delay = Math.max(60000, next.getTime() - now.getTime());
+  petCruise.timer = setTimeout(() => {
+    petCruise.timer = null;
+    syncPetPatrol();
+  }, delay);
+}
+
+/**
+ * 立刻平滑停步并挂起巡航：先广播暂停让渲染层回正，再用 ≤5 帧 / 44px
+ * 的缓刹车把窗口收住，肉眼看不到急停。
+ */
+function pausePetPatrol(reason, options = {}) {
+  const nextReason = reason || 'manual';
+  const wasWalking = petCruise.phase === petPatrol.PHASES.WALKING;
+  const plan = petCruise.plan;
+  clearPatrolTimer();
+  clearPatrolFrameTimer();
+  petCruise.plan = null;
+  petCruise.index = 0;
+  petCruise.phase = petPatrol.PHASES.PAUSED;
+  petCruise.reason = nextReason;
+  petCruise.direction = '';
+  petCruise.side = '';
+  if (petCruise.machine) petCruise.machine.pause(nextReason);
+  broadcastPetPatrolState();
+
+  const finish = () => {
+    clearPatrolFrameTimer();
+    const bounds = currentPetBounds();
+    if (bounds && petCruise.machine) petCruise.machine.place(bounds);
+    if (bounds) persistPetPosition();
+    broadcastPetPatrolState();
+    schedulePatrolMorningWake(nextReason);
+  };
+
+  if (!wasWalking || !plan || options.brake === false || !petWindowAlive()) {
+    finish();
+    return;
+  }
+  const bounds = currentPetBounds();
+  if (!bounds) {
+    finish();
+    return;
+  }
+  const brake = petPatrol.buildBrakePlan({
+    area: petCruise.machine ? petCruise.machine.getArea() : null,
+    size: PET_SIZE,
+    fromX: bounds.x,
+    y: bounds.y,
+    direction: plan.direction,
+    pxPerStep: Math.abs(plan.targetX - plan.fromX) / Math.max(1, plan.frames.length),
+  });
+  if (!brake.frames.length) {
+    finish();
+    return;
+  }
+  let index = 0;
+  petCruise.frameTimer = setInterval(() => {
+    const frame = brake.frames[index];
+    index += 1;
+    if (!frame) {
+      finish();
+      return;
+    }
+    applyPetBounds(frame);
+  }, petPatrol.PATROL.stepMs);
+}
+
+/** 满足礼让条件后恢复：先短歇 5~9 秒，再继续 3~6 秒的巡航。 */
+function resumePetPatrol() {
+  const machine = ensurePatrolMachine();
+  const bounds = currentPetBounds();
+  if (!bounds) return;
+  machine.setDisplays(patrolDisplays());
+  machine.place(bounds);
+  const resumed = machine.resume(Date.now());
+  clearPatrolTimer();
+  clearPatrolFrameTimer();
+  petCruise.plan = null;
+  petCruise.index = 0;
+  petCruise.phase = petPatrol.PHASES.RESTING;
+  petCruise.reason = '';
+  petCruise.direction = '';
+  petCruise.side = '';
+  petCruise.timer = setTimeout(runPetPatrolStep, Math.max(1000, resumed.delayMs));
+  broadcastPetPatrolState();
+}
+
+/** 统一入口：任何设置 / 在场 / 焦点 / 指针变化后都可以安全地重算一次。 */
+function syncPetPatrol() {
+  if (!petWindowAlive() || IS_SNAPSHOT || IS_PET_PREVIEW) return;
+  const reason = petPatrolYieldReason();
+  if (reason) {
+    if (petCruise.phase !== petPatrol.PHASES.PAUSED || petCruise.reason !== reason) pausePetPatrol(reason);
+    return;
+  }
+  if (petCruise.phase === petPatrol.PHASES.PAUSED || petCruise.phase === petPatrol.PHASES.IDLE) {
+    resumePetPatrol();
+  }
+}
+
+/** 一段巡航开始：多屏重新采样，选安全停靠点，33ms 平滑滑行。 */
+function runPetPatrolStep() {
+  petCruise.timer = null;
+  if (!petWindowAlive() || IS_SNAPSHOT || IS_PET_PREVIEW) return;
+  const reason = petPatrolYieldReason();
+  if (reason) {
+    pausePetPatrol(reason);
+    return;
+  }
+  const machine = ensurePatrolMachine();
+  const bounds = currentPetBounds();
+  if (!bounds) {
+    pausePetPatrol(petPatrol.YIELD_REASONS.HIDDEN);
+    return;
+  }
+  machine.setDisplays(patrolDisplays());
+  machine.place(bounds);
+  const step = machine.begin(Date.now());
+  if (!step || step.type !== 'walk') {
+    pausePetPatrol(petCruise.reason || 'manual');
+    return;
+  }
+  petCruise.plan = step.plan;
+  petCruise.index = 0;
+  petCruise.phase = petPatrol.PHASES.WALKING;
+  petCruise.direction = step.plan.direction;
+  petCruise.side = '';
+  petCruise.reason = '';
+  broadcastPetPatrolState({ durationMs: step.plan.durationMs });
+  clearPatrolFrameTimer();
+  petCruise.frameTimer = setInterval(petPatrolFrameTick, step.plan.stepMs);
+}
+
+function petPatrolFrameTick() {
+  if (!petWindowAlive() || !petCruise.plan) {
+    clearPatrolFrameTimer();
+    return;
+  }
+  // 每帧复检礼让：指针突然靠近、专注开始、锁屏都能在 33ms 内收步。
+  const reason = petPatrolYieldReason();
+  if (reason) {
+    pausePetPatrol(reason);
+    return;
+  }
+  const frame = petCruise.plan.frames[petCruise.index];
+  if (!frame) {
+    finishPatrolWalk();
+    return;
+  }
+  // 每 10 帧重新采样一次多屏布局：副屏被拔掉时立刻把巡航收进现存工作区。
+  if (petCruise.index > 0 && petCruise.index % 10 === 0 && petCruise.machine) {
+    petCruise.machine.setDisplays(patrolDisplays());
+  }
+  applyPetBounds(frame);
+  petCruise.index += 1;
+  // 位置广播约 5Hz：足够验收，不会把 IPC 刷爆。
+  if (petCruise.index === 1 || petCruise.index % 6 === 0) broadcastPetPatrolState();
+  if (petCruise.index >= petCruise.plan.frames.length) finishPatrolWalk();
+}
+
+function finishPatrolWalk() {
+  clearPatrolFrameTimer();
+  const plan = petCruise.plan;
+  const last = plan && plan.frames.length ? plan.frames[plan.frames.length - 1] : null;
+  if (last) applyPetBounds(last);
+  petCruise.plan = null;
+  petCruise.index = 0;
+  petCruise.direction = '';
+  petCruise.side = '';
+  // 每段巡航结束持久化最新位置，重启后接着在同一个角落待命。
+  persistPetPosition();
+  const machine = petCruise.machine;
+  if (!machine) {
+    enterPatrolRest(petPatrol.randomBetween(Math.random, petPatrol.PATROL.restMinMs, petPatrol.PATROL.restMaxMs));
+    return;
+  }
+  const result = machine.finishWalk(Date.now());
+  if (result.type === 'peek') {
+    petCruise.phase = petPatrol.PHASES.PEEKING;
+    petCruise.side = result.side;
+    broadcastPetPatrolState({ holdMs: result.holdMs });
+    clearPatrolTimer();
+    petCruise.timer = setTimeout(() => {
+      petCruise.timer = null;
+      if (!petWindowAlive() || IS_SNAPSHOT || IS_PET_PREVIEW) return;
+      const rest = machine.finishPeek(Date.now());
+      petCruise.side = '';
+      const reason = petPatrolYieldReason();
+      if (reason) {
+        pausePetPatrol(reason);
+        return;
+      }
+      enterPatrolRest(rest.delayMs);
+    }, result.holdMs);
+    return;
+  }
+  enterPatrolRest(result.delayMs);
+}
+
+/** 巡航之间的休息：只挂一个 setTimeout，休息期零高频定时器。 */
+function enterPatrolRest(delayMs) {
+  clearPatrolFrameTimer();
+  clearPatrolTimer();
+  petCruise.plan = null;
+  petCruise.index = 0;
+  petCruise.phase = petPatrol.PHASES.RESTING;
+  petCruise.reason = '';
+  petCruise.direction = '';
+  petCruise.side = '';
+  broadcastPetPatrolState();
+  petCruise.timer = setTimeout(runPetPatrolStep, Math.max(1000, Math.round(Number(delayMs) || 30000)));
+}
+
+/** 退出 / 桌宠窗口销毁：清空所有巡航定时器。 */
+function stopPetPatrol() {
+  clearPatrolTimer();
+  clearPatrolFrameTimer();
+  petCruise.plan = null;
+  petCruise.index = 0;
+  petCruise.phase = petPatrol.PHASES.IDLE;
+  petCruise.reason = '';
+  petCruise.direction = '';
+  petCruise.side = '';
+  petCruise.heldByRenderer.clear();
+  lastPetCursorNear = false;
+  if (petCruise.machine) petCruise.machine.pause('off');
+}
+
+// ---------------------------------------------------------------- 生活化活动
+
+function normalizePetActivity(value) {
+  const key = String(value || '').trim().toLowerCase();
+  return PET_ACTIVITY_ALIASES[key] || 'auto';
+}
+
+function currentPetActivityPayload() {
+  return {
+    activity: petActivity.activity,
+    durationMs: petActivity.durationMs,
+    since: petActivity.since,
+    label: (PET_ACTIVITIES[petActivity.activity] || PET_ACTIVITIES.auto).label,
+  };
+}
+
+function broadcastPetActivityState() {
+  return sendToPet('pet:activity', currentPetActivityPayload());
+}
+
+/**
+ * 切换生活化活动：wooden_fish / typing_work / sweeping_tidy / charging_sip / auto。
+ * durationMs > 0 时自动回到 auto（例如整理曲库的 4200ms 扫地）。
+ */
+function setPetActivity(value, durationMs, options = {}) {
+  const name = normalizePetActivity(value);
+  const meta = PET_ACTIVITIES[name] || PET_ACTIVITIES.auto;
+  const rawDuration = Number(durationMs);
+  const duration = Number.isFinite(rawDuration) && rawDuration > 0
+    ? Math.min(60000, Math.round(rawDuration))
+    : meta.durationMs;
+  petActivity = { activity: name, since: Date.now(), durationMs: duration };
+  if (petActivityTimer) {
+    clearTimeout(petActivityTimer);
+    petActivityTimer = null;
+  }
+  broadcastPetActivityState();
+  if (duration > 0 && name !== 'auto') {
+    petActivityTimer = setTimeout(() => {
+      petActivityTimer = null;
+      if (options.resetToAuto === false) return;
+      setPetActivity('auto', 0, { resetToAuto: false });
+    }, duration);
+  }
+  refreshTrayMenu();
+  return currentPetActivityPayload();
+}
+
+function petActivityMenuItems() {
+  return Object.keys(PET_ACTIVITIES).map((id) => ({
+    label: PET_ACTIVITIES[id].label,
+    type: 'radio',
+    checked: petActivity.activity === id,
+    click: () => setPetActivity(id, PET_ACTIVITIES[id].durationMs),
+  }));
+}
+
+// ---------------------------------------------------------------- 安全曲库整理
+
+/**
+ * 整理失效曲目与孤立封面缓存：只动 state.json 元数据与本程序生成的 covers，
+ * 绝不删除任何用户音乐文件。整理期间广播 4200ms 扫地演出。
+ */
+async function runLibraryTidy() {
+  if (!store) return { ok: false, error: 'store-unavailable', message: '曲库还没准备好，请稍后再试。' };
+  let dir = '';
+  try {
+    dir = coverDir();
+  } catch {
+    dir = '';
+  }
+  // 先广播扫地：用户点了按钮就能看到桌宠动起来，不必等扫描结束。
+  setPetActivity('sweeping_tidy', 4200, { resetToAuto: false });
+  const startedAt = Date.now();
+  let result;
+  try {
+    result = libraryTidy.tidyLibrary({ data: store.data, coverDir: dir });
+  } catch (err) {
+    result = {
+      ok: false,
+      error: (err && err.message) || 'tidy-failed',
+      message: '整理失败了，曲库与缓存都保持原样。',
+    };
+  }
+  if (result && result.ok && result.changed) {
+    store.merge({ library: result.library, queue: result.queue });
+  }
+  result.elapsedMs = Date.now() - startedAt;
+  result.at = Date.now();
+  sendToMain('library:tidied', result);
+  return result;
+}
+
+/** 包 B 扩展的伙伴动作（白名单内）统一在这里执行，返回是否已处理。 */
+function runPackBCompanionAction(action) {
+  const name = typeof action === 'string' ? action.trim().toLowerCase() : '';
+  if (!name) return false;
+  if (name === PACK_B_LIBRARY_TIDY_ACTION) {
+    runLibraryTidy().catch((err) => {
+      console.warn('[library-tidy] failed:', err && err.message ? err.message : err);
+    });
+    return true;
+  }
+  if (PACK_B_COMPANION_ACTIONS[name]) {
+    setPetActivity(PACK_B_COMPANION_ACTIONS[name], PET_ACTIVITIES[PACK_B_COMPANION_ACTIONS[name]].durationMs);
+    return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- tray
 
 function buildTray() {
@@ -2198,6 +2803,31 @@ function refreshTrayMenu() {
       label: '恢复桌宠显示',
       enabled: presence.isSuppressed() || !petVisible,
       click: () => forceRestorePet(),
+    },
+    // 包 B：桌面漫步、小日子活动与曲库整理都进托盘，随时可达。
+    {
+      label: '桌面漫步（屏幕穿梭）',
+      type: 'checkbox',
+      checked: settings.patrolEnabled !== false,
+      click: (item) => updateSettings({ patrolEnabled: !!item.checked }),
+    },
+    {
+      label: '小日子活动',
+      submenu: petActivityMenuItems(),
+    },
+    {
+      label: '机器人轻拟声音效',
+      type: 'checkbox',
+      checked: settings.sfxEnabled !== false,
+      click: (item) => updateSettings({ sfxEnabled: !!item.checked }),
+    },
+    {
+      label: '整理失效曲目与缓存',
+      click: () => {
+        runLibraryTidy().catch((err) => {
+          console.warn('[library-tidy] failed:', err && err.message ? err.message : err);
+        });
+      },
     },
     { type: 'separator' },
     {
@@ -2259,7 +2889,12 @@ function refreshTrayMenu() {
     .filter((item) => item.type !== 'separator')
     .map((item) => ({ label: String(item.label || ''), type: item.type || 'normal', checked: !!item.checked }));
 
-  const signature = JSON.stringify(trayMenuItems);
+  const signature =
+    JSON.stringify(trayMenuItems) +
+    '|activity:' +
+    petActivity.activity +
+    '|sfx:' +
+    (settings.sfxEnabled === false ? '0' : '1');
   if (signature === lastTraySignature) return;
   lastTraySignature = signature;
   try {
@@ -2668,6 +3303,27 @@ function setupIpc() {
       },
       { label: '恢复桌宠显示', click: () => forceRestorePet() },
       { type: 'separator' },
+      // 包 B：桌宠右键就能切「桌面漫步」与小日子活动。
+      {
+        label: '桌面漫步（屏幕穿梭）',
+        type: 'checkbox',
+        checked: settings.patrolEnabled !== false,
+        click: (item) => updateSettings({ patrolEnabled: !!item.checked }),
+      },
+      { label: '小日子活动', submenu: petActivityMenuItems() },
+      {
+        label: settings.sfxEnabled !== false ? '关闭机器人轻拟声音效' : '开启机器人轻拟声音效',
+        click: () => updateSettings({ sfxEnabled: !settings.sfxEnabled }),
+      },
+      {
+        label: '整理失效曲目与缓存',
+        click: () => {
+          runLibraryTidy().catch((err) => {
+            console.warn('[library-tidy] failed:', err && err.message ? err.message : err);
+          });
+        },
+      },
+      { type: 'separator' },
       { label: '退出', click: () => { quiting = true; app.quit(); } },
     ]).popup({ window: petWindow });
   });
@@ -2686,6 +3342,8 @@ function setupIpc() {
     if (!petWindow || petWindow.isDestroyed()) return;
     // 重新开始拖拽要立刻取消尚未跑完的惯性滑行。
     stopPetGlide();
+    // 包 B：用户开始拖拽，巡航立刻让路（渲染层还会再发一次 pet:patrol-pause）。
+    pausePetPatrol(petPatrol.YIELD_REASONS.POINTER);
     const b = petWindow.getBounds();
     const p = screen.getCursorScreenPoint();
     const at = Date.now();
@@ -2710,7 +3368,31 @@ function setupIpc() {
     store.set('petPos', { x: b.x, y: b.y });
     petDrag = null;
     startPetGlide(velocity);
+    // 松手后若惯性滑行，位置由 move 事件同步；这里稍后重算一次礼让状态。
+    setTimeout(() => {
+      if (petCruise.machine) petCruise.machine.place(currentPetBounds() || { x: b.x, y: b.y });
+      syncPetPatrol();
+    }, 260);
   });
+
+  // ---- 包 B：桌面漫步礼让（渲染层悬停 / 拖拽 / 长按 / 睡眠时发上来）----
+  ipcMain.on('pet:patrol-pause', (_e, payload) => {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const allowed = new Set(['hover', 'drag', 'press', 'long-press', 'sleeping', 'pointer']);
+    const reason = allowed.has(String(data.reason)) ? String(data.reason) : 'pointer';
+    if (data.active === false) petCruise.heldByRenderer.delete(reason);
+    else petCruise.heldByRenderer.add(reason);
+    syncPetPatrol();
+  });
+
+  ipcMain.handle('pet:get-activity', () => currentPetActivityPayload());
+  ipcMain.handle('pet:set-activity', (_e, payload) => {
+    const data = payload && typeof payload === 'object' ? payload : { activity: payload };
+    return setPetActivity(data.activity, data.durationMs);
+  });
+
+  // ---- 包 B：安全的曲库整理（只清元数据与自身缓存，绝不删音乐文件）----
+  ipcMain.handle('library:tidy', () => runLibraryTidy());
 }
 
 async function scanFolder(folder, depth) {
@@ -2894,6 +3576,11 @@ if (!gotLock) {
     stopWindowDrag();
     stopCursorTracking();
     stopPetGlide();
+    stopPetPatrol();
+    if (petActivityTimer) {
+      clearTimeout(petActivityTimer);
+      petActivityTimer = null;
+    }
     stopFullscreenWatcher();
     if (focusTicker) {
       clearInterval(focusTicker);

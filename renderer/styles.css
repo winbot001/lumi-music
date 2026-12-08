@@ -1231,3 +1231,30 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
     justify-content: flex-start;
   }
 }
+
+/* ---------------------------------------------------------------
+   包 B · 曲库整理（失效曲目 + 孤立封面缓存）
+
+   整理本身在主进程完成，这里只给按钮一个「整理中…」的轻量状态色，
+   以及结果摘要的多行排版；不新增任何布局层级。
+--------------------------------------------------------------- */
+
+#btnTidyLibrary.is-busy .setting-value {
+  color: var(--accent-bright);
+  animation: tidyPulse 1.1s ease-in-out infinite;
+}
+
+#tidyResultHint {
+  white-space: pre-line;
+  color: var(--text-secondary, var(--text-tertiary));
+}
+
+@keyframes tidyPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}

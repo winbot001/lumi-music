@@ -1,0 +1,299 @@
+/* ---------------------------------------------------------------
+   包 B · 桌面巡航行进 / 贴边偷看 / 小日子活动
+
+   这是 pet.js 的 Pack B 区块动态插入的独立样式表：完全不改
+   pet.html / pet.css / pet-motion*.js，避免与并行工作的包 A 冲突。
+   CSP 为 default-src 'self'，同源 <link> 合法；所有动画只用
+   transform / opacity，不引入滤镜，守住低 CPU 红线。
+--------------------------------------------------------------- */
+
+/* --- 行进前倾 ±6°：机身柔向前进方向倾，视线跟着走 ---------------- */
+
+body.awake.patrol-left:not(.dancing) .lean-layer {
+  transform: rotate(-6deg);
+}
+
+body.awake.patrol-right:not(.dancing) .lean-layer {
+  transform: rotate(6deg);
+}
+
+body.patrol-left:not(.dancing) #headLook {
+  transform: rotate(calc(var(--look-turn, 0deg) - 7deg));
+}
+
+body.patrol-right:not(.dancing) #headLook {
+  transform: rotate(calc(var(--look-turn, 0deg) + 7deg));
+}
+
+body.patrol-left:not(.dancing) .eyes {
+  transform: translate(
+    calc(var(--eye-x, 0px) + var(--stance-eye-x, 0px) - 2.5px),
+    calc(var(--eye-y, 0px) + var(--stance-eye-y, 0px))
+  );
+}
+
+body.patrol-right:not(.dancing) .eyes {
+  transform: translate(
+    calc(var(--eye-x, 0px) + var(--stance-eye-x, 0px) + 2.5px),
+    calc(var(--eye-y, 0px) + var(--stance-eye-y, 0px))
+  );
+}
+
+/* 底座推进光微亮：滑行时像悬浮推进器在低功率运转。 */
+body.patrol-left #hoverBase .base-glare,
+body.patrol-right #hoverBase .base-glare {
+  opacity: 0.9;
+}
+
+body.patrol-left #hoverBase .base-core,
+body.patrol-right #hoverBase .base-core {
+  opacity: 0.95;
+}
+
+body.patrol-left #hoverBase {
+  transform: translateX(-1.2px);
+}
+
+body.patrol-right #hoverBase {
+  transform: translateX(1.2px);
+}
+
+/* --- 贴边偷看：轻微侧身探头，位移 ≤4px，绝不越出窗口裁切 ------- */
+
+body.awake.edge-peek-left:not(.dancing) .lean-layer {
+  transform: rotate(-9deg) translateX(-3px);
+  animation: pbp-peek-left 2.6s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+body.awake.edge-peek-right:not(.dancing) .lean-layer {
+  transform: rotate(9deg) translateX(3px);
+  animation: pbp-peek-right 2.6s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+body.edge-peek-left #headLook {
+  transform: rotate(calc(var(--look-turn, 0deg) - 13deg));
+}
+
+body.edge-peek-right #headLook {
+  transform: rotate(calc(var(--look-turn, 0deg) + 13deg));
+}
+
+body.edge-peek-left .eyes {
+  transform: translate(
+    calc(var(--eye-x, 0px) + var(--stance-eye-x, 0px) - 3.5px),
+    calc(var(--eye-y, 0px) + var(--stance-eye-y, 0px))
+  );
+}
+
+body.edge-peek-right .eyes {
+  transform: translate(
+    calc(var(--eye-x, 0px) + var(--stance-eye-x, 0px) + 3.5px),
+    calc(var(--eye-y, 0px) + var(--stance-eye-y, 0px))
+  );
+}
+
+body.edge-peek-left #hoverBase .base-core,
+body.edge-peek-right #hoverBase .base-core {
+  opacity: 0.9;
+}
+
+@keyframes pbp-peek-left {
+  0% {
+    transform: rotate(-6deg) translateX(0);
+  }
+  38% {
+    transform: rotate(-11deg) translateX(-4px);
+  }
+  62% {
+    transform: rotate(-8deg) translateX(-2px);
+  }
+  100% {
+    transform: rotate(-9deg) translateX(-3px);
+  }
+}
+
+@keyframes pbp-peek-right {
+  0% {
+    transform: rotate(6deg) translateX(0);
+  }
+  38% {
+    transform: rotate(11deg) translateX(4px);
+  }
+  62% {
+    transform: rotate(8deg) translateX(2px);
+  }
+  100% {
+    transform: rotate(9deg) translateX(3px);
+  }
+}
+
+/* --- 小日子活动：敲木鱼 / 敲代码 / 扫地 / 捧杯 ------------------
+   全部复用 pet.css 已有的手臂 / 底座变量与过渡，只叠加动画。 */
+
+body.activity-wooden-fish #forearmR {
+  animation: pbp-wooden-fish 0.74s cubic-bezier(0.24, 0.7, 0.32, 1) infinite;
+}
+
+body.activity-wooden-fish #shoulderRigR {
+  transform: translateY(-1.2px);
+}
+
+body.activity-wooden-fish #hoverBase .base-core {
+  opacity: 0.92;
+}
+
+@keyframes pbp-wooden-fish {
+  0%,
+  100% {
+    transform: rotate(var(--forearm-r-rot, 0deg));
+  }
+  45% {
+    transform: rotate(calc(var(--forearm-r-rot, 0deg) + 15deg));
+  }
+}
+
+body.activity-typing-work #forearmL {
+  animation: pbp-typing-a 0.52s ease-in-out infinite;
+}
+
+body.activity-typing-work #forearmR {
+  animation: pbp-typing-b 0.52s ease-in-out infinite;
+}
+
+body.activity-typing-work #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) + 2deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) + 0.6px));
+}
+
+@keyframes pbp-typing-a {
+  0%,
+  100% {
+    transform: rotate(var(--forearm-l-rot, 0deg));
+  }
+  50% {
+    transform: rotate(calc(var(--forearm-l-rot, 0deg) + 9deg));
+  }
+}
+
+@keyframes pbp-typing-b {
+  0%,
+  100% {
+    transform: rotate(calc(var(--forearm-r-rot, 0deg) + 9deg));
+  }
+  50% {
+    transform: rotate(var(--forearm-r-rot, 0deg));
+  }
+}
+
+body.activity-sweeping-tidy #shoulderRigL {
+  animation: pbp-sweep-l 1.5s ease-in-out infinite;
+}
+
+body.activity-sweeping-tidy #shoulderRigR {
+  animation: pbp-sweep-r 1.5s ease-in-out infinite;
+}
+
+body.activity-sweeping-tidy #forearmL {
+  transform: rotate(calc(var(--forearm-l-rot, 0deg) + 6deg));
+}
+
+body.activity-sweeping-tidy #forearmR {
+  transform: rotate(calc(var(--forearm-r-rot, 0deg) + 6deg));
+}
+
+body.activity-sweeping-tidy #hoverBase .base-glare {
+  opacity: 0.88;
+}
+
+@keyframes pbp-sweep-l {
+  0%,
+  100% {
+    transform: translate(0, calc(-1 * var(--rig-shrug-l, 0px)));
+  }
+  50% {
+    transform: translate(-2.4px, calc(-1 * var(--rig-shrug-l, 0px) + 1px));
+  }
+}
+
+@keyframes pbp-sweep-r {
+  0%,
+  100% {
+    transform: translate(0, calc(-1 * var(--rig-shrug-r, 0px)));
+  }
+  50% {
+    transform: translate(1.2px, calc(-1 * var(--rig-shrug-r, 0px) + 0.6px));
+  }
+}
+
+body.activity-charging-sip #shoulderRigR {
+  animation: pbp-sip-lift 3.2s ease-in-out infinite;
+}
+
+body.activity-charging-sip #forearmR {
+  animation: pbp-sip-arm 3.2s ease-in-out infinite;
+}
+
+body.activity-charging-sip #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) - 3deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) + 1.4px));
+}
+
+body.activity-charging-sip #hoverBase .base-core {
+  opacity: 0.72;
+}
+
+@keyframes pbp-sip-lift {
+  0%,
+  100% {
+    transform: translateY(calc(-1 * var(--rig-shrug-r, 0px)));
+  }
+  42% {
+    transform: translateY(calc(-1 * var(--rig-shrug-r, 0px) - 4px));
+  }
+  70% {
+    transform: translateY(calc(-1 * var(--rig-shrug-r, 0px) - 3px));
+  }
+}
+
+@keyframes pbp-sip-arm {
+  0%,
+  100% {
+    transform: rotate(var(--forearm-r-rot, 0deg));
+  }
+  42% {
+    transform: rotate(calc(var(--forearm-r-rot, 0deg) - 42deg));
+  }
+  70% {
+    transform: rotate(calc(var(--forearm-r-rot, 0deg) - 36deg));
+  }
+}
+
+/* 睡眠 / 隐藏时巡航与活动全部安静：不抢睡眠姿态的表演。 */
+body.sleeping.patrol-left .lean-layer,
+body.sleeping.patrol-right .lean-layer,
+body.sleeping.edge-peek-left .lean-layer,
+body.sleeping.edge-peek-right .lean-layer {
+  transform: rotate(0deg);
+  animation: none;
+}
+
+body.motion-paused #hoverBase,
+body.motion-hidden #hoverBase {
+  transform: none;
+}
+
+/* --- 减少动效：只保留静态姿态，关掉所有新增动画 ----------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  body.patrol-left .lean-layer,
+  body.patrol-right .lean-layer,
+  body.edge-peek-left .lean-layer,
+  body.edge-peek-right .lean-layer,
+  body[class*="activity-"] #forearmL,
+  body[class*="activity-"] #forearmR,
+  body[class*="activity-"] #shoulderRigL,
+  body[class*="activity-"] #shoulderRigR {
+    animation: none !important;
+    transition: none;
+  }
+}

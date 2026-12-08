@@ -46,6 +46,9 @@ const state = {
     notifyTrack: false,
     notifyFocus: true,
     notifyLateNight: true,
+    // 包 B：桌面漫步与轻拟声音效默认开启，与 lib/system-shell.js 的 DEFAULT_SETTINGS 一致。
+    patrolEnabled: true,
+    sfxEnabled: true,
   },
   shortcutStatuses: [],
   systemStatus: null,
@@ -2171,6 +2174,9 @@ function renderSystemEnvChip() {
   }
 }
 
+// 只有这三个子项受「系统通知」总开关联动；其它系统开关保持独立。
+const NOTIFICATION_SUB_TOGGLES = new Set(['notifyTrack', 'notifyFocus', 'notifyLateNight']);
+
 function syncSystemSettingsUI() {
   const s = state.systemSettings || {};
   $$('[data-system-toggle]').forEach((btn) => {
@@ -2178,8 +2184,9 @@ function syncSystemSettingsUI() {
     const on = !!s[key];
     btn.classList.toggle('on', on);
     btn.setAttribute('aria-pressed', String(on));
-    // 总开关关闭时子项置灰（仍保留用户上次的子项选择）。
-    if (key !== 'notificationsEnabled') btn.classList.toggle('is-disabled', s.notificationsEnabled === false);
+    // 通知总开关只联动三个通知子项；巡航 / 音效 / 快捷键等互不影响。
+    if (NOTIFICATION_SUB_TOGGLES.has(key)) btn.classList.toggle('is-disabled', s.notificationsEnabled === false);
+    else btn.classList.remove('is-disabled');
   });
   renderShortcutStatuses();
   renderSystemEnvChip();
@@ -2232,6 +2239,8 @@ async function toggleSystemSetting(key) {
     fullscreenSuppress: state.systemSettings.fullscreenSuppress ? '已开启全屏自动隐藏' : '已关闭全屏自动隐藏',
     voiceEnabled: state.systemSettings.voiceEnabled ? '已开启语音朗读' : '已关闭语音朗读',
     companionAiEnabled: state.systemSettings.companionAiEnabled ? '已开启模型陪聊' : '已回到本地大脑',
+    patrolEnabled: state.systemSettings.patrolEnabled ? '已开启桌面漫步' : '已关闭桌面漫步',
+    sfxEnabled: state.systemSettings.sfxEnabled ? '已开启轻拟声音效' : '已关闭轻拟声音效',
   };
   toast(messages[key] || '设置已更新');
 }
@@ -3296,6 +3305,76 @@ $('#btnClearLib')?.addEventListener('click', () => {
     onConfirm: clearLibraryNow,
   });
 });
+
+// --------------------------------------------------------------- 包 B · 整理失效曲目与缓存
+
+/**
+ * 把主进程的整理结果同步回渲染层：只移除失效条目，在线曲目与有效曲目原样保留。
+ * 主进程已经落盘，这里只做 UI 状态对齐（随后 persistSoon 兜底一次）。
+ */
+function applyTidyResult(result) {
+  if (!result || typeof result !== 'object') return;
+  const removedIds = new Set(Array.isArray(result.removedIds) ? result.removedIds : []);
+  const removedPaths = new Set(Array.isArray(result.removedPaths) ? result.removedPaths : []);
+  const isRemoved = (track) =>
+    !!track && (removedIds.has(track.id) || (!!track.path && removedPaths.has(track.path)));
+  if (removedIds.size || removedPaths.size) {
+    const currentRemoved = isRemoved(state.current);
+    state.library = state.library.filter((track) => !isRemoved(track));
+    state.queue = state.queue.filter((track) => !isRemoved(track));
+    if (currentRemoved) releaseCurrentTrack();
+    else if (state.current) state.index = state.queue.findIndex((track) => track.id === state.current.id);
+    renderLibrary();
+    if (state.tab === 'liked') renderLiked();
+    renderQueuePanel();
+    renderNowPlaying();
+    renderPlayIcons();
+    paintSeek();
+    updateNavBadges();
+    publish();
+    persistSoon();
+  }
+  const hint = $('#tidyResultHint');
+  if (hint && result.message) hint.textContent = result.message;
+}
+
+let tidyBusy = false;
+async function tidyLibraryNow() {
+  if (tidyBusy) return;
+  if (!window.lumi || typeof window.lumi.libraryTidy !== 'function') {
+    toast('当前版本不支持曲库整理');
+    return;
+  }
+  tidyBusy = true;
+  const button = $('#btnTidyLibrary');
+  const value = $('#tidyLibraryValue');
+  if (button) button.classList.add('is-busy');
+  if (value) value.textContent = '整理中…';
+  try {
+    const result = await window.lumi.libraryTidy();
+    applyTidyResult(result);
+    toast((result && result.message) || '整理完成');
+  } catch {
+    toast('整理失败，曲库与缓存都保持原样');
+  } finally {
+    tidyBusy = false;
+    if (button) button.classList.remove('is-busy');
+    if (value) value.textContent = '整理';
+  }
+}
+
+$('#btnTidyLibrary')?.addEventListener('click', () => {
+  closeMenus();
+  tidyLibraryNow();
+});
+
+// 托盘 / 桌宠右键也能触发整理：主进程广播结果，这里统一对齐 UI。
+if (window.lumi.onLibraryTidied) {
+  window.lumi.onLibraryTidied((result) => {
+    applyTidyResult(result);
+    if (result && result.message) toast(result.message);
+  });
+}
 
 // --------------------------------------------------------------- online search
 

@@ -2533,4 +2533,228 @@
   schedule(() => {
     if (!state.awake) applyHitTest();
   }, 600);
+
+  // === Pack B · patrol & edge peek ===
+  // 桌宠「屏幕来回穿梭 + 贴边偷看 + 小日子活动」的渲染侧。
+  // 严格只在本区块内工作：不改 pet.html / pet.css / pet-motion*.js，
+  // 样式通过同源动态 <link> 注入 pet-patrol.css（CSP 允许 default-src 'self'）。
+
+  (function mountPatrolStyles() {
+    try {
+      if (document.querySelector('link[data-lumi-pack-b]')) return;
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'pet-patrol.css';
+      link.dataset.lumiPackB = '1';
+      document.head.appendChild(link);
+    } catch {
+      /* 样式加载失败不影响交互逻辑 */
+    }
+  })();
+
+  const pbp = {
+    mode: 'idle',
+    direction: '',
+    side: '',
+    activity: 'auto',
+    activityTimer: 0,
+    holds: new Set(),
+    last: null,
+  };
+
+  const PBP_ACTIVITY_CLASSES = [
+    'activity-wooden-fish',
+    'activity-typing-work',
+    'activity-sweeping-tidy',
+    'activity-charging-sip',
+  ];
+
+  const PBP_ACTIVITY_NAMES = {
+    'wooden-fish': 'wooden_fish',
+    wooden_fish: 'wooden_fish',
+    'typing-work': 'typing_work',
+    typing_work: 'typing_work',
+    'sweeping-tidy': 'sweeping_tidy',
+    sweeping_tidy: 'sweeping_tidy',
+    'charging-sip': 'charging_sip',
+    charging_sip: 'charging_sip',
+    stop: 'auto',
+    auto: 'auto',
+  };
+
+  /** 礼让上报：只在状态真正变化时发一次 IPC，避免悬停抖动刷屏。 */
+  function setPatrolHold(reason, active) {
+    const key = String(reason || 'pointer');
+    const next = !!active;
+    const had = pbp.holds.has(key);
+    if (next) pbp.holds.add(key);
+    else pbp.holds.delete(key);
+    if (had === next) return;
+    try {
+      window.lumi.petPatrolPause?.({ active: next, reason: key });
+    } catch {
+      /* preload missing */
+    }
+  }
+
+  function releasePatrolHolds() {
+    for (const reason of Array.from(pbp.holds)) setPatrolHold(reason, false);
+  }
+
+  /**
+   * 消费主进程的 pet:patrol-state：
+   * walking + direction -> patrol-left / patrol-right（±6° 前倾）
+   * peeking + side      -> edge-peek-left / edge-peek-right（侧身探头）
+   */
+  function applyPatrolState(payload) {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const mode = typeof data.mode === 'string' ? data.mode : data.paused ? 'paused' : 'idle';
+    const direction = data.direction === 'left' || data.direction === 'right' ? data.direction : '';
+    const side = data.side === 'left' || data.side === 'right' ? data.side : '';
+    pbp.mode = mode;
+    pbp.direction = direction;
+    pbp.side = side;
+    body.classList.toggle('patrol-left', mode === 'walking' && direction === 'left');
+    body.classList.toggle('patrol-right', mode === 'walking' && direction === 'right');
+    body.classList.toggle('edge-peek-left', mode === 'peeking' && side === 'left');
+    body.classList.toggle('edge-peek-right', mode === 'peeking' && side === 'right');
+    body.dataset.patrol = mode;
+    body.dataset.patrolDirection = direction;
+    body.dataset.patrolReason = typeof data.reason === 'string' ? data.reason : '';
+    pbp.last = {
+      mode,
+      direction,
+      side,
+      reason: body.dataset.patrolReason,
+      x: Number(data.x) || 0,
+      y: Number(data.y) || 0,
+      width: Number(data.width) || 0,
+      height: Number(data.height) || 0,
+      at: Number(data.at) || 0,
+    };
+    return getPatrolDebugState();
+  }
+
+  function clearActivityClasses() {
+    for (const cls of PBP_ACTIVITY_CLASSES) body.classList.remove(cls);
+    body.dataset.activity = 'auto';
+  }
+
+  /** 消费主进程的 pet:activity：敲木鱼 / 敲代码 / 扫地 / 捧杯 / 自动。 */
+  function applyPetActivity(payload) {
+    const data = payload && typeof payload === 'object' ? payload : { activity: payload };
+    const raw = String(data.activity || 'auto').trim().toLowerCase();
+    const name = PBP_ACTIVITY_NAMES[raw] || 'auto';
+    if (pbp.activityTimer) {
+      window.clearTimeout(pbp.activityTimer);
+      pbp.activityTimer = 0;
+    }
+    clearActivityClasses();
+    pbp.activity = name;
+    if (name === 'auto') return name;
+    body.classList.add('activity-' + name.replace(/_/g, '-'));
+    body.dataset.activity = name;
+    const durationMs = Number(data.durationMs);
+    if (Number.isFinite(durationMs) && durationMs > 0) {
+      pbp.activityTimer = window.setTimeout(() => {
+        pbp.activityTimer = 0;
+        applyPetActivity({ activity: 'auto' });
+      }, Math.min(60000, Math.max(200, durationMs)));
+    }
+    return name;
+  }
+
+  function getPatrolDebugState() {
+    return {
+      mode: pbp.mode,
+      direction: pbp.direction,
+      side: pbp.side,
+      activity: pbp.activity,
+      holds: Array.from(pbp.holds),
+      last: pbp.last,
+      classes: Array.from(body.classList).filter((cls) =>
+        /^(patrol|edge-peek|activity)-/.test(cls)
+      ),
+      stylesSheet: !!document.querySelector('link[data-lumi-pack-b]'),
+      styleSheetLoaded: !!(
+        document.querySelector('link[data-lumi-pack-b]') &&
+        document.querySelector('link[data-lumi-pack-b]').sheet
+      ),
+      bounds: {
+        x: window.screenX,
+        y: window.screenY,
+        outerWidth: window.outerWidth,
+        outerHeight: window.outerHeight,
+      },
+    };
+  }
+
+  // 悬停 / 按下 / 长按 / 睡眠：任一成立就请主进程平滑停步。
+  petWrap.addEventListener('pointerenter', () => setPatrolHold('hover', true));
+  petWrap.addEventListener('pointerleave', () => setPatrolHold('hover', false));
+  petWrap.addEventListener('pointerdown', () => setPatrolHold('press', true));
+  window.addEventListener('pointerup', () => setPatrolHold('press', false));
+  window.addEventListener('pointercancel', () => setPatrolHold('press', false));
+  window.addEventListener('blur', () => setPatrolHold('press', false));
+
+  window.addEventListener('lumi:pet-event', (event) => {
+    const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
+    if (detail.type === 'longpress_start') setPatrolHold('long-press', true);
+    else if (detail.type === 'longpress_end') setPatrolHold('long-press', false);
+  });
+
+  // 睡眠时安静陪着：只观察 body class 变化，不新增轮询定时器。
+  try {
+    const sleepObserver = new MutationObserver(() => {
+      setPatrolHold('sleeping', body.classList.contains('sleeping'));
+    });
+    sleepObserver.observe(body, { attributes: true, attributeFilter: ['class'] });
+    if (body.classList.contains('sleeping')) setPatrolHold('sleeping', true);
+  } catch {
+    /* MutationObserver 不可用时退化为不礼让睡眠，功能仍可用 */
+  }
+
+  window.addEventListener('pagehide', releasePatrolHolds);
+
+  try {
+    window.lumi.onPetPatrolState?.((payload) => applyPatrolState(payload));
+  } catch {
+    /* preload missing */
+  }
+  try {
+    window.lumi.onPetActivity?.((payload) => applyPetActivity(payload));
+  } catch {
+    /* preload missing */
+  }
+  // 兜底拉一次当前活动态：广播若早于监听注册也不会漏。
+  try {
+    Promise.resolve(window.lumi.petActivity?.())
+      .then((payload) => {
+        if (payload) applyPetActivity(payload);
+      })
+      .catch(() => {});
+  } catch {
+    /* ignore */
+  }
+
+  // 轻拟声音效开关与桌面漫步开关落到 body 上，包 A 的音效层 / 本区块都可读。
+  try {
+    window.lumi.onPetSettings?.((settings) => {
+      const sfxOn = !!(settings && settings.sfxEnabled);
+      body.classList.toggle('sfx-enabled', sfxOn);
+      body.dataset.sfx = sfxOn ? '1' : '0';
+      body.dataset.patrolEnabled = settings && settings.patrolEnabled === false ? '0' : '1';
+    });
+  } catch {
+    /* preload missing */
+  }
+
+  // 验证扶手：CDP / 验收截图可以固定姿态，不影响真实状态机。
+  window.lumiPetPatrol = {
+    applyState: (payload) => applyPatrolState(payload || {}),
+    applyActivity: (payload) => applyPetActivity(payload || {}),
+    hold: (reason, active) => setPatrolHold(reason, active),
+    releaseHolds: () => releasePatrolHolds(),
+    getState: () => getPatrolDebugState(),
+  };
 })();

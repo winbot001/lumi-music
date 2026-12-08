@@ -58,6 +58,17 @@ contextBridge.exposeInMainWorld('lumi', {
   petDragStart: (start) => ipcRenderer.send('pet:drag-start', start),
   petDragEnd: () => ipcRenderer.send('pet:drag-end'),
 
+  // ---- 包 B：桌面漫步礼让 / 生活化活动 / 安全曲库整理 ----
+  // 悬停、拖拽、长按、睡眠时上报 { active, reason }，主进程据此平滑停步。
+  petPatrolPause: (payload) => ipcRenderer.send('pet:patrol-pause', payload),
+  petActivity: () => ipcRenderer.invoke('pet:get-activity'),
+  petSetActivity: (activity, durationMs) =>
+    ipcRenderer.invoke('pet:set-activity', { activity, durationMs }),
+  libraryTidy: () => ipcRenderer.invoke('library:tidy'),
+  onPetActivity: on('pet:activity'),
+  onPetPatrolState: on('pet:patrol-state'),
+  onLibraryTidied: on('library:tidied'),
+
   onMode: on('app:mode'),
   onHotkey: on('hotkey'),
   onState: on('player:state'),
