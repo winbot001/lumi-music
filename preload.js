@@ -63,4 +63,12 @@ contextBridge.exposeInMainWorld('lumi', {
   onState: on('player:state'),
   onBeat: on('player:beat'),
   onCursor: on('cursor:pos'),
+
+  // ---- 系统常驻能力（Phase 4）：全局快捷键 / 托盘 / 自启 / 通知 ----
+  getSystemStatus: () => ipcRenderer.invoke('system:get-status'),
+  updateSystemSettings: (patch) => ipcRenderer.invoke('system:update-settings', patch),
+  notify: (payload) => ipcRenderer.invoke('system:notify', payload),
+  onSystemStatus: on('system:status'),
+  // 主进程广播的桌宠静默状态，Phase 2 / Phase 3 窗口按需接入。
+  onPetSettings: on('pet:settings'),
 });

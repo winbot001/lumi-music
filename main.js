@@ -12,6 +12,8 @@ const {
   Tray,
   Menu,
   nativeImage,
+  globalShortcut,
+  Notification,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -23,6 +25,7 @@ const { Store } = require('./lib/store');
 const { readTrackMeta, readTrackMetaAsync } = require('./lib/metadata');
 const { repairText, repairTrack } = require('./lib/text-repair');
 const online = require('./lib/online');
+const systemShell = require('./lib/system-shell');
 
 const ROOT = __dirname;
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.aiff', '.aif']);
@@ -47,9 +50,18 @@ let tray = null;
 let isMini = false;
 let cursorTimer = null;
 let lastCursor = { x: 0, y: 0 };
-let lastPlayerState = { playing: false, title: '', artist: '', cover: '', beat: 0.6, hasTrack: false };
+let lastPlayerState = { playing: false, title: '', artist: '', cover: '', beat: 0.6, hasTrack: false, muted: false };
 let lastBeat = null;
 let petDrag = null;
+// ---------------------------------------------------------------- system shell state
+let settings = systemShell.normalizeSettings(null);
+let shortcutRegistry = null;
+let shortcutStatuses = [];
+let autoLaunchState = systemShell.resolveAutoLaunch({ enabled: false, isPackaged: false });
+let notificationPolicy = systemShell.createNotificationPolicy();
+let trayMenuItems = [];
+let lastTraySignature = '';
+let lastTrackNotificationKey = '';
 let quiting = false;
 let doubleClickDelay = 500;
 let windowResize = null;
@@ -504,6 +516,11 @@ function createMainWindow() {
   });
 
   mainWindow.loadFile(path.join(ROOT, 'renderer', 'index.html'));
+  mainWindow.webContents.on('did-finish-load', () => {
+    // 首次加载后把常驻状态推给设置页，避免渲染进程轮询。
+    broadcastSystemStatus();
+    broadcastPetSettings();
+  });
   mainWindow.once('ready-to-show', () => {
     if (!IS_SNAPSHOT && !IS_PET_PREVIEW) {
       const layoutVer = store.get('uiLayoutVersion');
@@ -517,8 +534,11 @@ function createMainWindow() {
       if (pinned) mainWindow.setAlwaysOnTop(true, 'floating');
       mainWindow.show();
       if (pinned) setTimeout(raisePet, 60);
+      refreshTrayMenu();
     }
   });
+  mainWindow.on('show', () => refreshTrayMenu());
+  mainWindow.on('hide', () => refreshTrayMenu());
 
   mainWindow.on('resize', () => {
     if (mainWindow && !isMini && !windowResize && !windowMorph) store.setDeferred('windowBounds', mainWindow.getBounds());
@@ -531,6 +551,7 @@ function createMainWindow() {
   mainWindow.on('focus', () => {
     // 播放器每次获得焦点都重新抬升桌宠，避免被 Windows 重新排序后压到下面。
     setTimeout(raisePet, 30);
+    refreshTrayMenu();
   });
 
   mainWindow.on('close', (evt) => {
@@ -593,6 +614,7 @@ function createPetWindow() {
   }
   petWindow.webContents.on('did-finish-load', () => {
     syncPet();
+    broadcastPetSettings();
     try {
       petWindow.setIgnoreMouseEvents(true, { forward: true });
     } catch {
@@ -609,10 +631,12 @@ function createPetWindow() {
   petWindow.on('show', () => {
     startCursorTracking();
     syncPet();
+    refreshTrayMenu();
   });
   petWindow.on('hide', () => {
     stopCursorTracking();
     petDrag = null;
+    refreshTrayMenu();
   });
 
   petWindow.on('move', () => {
@@ -755,60 +779,275 @@ function stopCursorTracking() {
   cursorTimer = null;
 }
 
+// ---------------------------------------------------------------- system shell
+
+// 设置项：全部落在 state.json 的 settings 字段下，由 lib/system-shell 统一收敛。
+function currentTrackSummary(limit = 34) {
+  if (!lastPlayerState || !lastPlayerState.hasTrack) return '尚未播放';
+  const text = [lastPlayerState.title, lastPlayerState.artist].filter(Boolean).join(' — ') || '未知歌曲';
+  return text.length > limit ? text.slice(0, Math.max(1, limit - 1)) + '…' : text;
+}
+
+function petWindowAlive() {
+  return !!petWindow && !petWindow.isDestroyed();
+}
+
+// 桌宠窗口由 Phase 2 / Phase 3 负责消费；这里只广播静默开关，避免跨阶段改文件。
+function broadcastPetSettings() {
+  if (!petWindowAlive()) return;
+  try {
+    petWindow.webContents.send('pet:settings', {
+      dnd: !!settings.dnd,
+      notificationsEnabled: !!settings.notificationsEnabled,
+      quiet: !!(settings.dnd || !settings.notificationsEnabled),
+    });
+  } catch {
+    /* 窗口可能正在加载 */
+  }
+}
+
+function systemStatus() {
+  return {
+    settings,
+    isDev: IS_DEV,
+    isPackaged: app.isPackaged,
+    isSnapshot: IS_SNAPSHOT,
+    platform: process.platform,
+    shortcuts: shortcutStatuses.map((item) => ({ ...item })),
+    shortcutsEnabled: !!settings.globalShortcutsEnabled,
+    autoLaunch: { ...autoLaunchState },
+    notificationsSupported: typeof Notification !== 'undefined' && typeof Notification.isSupported === 'function'
+      ? Notification.isSupported()
+      : false,
+    notificationKinds: Object.keys(systemShell.NOTIFICATION_KINDS),
+    tray: { items: trayMenuItems.map((item) => ({ ...item })) },
+  };
+}
+
+function broadcastSystemStatus() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send('system:status', systemStatus());
+  } catch {
+    /* 主窗口可能尚未 load 完成 */
+  }
+}
+
+// 主动播放器命令（全局快捷键 / 托盘 / 桌宠）走同一条白名单派发路径，
+// 复用既有的 hotkey 通道，渲染进程无需区分命令来源。
+const PLAYER_COMMANDS = new Set(['toggle', 'play', 'pause', 'next', 'prev', 'like', 'mute-toggle']);
+
+function runPlayerCommand(action) {
+  if (!PLAYER_COMMANDS.has(action)) return false;
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  try {
+    mainWindow.webContents.send('hotkey', action);
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function toggleMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    return true;
+  }
+  if (!isMini && mainWindow.isVisible()) {
+    hideMainToTray();
+    return false;
+  }
+  exitMini();
+  return true;
+}
+
+function togglePetVisibility() {
+  ensurePet();
+  if (!petWindowAlive()) return false;
+  if (petWindow.isVisible()) {
+    petWindow.hide();
+    return false;
+  }
+  petWindow.showInactive();
+  raisePet();
+  startCursorTracking();
+  syncPet();
+  broadcastPetSettings();
+  return true;
+}
+
+function refreshAutoLaunch() {
+  // 开发态（!app.isPackaged）只持久化开关，不写 Windows 注册表 / macOS 登录项。
+  autoLaunchState = systemShell.applyAutoLaunch({
+    app,
+    enabled: !!settings.autoLaunch,
+    isPackaged: app.isPackaged,
+    platform: process.platform,
+  });
+  return autoLaunchState;
+}
+
+function handleShortcutAction(action) {
+  if (action === 'toggle-pet') togglePetVisibility();
+  else runPlayerCommand(action);
+}
+
+function refreshShortcutStatuses() {
+  if (!shortcutRegistry) {
+    shortcutRegistry = systemShell.createShortcutRegistry({
+      globalShortcut,
+      isSnapshot: IS_SNAPSHOT,
+      onTrigger: handleShortcutAction,
+    });
+  }
+  shortcutStatuses = shortcutRegistry.register({ settings });
+  return shortcutStatuses;
+}
+
+// 设置变化后统一重算：自启、快捷键、托盘勾选与桌宠静默状态。
+function applySystemSettings() {
+  refreshAutoLaunch();
+  refreshShortcutStatuses();
+  broadcastPetSettings();
+  refreshTrayMenu();
+}
+
+function updateSettings(patch) {
+  const next = systemShell.mergeSettings(settings, patch);
+  if (systemShell.settingsEqual(next, settings)) return systemStatus();
+  settings = next;
+  if (store) store.set('settings', settings);
+  applySystemSettings();
+  broadcastSystemStatus();
+  return systemStatus();
+}
+
+// 通知：按类型做免打扰 / 焦点抑制 / 3 秒冷却门控；任何失败都安静降级。
+function presentNotification({ kind = 'system', title = 'Lumi Music', body = '' } = {}) {
+  const isMainFocused = !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused());
+  if (!notificationPolicy.shouldNotify({ kind, settings, isMainFocused })) {
+    return { shown: false, kind, reason: notificationPolicy.lastDecision.reason };
+  }
+  if (typeof Notification === 'undefined' || typeof Notification.isSupported !== 'function' || !Notification.isSupported()) {
+    return { shown: false, kind, reason: 'unsupported' };
+  }
+  try {
+    const notification = new Notification({
+      title: String(title || 'Lumi Music'),
+      body: String(body || ''),
+      silent: !!(settings.dnd || !settings.notificationsEnabled),
+    });
+    notification.on('click', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
+    notification.show();
+    return { shown: true, kind, reason: 'ok' };
+  } catch (err) {
+    console.warn('[system] notification failed:', err && err.message ? err.message : err);
+    return { shown: false, kind, reason: 'error' };
+  }
+}
+
+function trackNotificationKey(state) {
+  if (!state || !state.hasTrack) return '';
+  return `${state.title || ''}\u0000${state.artist || ''}`;
+}
+
 // ---------------------------------------------------------------- tray
 
 function buildTray() {
-  const icoPath = path.join(ROOT, 'assets', 'icon.ico');
-  const trayPng = path.join(ROOT, 'assets', 'tray.png');
-  const iconPath = process.platform === 'win32' && fs.existsSync(icoPath) ? icoPath : trayPng;
-  let img = nativeImage.createFromPath(iconPath);
-  if (img.isEmpty()) {
-    img = nativeImage.createFromPath(path.join(ROOT, 'assets', 'icon.png')).resize({ width: 16, height: 16 });
-  }
-  tray = new Tray(img);
-  tray.setToolTip('Lumi Music');
-  refreshTrayMenu();
-  tray.on('click', () => {
-    if (isMini) exitMini();
-    else {
-      mainWindow.show();
-      mainWindow.focus();
+  try {
+    const icoPath = path.join(ROOT, 'assets', 'icon.ico');
+    const trayPng = path.join(ROOT, 'assets', 'tray.png');
+    const iconPath = process.platform === 'win32' && fs.existsSync(icoPath) ? icoPath : trayPng;
+    let img = nativeImage.createFromPath(iconPath);
+    if (img.isEmpty()) {
+      img = nativeImage.createFromPath(path.join(ROOT, 'assets', 'icon.png')).resize({ width: 16, height: 16 });
     }
-  });
+    tray = new Tray(img);
+    tray.setToolTip('Lumi Music');
+    refreshTrayMenu();
+    tray.on('click', () => {
+      toggleMainWindow();
+    });
+  } catch (err) {
+    // 无桌面托盘环境（远程会话 / 无 shell）下也不让启动失败。
+    console.warn('[tray] unavailable:', err && err.message ? err.message : err);
+    tray = null;
+  }
 }
 
+// 托盘菜单覆盖高频操作，并实时反映勾选状态。菜单项变化才重建，避免状态广播把托盘刷爆。
 function refreshTrayMenu() {
   if (!tray) return;
-  const menu = Menu.buildFromTemplate([
+  const mainVisible = !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !isMini);
+  const petVisible = petWindowAlive() && petWindow.isVisible();
+  const summary = currentTrackSummary();
+  const template = [
     {
-      label: '打开播放器',
+      label: mainVisible ? '隐藏主播放器' : '打开主播放器',
       click: () => {
-        if (isMini) exitMini();
-        mainWindow.show();
-        mainWindow.focus();
+        if (mainVisible) hideMainToTray();
+        else exitMini();
       },
     },
     {
-      label: '迷你宠物模式',
-      click: () => enterMini(),
+      label: `播放 / 暂停 · ${summary}`,
+      click: () => runPlayerCommand('toggle'),
+    },
+    { label: '上一首', click: () => runPlayerCommand('prev') },
+    { label: '下一首', click: () => runPlayerCommand('next') },
+    {
+      label: lastPlayerState && lastPlayerState.muted ? '取消静音' : '静音',
+      click: () => runPlayerCommand('mute-toggle'),
     },
     { type: 'separator' },
     {
-      label: '播放 / 暂停',
-      click: () => mainWindow && mainWindow.webContents.send('hotkey', 'toggle'),
-    },
-    {
-      label: '下一首',
-      click: () => mainWindow && mainWindow.webContents.send('hotkey', 'next'),
-    },
-    {
-      label: '上一首',
-      click: () => mainWindow && mainWindow.webContents.send('hotkey', 'prev'),
+      label: petVisible ? '隐藏桌面宠物' : '显示桌面宠物',
+      click: () => togglePetVisibility(),
     },
     { type: 'separator' },
-    { label: '退出 Lumi', click: () => { quiting = true; app.quit(); } },
-  ]);
-  tray.setContextMenu(menu);
+    {
+      label: '免打扰模式',
+      type: 'checkbox',
+      checked: !!settings.dnd,
+      click: (item) => updateSettings({ dnd: !!item.checked }),
+    },
+    {
+      label: '开机自动启动',
+      type: 'checkbox',
+      checked: !!settings.autoLaunch,
+      click: (item) => updateSettings({ autoLaunch: !!item.checked }),
+    },
+    { type: 'separator' },
+    // Phase 5 番茄钟预留插槽：在此插入「开始专注 / 暂停专注 / 今日番茄统计」等菜单项，
+    // 复用 updateSettings 与 system:status 广播即可保持勾选态实时同步。
+    {
+      label: '退出 Lumi Music',
+      click: () => {
+        quiting = true;
+        app.quit();
+      },
+    },
+  ];
+
+  trayMenuItems = template
+    .filter((item) => item.type !== 'separator')
+    .map((item) => ({ label: String(item.label || ''), type: item.type || 'normal', checked: !!item.checked }));
+
+  const signature = JSON.stringify(trayMenuItems);
+  if (signature === lastTraySignature) return;
+  lastTraySignature = signature;
+  try {
+    tray.setContextMenu(Menu.buildFromTemplate(template));
+    tray.setToolTip(lastPlayerState && lastPlayerState.hasTrack ? `Lumi Music · ${summary}` : 'Lumi Music');
+  } catch (err) {
+    // 托盘在部分远程/无 shell 会话中不可用；记录后继续，不影响快捷键与播放。
+    console.warn('[tray] menu update failed:', err && err.message ? err.message : err);
+  }
 }
 
 // ---------------------------------------------------------------- ipc
@@ -824,8 +1063,29 @@ function setupIpc() {
 
   ipcMain.handle('state:load', () => store.data);
   ipcMain.handle('state:save', (_e, patch) => {
-    if (patch && typeof patch === 'object') store.merge(patch);
+    if (!patch || typeof patch !== 'object') return true;
+    if (patch.settings && typeof patch.settings === 'object') {
+      // 设置项必须经过白名单合并，脏字段不能落盘；合并后立即重算常驻能力。
+      settings = systemShell.mergeSettings(settings, patch.settings);
+      store.merge({ ...patch, settings });
+      applySystemSettings();
+      broadcastSystemStatus();
+      return true;
+    }
+    store.merge(patch);
     return true;
+  });
+
+  // 系统常驻状态：设置页与自动化验证都通过它读取快捷键/自启/托盘的真实状态。
+  ipcMain.handle('system:get-status', () => systemStatus());
+  ipcMain.handle('system:update-settings', (_e, patch) => updateSettings(patch));
+  ipcMain.handle('system:notify', (_e, payload) => {
+    const data = payload && typeof payload === 'object' ? payload : {};
+    return presentNotification({
+      kind: Object.prototype.hasOwnProperty.call(systemShell.NOTIFICATION_KINDS, data.kind) ? data.kind : 'system',
+      title: data.title,
+      body: data.body,
+    });
   });
 
   ipcMain.handle('library:pick-files', async () => {
@@ -996,6 +1256,20 @@ function setupIpc() {
       }
     }
     if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('player:state', state);
+
+    // 切歌通知由通知策略器统一门控（免打扰 / 总开关 / 焦点抑制 / 冷却）。
+    const key = trackNotificationKey(lastPlayerState);
+    if (key && key !== lastTrackNotificationKey) {
+      lastTrackNotificationKey = key;
+      if (lastPlayerState.playing) {
+        presentNotification({
+          kind: 'track',
+          title: lastPlayerState.title || '正在播放',
+          body: lastPlayerState.artist || '',
+        });
+      }
+    }
+    refreshTrayMenu();
   });
 
   ipcMain.on('player:beat', (_e, beat) => {
@@ -1004,8 +1278,8 @@ function setupIpc() {
   });
 
   ipcMain.on('pet:command', (_e, cmd) => {
-    if (!mainWindow) return;
-    mainWindow.webContents.send('hotkey', cmd);
+    // 桌宠发来的命令与全局快捷键 / 托盘共用同一条白名单派发路径。
+    runPlayerCommand(typeof cmd === 'string' ? cmd : '');
   });
 
   ipcMain.on('pet:open-player', () => exitMini());
@@ -1135,10 +1409,18 @@ if (!gotLock) {
     store = new Store(dir);
     repairStoredTrackText();
 
+    // 常驻能力设置：首次启动补齐默认值，之后每次启动只做白名单收敛。
+    settings = systemShell.normalizeSettings(store.get('settings'));
+    if (!systemShell.settingsEqual(store.get('settings'), settings)) store.set('settings', settings);
+
     registerProtocol();
     setupIpc();
     createMainWindow();
     ensurePet();
+
+    // 快照模式同样走一遍（isSnapshot 的快捷键注册器只记录 skipped 状态，不占系统键）；
+    // 托盘在快照模式下不会创建，refreshTrayMenu 内部自动跳过。
+    applySystemSettings();
 
     if (IS_SNAPSHOT) {
       await runSnapshot();
@@ -1153,10 +1435,26 @@ if (!gotLock) {
     }
 
     buildTray();
+    refreshTrayMenu();
+    broadcastSystemStatus();
 
     app.on('activate', () => {
       if (mainWindow) mainWindow.show();
     });
+  });
+
+  app.on('will-quit', () => {
+    // 干净释放全局快捷键：先注销本注册器占用的，再兜底 unregisterAll。
+    try {
+      if (shortcutRegistry) shortcutRegistry.release();
+    } catch {
+      /* ignore */
+    }
+    try {
+      globalShortcut.unregisterAll();
+    } catch {
+      /* ignore */
+    }
   });
 
   app.on('before-quit', () => {

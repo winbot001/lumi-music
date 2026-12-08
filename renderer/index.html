@@ -363,7 +363,7 @@
                   <div class="settings-group-head">
                     <div>
                       <h3>快捷键</h3>
-                      <p class="settings-group-sub">全局与页面内高频控制</p>
+                      <p class="settings-group-sub">窗口内高频控制（全局快捷键见下方「桌面常驻与系统」）</p>
                     </div>
                   </div>
                   <div class="shortcut-grid">
@@ -373,6 +373,93 @@
                     <div class="shortcut-chip"><span>静音 / 取消静音</span><kbd>M</kbd></div>
                     <div class="shortcut-chip"><span>喜欢当前歌曲</span><kbd>L</kbd></div>
                     <div class="shortcut-chip"><span>上一首 / 下一首</span><kbd>P / N</kbd></div>
+                  </div>
+                </div>
+
+                <div id="settingsSystemGroup" class="settings-group settings-system-group">
+                  <div class="settings-group-head">
+                    <div>
+                      <h3>桌面常驻与系统</h3>
+                      <p class="settings-group-sub">全局快捷键、开机自启、免打扰与系统通知</p>
+                    </div>
+                    <span id="systemEnvChip" class="count-chip">开发模式</span>
+                  </div>
+
+                  <div class="settings-list">
+                    <button class="setting-row" data-system-toggle="globalShortcutsEnabled" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-sliders" /></svg></span>
+                      <span><b>全局快捷键</b><small>在任意应用中用 Ctrl/Cmd + Alt 组合键控制播放与桌宠</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                  </div>
+
+                  <div id="shortcutStatusList" class="shortcut-status-list" aria-live="polite">
+                    <div class="shortcut-status-row">
+                      <span class="shortcut-status-name">播放 / 暂停</span>
+                      <kbd class="shortcut-status-keys">Ctrl+Alt+Space</kbd>
+                      <span class="shortcut-badge is-off">待检测</span>
+                    </div>
+                    <div class="shortcut-status-row">
+                      <span class="shortcut-status-name">上一首</span>
+                      <kbd class="shortcut-status-keys">Ctrl+Alt+Left</kbd>
+                      <span class="shortcut-badge is-off">待检测</span>
+                    </div>
+                    <div class="shortcut-status-row">
+                      <span class="shortcut-status-name">下一首</span>
+                      <kbd class="shortcut-status-keys">Ctrl+Alt+Right</kbd>
+                      <span class="shortcut-badge is-off">待检测</span>
+                    </div>
+                    <div class="shortcut-status-row">
+                      <span class="shortcut-status-name">显示 / 隐藏桌面宠物</span>
+                      <kbd class="shortcut-status-keys">Ctrl+Alt+H</kbd>
+                      <span class="shortcut-badge is-off">待检测</span>
+                    </div>
+                  </div>
+                  <p class="settings-note">被其他软件占用时会标记为「冲突」，Lumi 会优雅降级且不会崩溃。</p>
+
+                  <div class="settings-list">
+                    <button class="setting-row" data-system-toggle="autoLaunch" type="button" aria-pressed="false">
+                      <span class="setting-icon"><svg><use href="#i-up" /></svg></span>
+                      <span><b>开机自动启动</b><small>登录系统后自动在托盘与桌面待命</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="dnd" type="button" aria-pressed="false">
+                      <span class="setting-icon"><svg><use href="#i-volume-off" /></svg></span>
+                      <span><b>免打扰模式</b><small>静音所有系统通知与主动打扰，桌宠也保持安静</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                  </div>
+                  <p id="autoLaunchHint" class="settings-note">开发模式：开关仅保存到 state.json，打包安装版将写入系统开机启动项。</p>
+
+                  <div class="settings-list">
+                    <button class="setting-row" data-system-toggle="notificationsEnabled" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
+                      <span><b>系统通知</b><small>切歌、专注与深夜提醒的总开关</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="notifyTrack" type="button" aria-pressed="false">
+                      <span class="setting-icon"><svg><use href="#i-disc" /></svg></span>
+                      <span><b>切歌通知</b><small>后台切歌时弹出歌名；主播放器处于焦点时会自动跳过</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="notifyFocus" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-heart" /></svg></span>
+                      <span><b>专注 / 番茄提醒</b><small>专注计时结束时提醒你休息一下</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="notifyLateNight" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
+                      <span><b>深夜提醒</b><small>夜深了还在听歌时，提醒你早点休息</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                  </div>
+
+                  <div class="settings-inline-row">
+                    <div class="settings-inline-meta">
+                      <b>通知测试</b>
+                      <small id="notificationSupportHint">发送一条系统通知，确认权限与免打扰门控是否生效</small>
+                    </div>
+                    <button id="btnTestNotification" class="skin-auto-btn" type="button">测试通知</button>
                   </div>
                 </div>
               </div>

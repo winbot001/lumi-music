@@ -37,6 +37,18 @@ const state = {
   onlineItems: [],
   navDrawerWidth: 224,
   settingsDrawerWidth: 288,
+  // Phase 4 桌面常驻与系统：默认值与 lib/system-shell.js 的 DEFAULT_SETTINGS 保持一致。
+  systemSettings: {
+    globalShortcutsEnabled: true,
+    autoLaunch: false,
+    dnd: false,
+    notificationsEnabled: true,
+    notifyTrack: false,
+    notifyFocus: true,
+    notifyLateNight: true,
+  },
+  shortcutStatuses: [],
+  systemStatus: null,
 };
 
 // --------------------------------------------------------------- audio graph & pet beat detector
@@ -2007,6 +2019,163 @@ function syncPinUI() {
   if (val) val.textContent = state.pinned ? '已开启' : '已关闭';
 }
 
+// --------------------------------------------------------------- 桌面常驻与系统（Phase 4）
+
+const SHORTCUT_PREVIEW = [
+  { id: 'play-pause', action: 'toggle', label: '播放 / 暂停', accelerator: 'CommandOrControl+Alt+Space' },
+  { id: 'prev-track', action: 'prev', label: '上一首', accelerator: 'CommandOrControl+Alt+Left' },
+  { id: 'next-track', action: 'next', label: '下一首', accelerator: 'CommandOrControl+Alt+Right' },
+  { id: 'toggle-pet', action: 'toggle-pet', label: '显示 / 隐藏桌面宠物', accelerator: 'CommandOrControl+Alt+H' },
+];
+
+function acceleratorLabel(accelerator) {
+  if (!accelerator) return '';
+  const mac = /Mac/i.test(navigator.userAgent || '');
+  return String(accelerator).replace(/CommandOrControl/gi, mac ? 'Cmd' : 'Ctrl');
+}
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function shortcutBadge(item) {
+  if (item.registered) return { label: '生效', className: 'is-on' };
+  if (item.conflict) return { label: '冲突', className: 'is-conflict' };
+  if (item.skipped === 'disabled') return { label: '总开关关闭', className: 'is-off' };
+  if (item.skipped === 'snapshot') return { label: '快照未占用', className: 'is-off' };
+  if (item.skipped === 'unsupported') return { label: '平台不支持', className: 'is-off' };
+  return { label: '待检测', className: 'is-off' };
+}
+
+function renderShortcutStatuses() {
+  const host = $('#shortcutStatusList');
+  if (!host) return;
+  const statuses = state.shortcutStatuses.length
+    ? state.shortcutStatuses
+    : SHORTCUT_PREVIEW.map((item) => ({ ...item, registered: false, conflict: false, skipped: '' }));
+  host.innerHTML = statuses.map((item) => {
+    const badge = shortcutBadge(item);
+    const reason = item.reason ? ` title="${escapeHtml(item.reason)}"` : '';
+    return `<div class="shortcut-status-row${item.conflict ? ' is-conflict' : ''}">
+      <span class="shortcut-status-name">${escapeHtml(item.label || item.action)}</span>
+      <kbd class="shortcut-status-keys">${escapeHtml(acceleratorLabel(item.accelerator))}</kbd>
+      <span class="shortcut-badge ${badge.className}"${reason}>${badge.label}</span>
+    </div>`;
+  }).join('');
+}
+
+function renderSystemEnvChip() {
+  const chip = $('#systemEnvChip');
+  const status = state.systemStatus;
+  if (chip) chip.textContent = status && status.isPackaged ? '安装版' : '开发模式';
+  const auto = (status && status.autoLaunch) || {};
+  const note = $('#autoLaunchHint');
+  if (note) {
+    if (status && status.isPackaged) {
+      note.textContent = auto.enabled ? '安装版：已写入系统开机启动项。' : '安装版：未加入系统开机启动项。';
+    } else {
+      note.textContent = auto.note || '开发模式：开关仅保存到 state.json，打包安装版将写入系统开机启动项。';
+    }
+  }
+  const hint = $('#notificationSupportHint');
+  if (hint) {
+    hint.textContent = status && status.notificationsSupported === false
+      ? '当前系统不支持 Electron 通知，按钮只做一次门控判定'
+      : '发送一条系统通知，确认权限与免打扰门控是否生效';
+  }
+}
+
+function syncSystemSettingsUI() {
+  const s = state.systemSettings || {};
+  $$('[data-system-toggle]').forEach((btn) => {
+    const key = btn.dataset.systemToggle;
+    const on = !!s[key];
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', String(on));
+    // 总开关关闭时子项置灰（仍保留用户上次的子项选择）。
+    if (key !== 'notificationsEnabled') btn.classList.toggle('is-disabled', s.notificationsEnabled === false);
+  });
+  renderShortcutStatuses();
+  renderSystemEnvChip();
+}
+
+function applySystemStatus(status) {
+  if (!status || typeof status !== 'object') return;
+  state.systemStatus = status;
+  if (status.settings) state.systemSettings = { ...state.systemSettings, ...status.settings };
+  if (Array.isArray(status.shortcuts)) state.shortcutStatuses = status.shortcuts;
+  syncSystemSettingsUI();
+}
+
+async function refreshSystemStatus() {
+  if (!window.lumi || !window.lumi.getSystemStatus) return;
+  try {
+    applySystemStatus(await window.lumi.getSystemStatus());
+  } catch {
+    /* 保持占位 UI，不阻断播放器启动 */
+  }
+}
+
+async function toggleSystemSetting(key) {
+  if (!(key in state.systemSettings)) return;
+  state.systemSettings = { ...state.systemSettings, [key]: !state.systemSettings[key] };
+  syncSystemSettingsUI();
+  try {
+    // 配置统一走 state:save 持久化；主进程收到 settings patch 后即时重算快捷键 / 托盘 / 自启。
+    await window.lumi.saveState({ settings: { [key]: state.systemSettings[key] } });
+    await refreshSystemStatus();
+  } catch {
+    toast('设置保存失败，请重试');
+    await refreshSystemStatus();
+    return;
+  }
+  const messages = {
+    globalShortcutsEnabled: state.systemSettings.globalShortcutsEnabled ? '已开启全局快捷键' : '已关闭全局快捷键',
+    autoLaunch: state.systemSettings.autoLaunch ? '已开启开机自动启动' : '已关闭开机自动启动',
+    dnd: state.systemSettings.dnd ? '已开启免打扰模式' : '已关闭免打扰模式',
+    notificationsEnabled: state.systemSettings.notificationsEnabled ? '已开启系统通知' : '已关闭系统通知',
+    notifyTrack: state.systemSettings.notifyTrack ? '已开启切歌通知' : '已关闭切歌通知',
+    notifyFocus: state.systemSettings.notifyFocus ? '已开启专注提醒' : '已关闭专注提醒',
+    notifyLateNight: state.systemSettings.notifyLateNight ? '已开启深夜提醒' : '已关闭深夜提醒',
+  };
+  toast(messages[key] || '设置已更新');
+}
+
+async function sendTestNotification() {
+  if (!window.lumi || !window.lumi.notify) return;
+  let result = null;
+  try {
+    result = await window.lumi.notify({
+      kind: 'system',
+      title: 'Lumi Music 通知测试',
+      body: '如果你看到这条消息，说明系统通知通道已就绪。',
+    });
+  } catch {
+    result = null;
+  }
+  const reasonText = {
+    unsupported: '当前系统不支持系统通知',
+    dnd: '免打扰模式已开启，通知被静默',
+    disabled: '系统通知总开关已关闭',
+    cooldown: '通知太频繁，请几秒后再试',
+    error: '通知发送失败，已安全降级',
+  };
+  if (result && result.shown) toast('测试通知已发送');
+  else toast((result && reasonText[result.reason]) || '通知发送失败，已安全降级');
+}
+
+$$('[data-system-toggle]').forEach((btn) => {
+  btn.addEventListener('click', () => toggleSystemSetting(btn.dataset.systemToggle));
+});
+$('#btnTestNotification')?.addEventListener('click', sendTestNotification);
+if (window.lumi.onSystemStatus) window.lumi.onSystemStatus((status) => applySystemStatus(status));
+syncSystemSettingsUI();
+
 async function togglePinWindow(force) {
   if (!window.lumi.togglePin) return;
   state.pinned = !!(await window.lumi.togglePin(force));
@@ -2134,6 +2303,7 @@ function switchTab(name) {
     renderToggles();
     syncVisualModeUI();
     syncLayoutTier();
+    syncSystemSettingsUI();
     if ($('#libCount')) $('#libCount').textContent = `${state.library.length} 首歌曲`;
   }
 }
@@ -2611,6 +2781,11 @@ window.lumi.onHotkey((cmd) => {
   else if (cmd === 'next') next(false);
   else if (cmd === 'prev') prev();
   else if (cmd === 'like') toggleTrackLike(state.current);
+  else if (cmd === 'mute-toggle') {
+    // 托盘 / 桌宠 / 全局命令统一走这里，和窗口内 M 键行为一致。
+    toggleMute();
+    toast(state.muted ? '已静音' : `音量 ${Math.round(state.volume * 100)}%`);
+  }
 });
 
 const veil = document.createElement('div');
@@ -2717,6 +2892,7 @@ function publish() {
     cover: state.current ? state.current.cover : '',
     beat: Number(getComputedStyle(document.body).getPropertyValue('--beat') || 0.6),
     hasTrack: !!state.current,
+    muted: !!state.muted,
   });
 }
 
@@ -2771,6 +2947,34 @@ window.__snapshot = async (name) => {
     setQueueOpen(false);
     state.library = demoLibrary();
     switchTab('settings');
+  } else if (name === 'settings-system') {
+    // Phase 4 验收用：滚动到「桌面常驻与系统」组，并用示例状态展示生效 / 冲突徽章。
+    setQueueOpen(false);
+    state.library = demoLibrary();
+    switchTab('settings');
+    applySystemStatus({
+      isPackaged: false,
+      isDev: true,
+      notificationsSupported: true,
+      settings: { ...state.systemSettings },
+      shortcuts: [
+        { ...SHORTCUT_PREVIEW[0], registered: true, conflict: false },
+        { ...SHORTCUT_PREVIEW[1], registered: false, conflict: true, reason: 'occupied' },
+        { ...SHORTCUT_PREVIEW[2], registered: true, conflict: false },
+        { ...SHORTCUT_PREVIEW[3], registered: true, conflict: false },
+      ],
+      autoLaunch: { enabled: false, mode: 'development' },
+    });
+    const group = $('#settingsSystemGroup');
+    if (group) {
+      const content = group.closest('.content');
+      if (content) {
+        const delta = group.getBoundingClientRect().top - content.getBoundingClientRect().top;
+        content.scrollTop = Math.max(0, content.scrollTop + delta - 16);
+      } else {
+        group.scrollIntoView({ block: 'start' });
+      }
+    }
   } else if (name === 'queue') {
     const lib = demoLibrary();
     state.library = lib;
@@ -2875,6 +3079,7 @@ function demoOnline() {
   renderNowPlaying();
   renderPlayIcons();
   switchTab(state.tab || 'now');
+  await refreshSystemStatus();
 
   if (state.library.length) {
     state.queue = state.library.slice();
