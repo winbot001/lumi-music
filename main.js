@@ -37,6 +37,8 @@ const PLAYER_SIZE = { width: 1080, height: 700 };
 const COMPACT_SIZE = { width: 440, height: 700 };
 // The robot keeps its 117 x 160 scene; the extra room is for the HUD.
 const PET_SIZE = { width: 260, height: 236 };
+// --pet-preview 专用：下方留出状态库调试栏，正式窗口尺寸完全不变。
+const PET_PREVIEW_SIZE = { width: 600, height: 520 };
 
 let store;
 let mainWindow = null;
@@ -547,12 +549,13 @@ function createMainWindow() {
 }
 
 function createPetWindow() {
-  const petBounds = loadPetBounds();
+  const petSize = IS_PET_PREVIEW ? PET_PREVIEW_SIZE : PET_SIZE;
+  const petBounds = loadPetBounds(petSize);
 
   petWindow = new BrowserWindow({
     ...petBounds,
-    width: PET_SIZE.width,
-    height: PET_SIZE.height,
+    width: petSize.width,
+    height: petSize.height,
     x: petBounds.x,
     y: petBounds.y,
     show: false,
@@ -582,7 +585,12 @@ function createPetWindow() {
 
   petWindow.setAlwaysOnTop(true, 'screen-saver');
   petWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  petWindow.loadFile(path.join(ROOT, 'renderer', 'pet.html'));
+  if (IS_PET_PREVIEW) {
+    // 仅调试窗口带 ?preview=1；正式模式与 --snapshot 仍加载无参数页面，零调试 UI。
+    petWindow.loadFile(path.join(ROOT, 'renderer', 'pet.html'), { query: { preview: '1' } });
+  } else {
+    petWindow.loadFile(path.join(ROOT, 'renderer', 'pet.html'));
+  }
   petWindow.webContents.on('did-finish-load', () => {
     syncPet();
     try {
@@ -635,7 +643,7 @@ function syncPet() {
   }
 }
 
-function loadPetBounds() {
+function loadPetBounds(size = PET_SIZE) {
   const saved = store.get('petPos');
   const primary = screen.getPrimaryDisplay().workArea;
   if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
@@ -643,20 +651,28 @@ function loadPetBounds() {
     const display = screen.getDisplayMatching({
       x: Math.round(saved.x),
       y: Math.round(saved.y),
-      width: PET_SIZE.width,
-      height: PET_SIZE.height,
+      width: size.width,
+      height: size.height,
     });
     const area = display.workArea;
     const visible =
-      saved.x > area.x - PET_SIZE.width + 80 &&
-      saved.y > area.y - PET_SIZE.height + 80 &&
+      saved.x > area.x - size.width + 80 &&
+      saved.y > area.y - size.height + 80 &&
       saved.x < area.x + area.width - 80 &&
       saved.y < area.y + area.height - 60;
-    if (visible) return { x: Math.round(saved.x), y: Math.round(saved.y) };
+    if (visible) {
+      if (IS_PET_PREVIEW) {
+        return {
+          x: Math.max(area.x, Math.min(area.x + area.width - size.width, Math.round(saved.x))),
+          y: Math.max(area.y, Math.min(area.y + area.height - size.height, Math.round(saved.y))),
+        };
+      }
+      return { x: Math.round(saved.x), y: Math.round(saved.y) };
+    }
   }
   return {
-    x: primary.x + primary.width - PET_SIZE.width - 24,
-    y: primary.y + primary.height - PET_SIZE.height - 12,
+    x: primary.x + primary.width - size.width - 24,
+    y: primary.y + primary.height - size.height - 12,
   };
 }
 

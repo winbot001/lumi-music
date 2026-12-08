@@ -17,6 +17,14 @@
   const particles = document.getElementById('particles');
   const scene = document.getElementById('scene');
   const statusText = document.getElementById('statusText');
+  const previewParams =
+    typeof URLSearchParams === 'function' ? new URLSearchParams(window.location.search) : null;
+  const isPreview = !!(previewParams && previewParams.get('preview') === '1');
+  if (isPreview) document.body.classList.add('preview');
+  let debugPanel = null;
+  let debugTimer = 0;
+  let debugInputs = null;
+  let debugPose = null;
 
   // Character centre inside the original 88 × 120 layout. The window scene
   // is scaled by 4/3, so screen-space cursor coordinates are normalized back
@@ -80,9 +88,10 @@
 
   function motion(command, ...args) {
     try {
-      window.lumiMotion?.[command]?.(...args);
+      return window.lumiMotion?.[command]?.(...args);
     } catch {
       /* expressive motion must never interrupt playback controls */
+      return undefined;
     }
   }
 
@@ -127,8 +136,20 @@
   function applyHitTest() {
     const p = state.cursorLocal;
     const overBody = insideBody(p) || insideBody({ x: p.x, y: p.y + 9 });
-    wantInteractive = state.dragging || overBody;
+    const overPanel = isPreview && pointInDebugPanel(state.cursorWindow);
+    wantInteractive = state.dragging || overBody || overPanel;
     setInteractive(wantInteractive);
+  }
+
+  function pointInDebugPanel(point) {
+    if (!debugPanel || !point) return false;
+    const rect = debugPanel.getBoundingClientRect();
+    return (
+      point.x >= rect.left &&
+      point.x <= rect.right &&
+      point.y >= rect.top &&
+      point.y <= rect.bottom
+    );
   }
 
   function hideTrackBubble() {
@@ -314,6 +335,8 @@
   // ------------------------------------------------------------- state machine
 
   function goToSleep() {
+    // 预览调试栏里始终保持清醒，避免调姿态时宠物正好睡过去。
+    if (isPreview) return;
     if (state.playing) return;
     state.awake = false;
     state.hovering = false;
@@ -401,6 +424,7 @@
   }
 
   function scheduleSleepCheck(delay = SLEEP_DELAY) {
+    if (isPreview) return;
     // Only a fresh interaction may restart the countdown. Unrelated pointer
     // movement elsewhere must not keep postponing bedtime forever.
     if (state.playing || state.dragging || sleepTimer) return;
@@ -834,6 +858,269 @@
     return false;
   };
 
+  // ------------------------------------------------------------- preview debug panel
+
+  function debugButton(text, className, onClick) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dbg-btn' + (className ? ' ' + className : '');
+    btn.textContent = text;
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onClick(btn);
+    });
+    return btn;
+  }
+
+  function debugSection(title) {
+    const wrap = document.createElement('div');
+    wrap.className = 'dbg-section';
+    const caption = document.createElement('div');
+    caption.className = 'dbg-title';
+    caption.textContent = title;
+    const grid = document.createElement('div');
+    grid.className = 'dbg-grid';
+    wrap.append(caption, grid);
+    return { wrap, grid };
+  }
+
+  function buildDebugPanel() {
+    if (!isPreview || debugPanel) return;
+    const catalog = motion('listCatalog');
+    if (!catalog) return;
+
+    const panel = document.createElement('div');
+    panel.className = 'debug-panel';
+    panel.id = 'debugPanel';
+    panel.innerHTML =
+      '<div class="dbg-head"><span>Lumi 动作状态库 v1</span>' +
+      '<label class="dbg-auto"><input type="checkbox" id="dbgAuto" checked />导演自动调度</label></div>' +
+      '<div class="dbg-live">' +
+      '<div>Stance <b id="dbgStance">—</b></div>' +
+      '<div>Mood <b id="dbgMood">—</b></div>' +
+      '<div>Now <b id="dbgNow">—</b></div>' +
+      '<div class="dbg-history" id="dbgHistory">历史：—</div>' +
+      '</div>' +
+      '<div class="dbg-body"><div class="dbg-col" id="dbgColLeft"></div><div class="dbg-col" id="dbgColRight"></div></div>';
+    document.body.appendChild(panel);
+    debugPanel = panel;
+    const left = panel.querySelector('#dbgColLeft');
+    const right = panel.querySelector('#dbgColRight');
+    const autoBox = panel.querySelector('#dbgAuto');
+    const stanceEl = panel.querySelector('#dbgStance');
+    const moodEl = panel.querySelector('#dbgMood');
+    const nowEl = panel.querySelector('#dbgNow');
+    const historyEl = panel.querySelector('#dbgHistory');
+    const moodLabels = new Map(catalog.moods.map((mood) => [mood.id, mood.label]));
+
+    // 12 Stance
+    const stanceSection = debugSection('Stances（12）');
+    const stanceButtons = [];
+    for (const stance of catalog.stances) {
+      const btn = debugButton(stance.label, '', () => {
+        motion('setStance', stance.id, { force: true });
+        window.setTimeout(() => {
+          if (debugInputs) syncArmSliders(motion('getDebugState')?.armPose);
+        }, 90);
+      });
+      btn.dataset.stance = stance.id;
+      btn.title = stance.id + ' · ' + stance.group;
+      stanceButtons.push(btn);
+      stanceSection.grid.append(btn);
+    }
+    left.append(stanceSection.wrap);
+
+    // 10 Sequence
+    const seqSection = debugSection('Sequences（10）');
+    for (const seq of catalog.sequences) {
+      const btn = debugButton(seq.label, '', () => {
+        motion('setDirectorAuto', false);
+        autoBox.checked = false;
+        motion('playSequence', seq.id, { force: true });
+      });
+      btn.dataset.sequence = seq.id;
+      btn.title = seq.id + ' · ' + (seq.duration / 1000).toFixed(1) + 's';
+      seqSection.grid.append(btn);
+    }
+    left.append(seqSection.wrap);
+
+    // 常用 Atom
+    const atomSection = debugSection('Atoms（常用）');
+    const commonAtoms = [
+      'quickNod',
+      'doubleNod',
+      'lookAround',
+      'doubleTake',
+      'ponder',
+      'listenTilt',
+      'cheer',
+      'doubleWave',
+      'happyWave',
+      'stretch',
+      'shrug',
+      'antennaSweep',
+      'tinyHop',
+      'danceSpin',
+      'proudPuff',
+      'winkFlash',
+    ];
+    const atomById = new Map(catalog.atoms.map((atom) => [atom.id, atom]));
+    for (const id of commonAtoms) {
+      const atom = atomById.get(id);
+      if (!atom) continue;
+      const btn = debugButton(atom.id, '', () => {
+        motion('setDirectorAuto', false);
+        autoBox.checked = false;
+        motion('playAtom', id, { force: true, params: { mirror: 1, speed: 1, intensity: 1 } });
+      });
+      btn.dataset.atom = id;
+      btn.title = atom.label + ' · ' + id;
+      atomSection.grid.append(btn);
+    }
+    right.append(atomSection.wrap);
+
+    // 手臂穿模压力测试
+    const armSection = document.createElement('div');
+    armSection.className = 'dbg-section';
+    const armTitle = document.createElement('div');
+    armTitle.className = 'dbg-title';
+    armTitle.textContent = '手臂穿模压力测试（ARM_LIMITS）';
+    const armGrid = document.createElement('div');
+    armGrid.className = 'dbg-arm-grid';
+    armSection.append(armTitle, armGrid);
+    right.append(armSection);
+
+    const limits = catalog.armLimits;
+    const defs = [
+      ['L', 'lift', 'L 上臂', limits.upper, 1],
+      ['L', 'fold', 'L 前臂', limits.forearm, 1],
+      ['R', 'lift', 'R 上臂', limits.upper, 1],
+      ['R', 'fold', 'R 前臂', limits.forearm, 1],
+    ];
+    const inputs = {};
+    for (const [side, key, label, range, step] of defs) {
+      const name = document.createElement('label');
+      name.textContent = label;
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.min = String(range.min);
+      input.max = String(range.max);
+      input.step = String(step);
+      input.value = '0';
+      const output = document.createElement('output');
+      output.textContent = '0';
+      input.addEventListener('input', () => {
+        motion('setDirectorAuto', false);
+        autoBox.checked = false;
+        const pose = readArmInputs(inputs);
+        const clamped = motion('setArmTestPose', pose);
+        if (clamped) syncArmSliders(clamped);
+      });
+      inputs[side + key] = { input, output, side, key };
+      armGrid.append(name, input, output);
+    }
+    debugInputs = inputs;
+
+    const note = document.createElement('div');
+    note.className = 'dbg-note';
+    note.textContent = '超出安全包络时自动收敛到最近的安全角度。';
+    armSection.append(note);
+
+    const presetGrid = document.createElement('div');
+    presetGrid.className = 'dbg-grid';
+    for (const preset of catalog.armPresets) {
+      const btn = debugButton(preset.label, 'preset', () => {
+        motion('setDirectorAuto', false);
+        autoBox.checked = false;
+        const clamped = motion('setArmTestPose', preset.id);
+        if (clamped) syncArmSliders(clamped);
+      });
+      btn.dataset.preset = preset.id;
+      btn.title = preset.label + ' · ' + preset.id;
+      presetGrid.append(btn);
+    }
+    armSection.append(presetGrid);
+
+    autoBox.addEventListener('change', () => {
+      motion('setDirectorAuto', autoBox.checked);
+    });
+
+    function refresh() {
+      if (document.hidden) return;
+      const snapshotState = motion('getDebugState');
+      if (!snapshotState) return;
+      stanceEl.textContent = snapshotState.stance + ' · ' + snapshotState.stanceLabel;
+      moodEl.textContent = snapshotState.mood + ' · ' + (moodLabels.get(snapshotState.mood) || '');
+      nowEl.textContent = snapshotState.sequence
+        ? '剧场 ' + snapshotState.sequence
+        : snapshotState.atom
+          ? '原子 ' + snapshotState.atom
+          : snapshotState.busy
+            ? '收尾'
+            : '呼吸';
+      const history = (snapshotState.history || []).map((entry) => {
+        if (entry.kind === 'breath') return '呼吸空档';
+        return (entry.kind === 'sequence' ? '剧:' : '原:') + entry.id;
+      });
+      historyEl.textContent = '历史：' + (history.length ? history.join(' → ') : '—');
+      autoBox.checked = !!snapshotState.auto;
+      for (const btn of stanceButtons) {
+        btn.classList.toggle('is-active', btn.dataset.stance === snapshotState.stance);
+      }
+      if (debugInputs && !isEditingArmSlider()) syncArmSliders(snapshotState.armPose);
+    }
+
+    function loop() {
+      refresh();
+      debugTimer = window.setTimeout(loop, 380);
+    }
+
+    refresh();
+    loop();
+  }
+
+  function isEditingArmSlider() {
+    if (!debugInputs) return false;
+    return Object.values(debugInputs).some(({ input }) => input === document.activeElement);
+  }
+
+  function readArmInputs(inputs) {
+    const shrug = {
+      L: debugPose ? debugPose.L.shrug : 0,
+      R: debugPose ? debugPose.R.shrug : 0,
+    };
+    return {
+      L: {
+        lift: Number(inputs.Llift.input.value),
+        fold: Number(inputs.Lfold.input.value),
+        shrug: shrug.L,
+      },
+      R: {
+        lift: Number(inputs.Rlift.input.value),
+        fold: Number(inputs.Rfold.input.value),
+        shrug: shrug.R,
+      },
+    };
+  }
+
+  function syncArmSliders(pose) {
+    if (!pose || !debugInputs) return;
+    debugPose = {
+      L: { ...pose.L },
+      R: { ...pose.R },
+    };
+    for (const side of ['L', 'R']) {
+      for (const key of ['lift', 'fold']) {
+        const entry = debugInputs[side + key];
+        if (!entry) continue;
+        const value = Number(pose[side][key]);
+        entry.input.value = String(value);
+        entry.output.textContent = value.toFixed(0) + '°';
+      }
+    }
+  }
+
   // ------------------------------------------------------------- boot
 
   // The pet is awake as soon as the app starts. It only dozes off after two
@@ -845,6 +1132,7 @@
   motion('wake');
   startBlinking();
   scheduleSleepCheck();
+  buildDebugPanel();
   schedule(() => {
     if (!state.awake) applyHitTest();
   }, 600);

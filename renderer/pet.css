@@ -10,6 +10,21 @@
   --glass: rgba(249, 252, 254, 0.8);
   --glass-line: rgba(255, 255, 255, 0.78);
   --ink: #2b353f;
+  /* 姿态库基础值：由 pet-motion.js 按 Stance 写入，CSS 只负责合成。 */
+  --stance-head-tilt: 0deg;
+  --stance-head-rise: 0px;
+  --stance-eye-x: 0px;
+  --stance-eye-y: 0px;
+  --stance-antenna-tilt: 0deg;
+  --stance-antenna-scale: 1;
+  --stance-core-tint: #56e6ec;
+  --stance-breath: 1;
+  --arm-l-rot: 0deg;
+  --arm-r-rot: 0deg;
+  --forearm-l-rot: 0deg;
+  --forearm-r-rot: 0deg;
+  --rig-shrug-l: 0px;
+  --rig-shrug-r: 0px;
   /* 透明窗口上的大半径模糊阴影要整层重新合成，面板又常驻显示，
      这里收成两层小半径阴影，观感接近但开销低得多。 */
   --glass-shadow: 0 2px 6px rgba(38, 55, 68, 0.16), 0 1px 1px rgba(38, 55, 68, 0.1);
@@ -164,7 +179,8 @@ body.dragging .pet-svg {
 
 #antenna {
   transform-origin: 140px 58px;
-  transform: rotate(var(--antenna-tilt, 0deg));
+  transform: rotate(calc(var(--antenna-tilt, 0deg) + var(--stance-antenna-tilt, 0deg)))
+    scaleY(var(--stance-antenna-scale, 1));
   transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
 }
 
@@ -180,15 +196,38 @@ body.dragging .pet-svg {
   transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
 }
 
+/* --- shoulder + arm rig --------------------------------------
+   肩甲和上臂根部绑定在 #shoulderRigL/#shoulderRigR：耸肩只平移整组，
+   手臂本体只做绕肩关节 (88,179)/(192,179) 的纯旋转，前臂只做绕肘
+   (79,214)/(201,214) 的纯旋转，不再有 arm 单独 translateY 造成的脱节。 */
+
+#shoulderRigL,
+#shoulderRigR {
+  transform-box: view-box;
+  transition: transform 0.38s cubic-bezier(0.22, 0.8, 0.36, 1);
+}
+
+#shoulderRigL {
+  transform-origin: 88px 179px;
+  transform: translateY(calc(-1 * var(--rig-shrug-l, 0px)));
+}
+
+#shoulderRigR {
+  transform-origin: 192px 179px;
+  transform: translateY(calc(-1 * var(--rig-shrug-r, 0px)));
+}
+
 #armL {
-  transform-origin: 92px 177px;
-  transform: rotate(0deg) translateY(0);
+  transform-origin: 88px 179px;
+  transform-box: view-box;
+  transform: rotate(var(--arm-l-rot, 0deg));
   transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
 }
 
 #armR {
-  transform-origin: 188px 177px;
-  transform: rotate(0deg) translateY(0);
+  transform-origin: 192px 179px;
+  transform-box: view-box;
+  transform: rotate(var(--arm-r-rot, 0deg));
   transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
 }
 
@@ -200,10 +239,12 @@ body.dragging .pet-svg {
 
 #forearmL {
   transform-origin: 79px 214px;
+  transform: rotate(var(--forearm-l-rot, 0deg));
 }
 
 #forearmR {
   transform-origin: 201px 214px;
+  transform: rotate(var(--forearm-r-rot, 0deg));
 }
 
 #hoverBase {
@@ -211,7 +252,7 @@ body.dragging .pet-svg {
 }
 
 .eyes {
-  transform: translate(var(--eye-x, 0px), var(--eye-y, 0px));
+  transform: translate(calc(var(--eye-x, 0px) + var(--stance-eye-x, 0px)), calc(var(--eye-y, 0px) + var(--stance-eye-y, 0px)));
   transition:
     transform 0.24s cubic-bezier(0.22, 0.61, 0.36, 1),
     opacity 0.42s ease;
@@ -233,6 +274,26 @@ body.dragging .pet-svg {
 .eye-bar {
   transform-origin: center;
   transform-box: fill-box;
+}
+
+/* 情绪色温只改 fill/opacity，不新增 filter，颜色切换交给过渡。 */
+.core-tint,
+.base-tint {
+  fill: var(--stance-core-tint, #56e6ec);
+  opacity: 0.18;
+  transition: fill 0.5s ease, opacity 0.5s ease;
+}
+
+.core-ring {
+  stroke: var(--stance-core-tint, #56e6ec);
+  transition: stroke 0.5s ease, opacity 0.4s ease, transform 0.34s ease;
+}
+
+.base-core,
+.antenna-tip,
+.side-light {
+  fill: var(--stance-core-tint, #56e6ec);
+  transition: fill 0.5s ease, opacity 0.4s ease, transform 0.34s ease;
 }
 
 /* --- sleeping screen ----------------------------------------- */
@@ -455,37 +516,182 @@ body.mood-proud .expression-brow {
   transform: translateY(-1px) rotate(-2deg);
 }
 
+/* --- v1 new expressions -------------------------------------- */
+
+body.mood-drowsy .eye-left,
+body.mood-drowsy .eye-right {
+  transform: translateY(3px) scaleY(0.52);
+}
+
+body.mood-drowsy .expression-lights {
+  opacity: 0.14;
+}
+
+body.mood-drowsy .side-light {
+  opacity: 0.4;
+}
+
+body.mood-shy .eye-left {
+  transform: translate(-2px, 2px) scaleY(0.72);
+}
+
+body.mood-shy .eye-right {
+  transform: translate(1px, 3px) scaleY(0.58);
+}
+
+body.mood-shy .expression-lights {
+  opacity: 0.62;
+}
+
+body.mood-shy .side-light-left {
+  opacity: 1;
+}
+
+body.mood-shy .side-light-right {
+  opacity: 0.42;
+}
+
+body.mood-shy .expression-brow {
+  transform: translateY(1px) rotate(3deg);
+}
+
+body.mood-sulky .eye-left,
+body.mood-sulky .eye-right {
+  transform: translateY(2px) scaleY(0.46);
+}
+
+body.mood-sulky .expression-lights {
+  opacity: 0.34;
+}
+
+body.mood-sulky .brow-left {
+  transform: translate(-1px, 1px) rotate(6deg);
+}
+
+body.mood-sulky .brow-right {
+  transform: translate(1px, 1px) rotate(-6deg);
+}
+
+body.mood-sulky .side-light {
+  opacity: 0.5;
+  animation: sulky-side-light 1.7s steps(2, end) infinite;
+}
+
+body.mood-starry .eye-left,
+body.mood-starry .eye-right {
+  transform: scaleY(1.08) scaleX(0.9);
+}
+
+body.mood-starry .eye-core {
+  opacity: 1;
+}
+
+body.mood-starry .expression-dot {
+  animation: expression-joy 0.9s ease-in-out infinite;
+}
+
+body.mood-starry .expression-lights {
+  opacity: 0.86;
+}
+
+body.mood-dizzy .eye-left {
+  transform: translate(-1.5px, -1px) scaleY(0.72);
+}
+
+body.mood-dizzy .eye-right {
+  transform: translate(1.5px, 2px) scaleY(0.9);
+}
+
+body.mood-dizzy .eyes {
+  animation: dizzy-eyes 1.7s ease-in-out infinite;
+}
+
+body.mood-dizzy .expression-lights {
+  opacity: 0.5;
+}
+
+body.mood-calm_closed .eye-left,
+body.mood-calm_closed .eye-right {
+  transform: scaleY(0.14);
+}
+
+body.mood-calm_closed .eye-core {
+  opacity: 0.16;
+}
+
+body.mood-calm_closed .expression-lights {
+  opacity: 0;
+}
+
 body.mood-idle #head {
-  transform: rotate(var(--head-tilt, 0deg)) translateY(var(--head-rise, 0px));
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg)))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px)));
 }
 
 body.mood-happy #head {
-  transform: rotate(calc(var(--head-tilt, 0deg) + 1.5deg)) translateY(-1px);
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) + 1.5deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) - 1px));
 }
 
 body.mood-curious #head {
-  transform: rotate(calc(var(--head-tilt, 0deg) - 2deg)) translateY(1px);
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) - 2deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) + 1px));
 }
 
 body.mood-listen #head {
-  transform: rotate(calc(var(--head-tilt, 0deg) - 4deg)) translateY(1px);
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) - 4deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) + 1px));
 }
 
 body.mood-thinking #head {
-  transform: rotate(calc(var(--head-tilt, 0deg) + 3deg)) translateY(1px);
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) + 3deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) + 1px));
 }
 
 body.mood-surprised #head {
-  transform: rotate(var(--head-tilt, 0deg)) translateY(-2px);
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg)))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) - 2px));
 }
 
 body.mood-focus #head {
-  transform: rotate(var(--head-tilt, 0deg)) translateY(1px);
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg)))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) + 1px));
 }
 
 body.mood-wink #head,
 body.mood-proud #head {
-  transform: rotate(calc(var(--head-tilt, 0deg) + 2deg)) translateY(-1px);
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) + 2deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) - 1px));
+}
+
+body.mood-drowsy #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) + 2deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) + 2px));
+}
+
+body.mood-shy #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) - 2deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) + 1px));
+}
+
+body.mood-sulky #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) + 2deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) + 1px));
+}
+
+body.mood-starry #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg) - 1deg))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px) - 1px));
+}
+
+body.mood-dizzy #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg)))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px)));
+}
+
+body.mood-calm_closed #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg)))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px)));
 }
 
 @keyframes expression-joy {
@@ -541,6 +747,30 @@ body.mood-proud #head {
   46%,
   100% {
     opacity: 1;
+  }
+}
+
+@keyframes sulky-side-light {
+  0%,
+  55% {
+    opacity: 0.24;
+  }
+  56%,
+  100% {
+    opacity: 0.62;
+  }
+}
+
+@keyframes dizzy-eyes {
+  0%,
+  100% {
+    transform: translate(calc(var(--eye-x, 0px) + var(--stance-eye-x, 0px)), calc(var(--eye-y, 0px) + var(--stance-eye-y, 0px)));
+  }
+  50% {
+    transform: translate(
+      calc(var(--eye-x, 0px) + var(--stance-eye-x, 0px) + 1.4px),
+      calc(var(--eye-y, 0px) + var(--stance-eye-y, 0px) - 0.8px)
+    );
   }
 }
 
@@ -618,12 +848,17 @@ body.sleeping #neck {
   transform: translate(-1px, 5px) rotate(-7deg) scaleY(0.64);
 }
 
+body.sleeping #shoulderRigL,
+body.sleeping #shoulderRigR {
+  transform: translateY(4px);
+}
+
 body.sleeping #armL {
-  transform: rotate(3deg) translateY(4px);
+  transform: rotate(3deg);
 }
 
 body.sleeping #armR {
-  transform: rotate(-3deg) translateY(4px);
+  transform: rotate(-3deg);
 }
 
 body.sleeping #hoverBase {
@@ -722,8 +957,9 @@ body.awake:not(.dancing) .lean-layer {
   transform: rotate(var(--lean, 0deg));
 }
 
-body.awake:not(.mood-happy):not(.mood-curious):not(.mood-surprised):not(.mood-focus):not(.mood-listen):not(.mood-thinking):not(.mood-wink):not(.mood-proud) #head {
-  transform: rotate(var(--head-tilt, 0deg)) translateY(var(--head-rise, 0px));
+body.awake:not(.mood-happy):not(.mood-curious):not(.mood-surprised):not(.mood-focus):not(.mood-listen):not(.mood-thinking):not(.mood-wink):not(.mood-proud):not(.mood-drowsy):not(.mood-shy):not(.mood-sulky):not(.mood-starry):not(.mood-dizzy):not(.mood-calm_closed) #head {
+  transform: rotate(calc(var(--head-tilt, 0deg) + var(--stance-head-tilt, 0deg)))
+    translateY(calc(var(--head-rise, 0px) + var(--stance-head-rise, 0px)));
 }
 
 body.awake .eye-bar {
@@ -772,8 +1008,8 @@ body.dancing .lean-layer {
   animation: sway 1.84s ease-in-out infinite;
 }
 
-body.dancing:not(.mood-happy):not(.mood-curious):not(.mood-surprised):not(.mood-focus):not(.mood-listen):not(.mood-thinking):not(.mood-wink):not(.mood-proud) #head {
-  transform: rotate(0deg);
+body.dancing:not(.mood-happy):not(.mood-curious):not(.mood-surprised):not(.mood-focus):not(.mood-listen):not(.mood-thinking):not(.mood-wink):not(.mood-proud):not(.mood-drowsy):not(.mood-shy):not(.mood-sulky):not(.mood-starry):not(.mood-dizzy):not(.mood-calm_closed) #head {
+  transform: rotate(var(--stance-head-tilt, 0deg)) translateY(var(--stance-head-rise, 0px));
 }
 
 body.dancing .core-light,
@@ -1000,6 +1236,83 @@ body.hud-on .hud {
   color: #1794a8;
 }
 
+/* --------------------------------------------------------------- id 微动层
+   清醒/听歌态叠加 4 条互质周期微动：呼吸 3.7s、天线 5.3s、悬浮底座 7.1s、
+   头部漂移 11.3s。全部只用 transform，且 sleep / hidden / reduced-motion /
+   tracking 下整层停掉；不新增任何 blur/filter 动画与常驻 will-change。 */
+
+body.awake:not(.sleeping):not(.dancing):not(.tracking) .lean-layer {
+  animation: micro-breathe calc(3.7s * var(--stance-breath, 1)) ease-in-out infinite;
+}
+
+body.awake:not(.sleeping):not(.dancing):not(.tracking) #antenna {
+  animation: micro-antenna 5.3s ease-in-out infinite;
+}
+
+body.awake:not(.sleeping):not(.dancing):not(.tracking) #hoverBase {
+  animation: micro-float 7.1s ease-in-out infinite;
+}
+
+body.awake:not(.sleeping):not(.dancing):not(.tracking) .dance-layer {
+  animation: micro-drift calc(11.3s * var(--stance-breath, 1)) ease-in-out infinite;
+}
+
+@keyframes micro-breathe {
+  0%,
+  100% {
+    transform: rotate(var(--lean, 0deg)) translateY(0.35px) scale(1.002, 0.999);
+  }
+  50% {
+    transform: rotate(var(--lean, 0deg)) translateY(1.25px) scale(0.999, 1.006);
+  }
+}
+
+@keyframes micro-antenna {
+  0%,
+  100% {
+    transform: rotate(calc(var(--antenna-tilt, 0deg) + var(--stance-antenna-tilt, 0deg) + 1.6deg))
+      scaleY(var(--stance-antenna-scale, 1));
+  }
+  50% {
+    transform: rotate(calc(var(--antenna-tilt, 0deg) + var(--stance-antenna-tilt, 0deg) - 1.8deg))
+      scaleY(var(--stance-antenna-scale, 1));
+  }
+}
+
+@keyframes micro-float {
+  0%,
+  100% {
+    transform: translateY(0.4px) scaleY(1);
+  }
+  50% {
+    transform: translateY(-0.7px) scaleY(1.012);
+  }
+}
+
+@keyframes micro-drift {
+  0%,
+  100% {
+    transform: translateX(0.35px) rotate(0.28deg);
+  }
+  33% {
+    transform: translateX(-0.3px) rotate(-0.18deg);
+  }
+  66% {
+    transform: translateX(0.15px) rotate(0.12deg);
+  }
+}
+
+body.motion-paused .lean-layer,
+body.motion-paused .dance-layer,
+body.motion-paused #antenna,
+body.motion-paused #hoverBase,
+body.motion-hidden .lean-layer,
+body.motion-hidden .dance-layer,
+body.motion-hidden #antenna,
+body.motion-hidden #hoverBase {
+  animation-play-state: paused !important;
+}
+
 /* --------------------------------------------------------------- particles */
 
 .particles {
@@ -1065,7 +1378,15 @@ body.freeze .particle,
 body.freeze .pet-svg,
 body.freeze .lean-layer,
 body.freeze .dance-layer,
-body.freeze #head {
+body.freeze #head,
+body.freeze #antenna,
+body.freeze #hoverBase,
+body.freeze #armL,
+body.freeze #armR,
+body.freeze #forearmL,
+body.freeze #forearmR,
+body.freeze #shoulderRigL,
+body.freeze #shoulderRigR {
   animation-play-state: paused;
 }
 
@@ -1129,6 +1450,9 @@ body.tracking #headLook {
   #head,
   #headLook,
   #antenna,
+  #hoverBase,
+  #shoulderRigL,
+  #shoulderRigR,
   #armL,
   #armR,
   #forearmL,
@@ -1150,5 +1474,201 @@ body.tracking #headLook {
   .hud {
     animation: none !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* --------------------------------------------------------------- preview debug panel
+   仅在 `npm run pet:preview`（pet.html?preview=1）渲染；正式桌宠窗口
+   不创建这些节点，260×236 的零调试 UI 口径保持不变。 */
+
+body.preview .hint,
+body.preview .hud {
+  display: none;
+}
+
+.debug-panel {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 220px;
+  bottom: 6px;
+  z-index: 20;
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px 8px;
+  border-radius: 10px;
+  background: rgba(15, 21, 28, 0.94);
+  border: 1px solid rgba(120, 220, 230, 0.32);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+  color: #d7e6ef;
+  font-size: 10px;
+  line-height: 1.35;
+  letter-spacing: 0;
+  pointer-events: auto;
+}
+
+body.preview .debug-panel {
+  display: flex;
+}
+
+.dbg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+  color: #8ff8fb;
+}
+
+.dbg-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  color: #b8ccd8;
+  cursor: pointer;
+}
+
+.dbg-auto input {
+  width: 11px;
+  height: 11px;
+  margin: 0;
+  accent-color: #3ad8e4;
+}
+
+.dbg-live {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(86, 230, 236, 0.08);
+}
+
+.dbg-live b {
+  color: #f4fdff;
+  font-weight: 700;
+}
+
+.dbg-history {
+  grid-column: 1 / -1;
+  color: #8ba3b1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dbg-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 5px;
+  overflow: hidden;
+}
+
+.dbg-col {
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.dbg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dbg-title {
+  color: #7fd6de;
+  font-weight: 700;
+  font-size: 9.5px;
+  line-height: 1.2;
+}
+
+.dbg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.dbg-grid.cols-6 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.dbg-grid.cols-8 {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+
+.dbg-btn {
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(126, 180, 194, 0.28);
+  background: rgba(255, 255, 255, 0.045);
+  color: #d9e8ef;
+  font: inherit;
+  font-size: 9px;
+  line-height: 1.28;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dbg-btn:hover {
+  background: rgba(92, 236, 240, 0.16);
+  border-color: rgba(92, 236, 240, 0.58);
+}
+
+.dbg-btn.is-active {
+  background: rgba(92, 236, 240, 0.26);
+  border-color: rgba(92, 236, 240, 0.8);
+  color: #ffffff;
+}
+
+.dbg-btn.preset {
+  border-color: rgba(255, 179, 92, 0.4);
+}
+
+.dbg-arm-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 36px;
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.dbg-arm-grid label {
+  color: #a9c2ce;
+  white-space: nowrap;
+}
+
+.dbg-arm-grid input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  height: 12px;
+  margin: 0;
+  accent-color: #56e6ec;
+}
+
+.dbg-arm-grid output {
+  width: 36px;
+  color: #8ff8fb;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow: hidden;
+}
+
+.dbg-note {
+  color: #7f95a3;
+  font-size: 9px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .debug-panel {
+    scroll-behavior: auto;
   }
 }

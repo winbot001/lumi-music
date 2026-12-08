@@ -103,6 +103,7 @@
                 <ellipse cx="140" cy="249" rx="23" ry="4.8" fill="#151A20" />
                 <ellipse class="base-glare" cx="140" cy="249.4" rx="24" ry="6.4" fill="url(#haloGrad)" />
                 <ellipse class="base-core" cx="140" cy="249.4" rx="12" ry="2.8" fill="#6EF4F6" />
+                <ellipse class="base-tint" cx="140" cy="249.4" rx="16" ry="3.6" />
               </g>
 
               <g id="body">
@@ -115,11 +116,14 @@
                 <circle class="core-ring" cx="140" cy="196" r="15.5" fill="none" stroke="#56E6EC" stroke-width="2" opacity=".72" />
                 <circle class="core-halo" cx="140" cy="196" r="17" fill="url(#haloGrad)" />
                 <circle class="core-light" cx="140" cy="196" r="7.5" fill="url(#coreGrad)" />
+                <circle class="core-tint" cx="140" cy="196" r="11.5" />
                 <circle cx="140" cy="196" r="2.2" fill="#F4FFFF" />
                 <circle cx="112" cy="224" r="2" fill="#6D7A86" />
                 <circle cx="168" cy="224" r="2" fill="#6D7A86" />
               </g>
 
+              <!-- 肩甲与上臂绑定到协同分组：耸肩只移动整组，手臂本体只做绕肩关节纯旋转 -->
+              <g id="shoulderRigL">
               <g id="armL">
                 <g class="arm-pose">
                   <path d="M90 178 C84 190 80 202 79 214" fill="none" stroke="url(#armGrad)" stroke-width="12" stroke-linecap="round" />
@@ -130,6 +134,13 @@
                   </g>
                 </g>
               </g>
+
+              <g id="shoulderL">
+                <rect x="80" y="164" width="22" height="30" rx="10" fill="#3D4751" stroke="#727F8B" stroke-width="1" />
+                <circle cx="88" cy="179" r="4" fill="#7C8995" />
+              </g>
+              </g>
+              <g id="shoulderRigR">
               <g id="armR">
                 <g class="arm-pose">
                   <path d="M190 178 C196 190 200 202 201 214" fill="none" stroke="url(#armGrad)" stroke-width="12" stroke-linecap="round" />
@@ -140,14 +151,10 @@
                   </g>
                 </g>
               </g>
-
-              <g id="shoulderL">
-                <rect x="80" y="164" width="22" height="30" rx="10" fill="#3D4751" stroke="#727F8B" stroke-width="1" />
-                <circle cx="88" cy="179" r="4" fill="#7C8995" />
-              </g>
               <g id="shoulderR">
                 <rect x="178" y="164" width="22" height="30" rx="10" fill="#3D4751" stroke="#727F8B" stroke-width="1" />
                 <circle cx="192" cy="179" r="4" fill="#7C8995" />
+              </g>
               </g>
 
               <g id="neck">
@@ -224,6 +231,8 @@
     </div>
     <div class="hint" id="hint">拖动 · 单击播放 · 双击打开</div>
 
+    <script src="pet-motion-library.js"></script>
+    <script src="pet-director.js"></script>
     <script src="pet-motion.js"></script>
     <script src="pet.js"></script>
   </body>

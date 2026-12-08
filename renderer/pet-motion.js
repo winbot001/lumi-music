@@ -1,15 +1,29 @@
 'use strict';
 
 /* ---------------------------------------------------------------
-   Lumi · expressive motion layer
+   Lumi · expressive motion layer v1
 
    The player controller owns interaction state. This module turns that
-   state into short, non-repeating robot gestures, abstract visor moods and
-   the small green screen-saver shown while Lumi is asleep.
-----------------------------------------------------------------*/
+   state into a declarative stance / sequence / atom performance directed
+   by the anti-repeat director, and keeps the legacy window.lumiMotion API.
+
+   数据全部来自 renderer/pet-motion-library.js；本文件只负责 DOM 合成：
+   - Stance 基础姿势写入 CSS 变量
+   - Atom 关键帧经 ARM_LIMITS 几何包络钳制后交给 Web Animations
+   - Sequence 按声明式时间线逐步推进
+   - 睡眠矩阵代码雨保留原实现
+---------------------------------------------------------------*/
 
 (() => {
+  const LIB = window.LumiMotionLibrary;
+  const DIRECTOR_FACTORY = window.LumiMotionDirector;
+  if (!LIB || !DIRECTOR_FACTORY) {
+    // 库缺失时保持静默：桌宠表现层不得影响播放器控制。
+    return;
+  }
+
   const body = document.body;
+  const root = document.documentElement;
   const petSvg = document.getElementById('petSvg');
   const head = document.getElementById('head');
   const neck = document.getElementById('neck');
@@ -17,13 +31,14 @@
   const armR = document.getElementById('armR');
   const forearmL = document.getElementById('forearmL');
   const forearmR = document.getElementById('forearmR');
-  // 耳朵两侧灯带承担原先天线的情绪反馈；身体不再做出抬臂动作。
+  const shoulderRigL = document.getElementById('shoulderRigL');
+  const shoulderRigR = document.getElementById('shoulderRigR');
   const antenna = document.getElementById('antenna');
-  const shoulderL = document.getElementById('shoulderL');
-  const shoulderR = document.getElementById('shoulderR');
   const eyes = document.querySelector('.eyes');
   const eyeBars = [...document.querySelectorAll('.eye-bar')];
   const eyeCores = [...document.querySelectorAll('.eye-core')];
+  const sideLightLeft = document.querySelector('.side-light-left');
+  const sideLightRight = document.querySelector('.side-light-right');
   const matrixColumns = [...document.querySelectorAll('[data-rain-column]')].map((col, idx) => ({
     el: col,
     cells: [...col.querySelectorAll('[data-matrix]')],
@@ -33,33 +48,41 @@
     tickCount: idx % 2,
   }));
 
-  const MOODS = [
-    'idle',
-    'curious',
-    'happy',
-    'surprised',
-    'focus',
-    'listen',
-    'thinking',
-    'wink',
-    'proud',
-    'sleep',
-  ];
+  const MOODS = LIB.MOODS;
   const reduceMotion =
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const previewParams =
+    typeof URLSearchParams === 'function' ? new URLSearchParams(window.location.search) : null;
+  const isPreview = !!(previewParams && previewParams.get('preview') === '1');
+  window.LUMI_PET_PREVIEW = isPreview;
+  if (isPreview) body.classList.add('preview');
 
   const animationTargets = new Map();
   const actionTimers = new Set();
+  const director = DIRECTOR_FACTORY.createDirector({ library: LIB, now: () => clock() });
+
+  const state = {
+    mode: 'sleep',
+    paused: false,
+    snapLock: false,
+    tracking: false,
+    auto: true,
+    stance: 'calm_float',
+    mood: 'sleep',
+    atom: null,
+    sequence: null,
+    armOverride: null,
+    busyUntil: 0,
+    pokeTimes: [],
+    overheatUntil: 0,
+  };
+
   let idleTimer = 0;
   let matrixTimer = 0;
   let moodTimer = 0;
+  let stanceTimer = 0;
   let actionToken = 0;
-  let busyUntil = 0;
-  let mode = 'sleep';
-  let paused = false;
-  let snapLock = false;
-  let tracking = false;
   let beatCount = 0;
   let lastBeatAccentAt = 0;
   let lastRaiseAt = 0;
@@ -69,29 +92,39 @@
   const random = (min, max) => min + Math.random() * (max - min);
   const choice = (items) => items[Math.floor(Math.random() * items.length)];
 
+  // ------------------------------------------------------------- helpers
+
+  function setVar(name, value) {
+    root.style.setProperty(name, value);
+  }
+
   function setMood(name, duration = 0) {
+    const next = MOODS.includes(name) ? name : defaultMood();
     window.clearTimeout(moodTimer);
     body.classList.remove(...MOODS.map((mood) => `mood-${mood}`));
-    body.classList.add(`mood-${name}`);
+    body.classList.add(`mood-${next}`);
+    state.mood = next;
     if (!duration || !Number.isFinite(duration)) return;
     moodTimer = window.setTimeout(() => {
-      if (!paused && !document.hidden) setMood(defaultMood());
+      if (!state.paused && !document.hidden) setMood(defaultMood());
     }, duration);
   }
 
+  function stanceData(id = state.stance) {
+    return LIB.STANCES[id] || LIB.STANCES.calm_float;
+  }
+
   function defaultMood() {
-    if (mode === 'sleep') return 'sleep';
-    if (mode === 'dance') return 'focus';
-    if (mode === 'hover') return 'curious';
+    if (state.mode === 'sleep') return 'sleep';
+    const stance = stanceData();
+    if (stance.mood && stance.mood !== 'deep_sleep') return stance.mood;
+    if (state.mode === 'dance') return 'focus';
+    if (state.mode === 'hover') return 'curious';
     return 'idle';
   }
 
   function animate(target, frames, duration = 500, easing = 'cubic-bezier(0.22, 0.8, 0.36, 1)') {
-    // 手臂保持自然下垂。所有历史动作里的 armR/armL 挥动、举起都统一跳过。
-    if (target === armL || target === armR || target === forearmL || target === forearmR) {
-      return Promise.resolve();
-    }
-    if (!target || reduceMotion || paused || typeof target.animate !== 'function') {
+    if (!target || reduceMotion || state.paused || typeof target.animate !== 'function') {
       return Promise.resolve();
     }
     const previous = animationTargets.get(target);
@@ -102,11 +135,7 @@
         /* animation already finished */
       }
     }
-    const animation = target.animate(frames, {
-      duration,
-      easing,
-      fill: 'both',
-    });
+    const animation = target.animate(frames, { duration, easing, fill: 'both' });
     animationTargets.set(target, animation);
     return animation.finished
       .catch(() => {
@@ -124,8 +153,8 @@
       });
   }
 
-  function animateAll(targets, frames, duration = 500, easing = 'cubic-bezier(0.22, 0.8, 0.36, 1)') {
-    return Promise.all(targets.map((target) => animate(target, frames, duration, easing)));
+  function animateAll(targets, framesOrFactory, duration = 500, easing) {
+    return Promise.all(targets.map((target) => animate(target, framesOrFactory, duration, easing)));
   }
 
   function cancelAnimations() {
@@ -146,7 +175,9 @@
 
   function cancelActions() {
     actionToken += 1;
-    busyUntil = 0;
+    state.busyUntil = 0;
+    state.atom = null;
+    state.sequence = null;
     clearActionTimers();
     cancelAnimations();
   }
@@ -154,916 +185,534 @@
   function afterAction(token, delay, callback) {
     const id = window.setTimeout(() => {
       actionTimers.delete(id);
-      if (token !== actionToken || paused || document.hidden) return;
+      if (token !== actionToken || state.paused || document.hidden) return;
       callback();
-    }, delay);
+    }, Math.max(0, delay));
     actionTimers.add(id);
   }
 
   function moveIdle() {
-    return !paused && !snapLock && !document.hidden && mode !== 'sleep';
+    return !state.paused && !state.snapLock && !document.hidden && state.mode !== 'sleep';
   }
 
-  function queueIdle(delay = random(2800, 5400)) {
+  // ------------------------------------------------------------- pose vars
+
+  function clearStanceTimer() {
+    window.clearTimeout(stanceTimer);
+    stanceTimer = 0;
+  }
+
+  function applyArmVars(side, pose) {
+    const p = LIB.clampPose(side, pose);
+    const key = side === 'L' ? 'l' : 'r';
+    setVar(`--arm-${key}-rot`, `${side === 'R' ? -p.lift : p.lift}deg`);
+    setVar(`--forearm-${key}-rot`, `${side === 'R' ? p.fold : -p.fold}deg`);
+    setVar(`--rig-shrug-${key}`, `${p.shrug}px`);
+  }
+
+  function resetArmVarsToStance() {
+    state.armOverride = null;
+    const stance = stanceData();
+    applyArmVars('L', stance.arms.L);
+    applyArmVars('R', stance.arms.R);
+  }
+
+  function applyStance(id, options = {}) {
+    if (!LIB.STANCES[id]) return null;
+    if (state.mode === 'sleep' && !options.force) {
+      state.stance = 'deep_sleep';
+      return state.stance;
+    }
+    const stance = LIB.STANCES[id];
+    state.stance = id;
+    state.armOverride = null;
+    body.dataset.stance = id;
+    body.className = body.className
+      .split(/\s+/)
+      .filter((name) => !name.startsWith('stance-'))
+      .join(' ');
+    body.classList.add(`stance-${id}`);
+    setVar('--stance-head-tilt', `${stance.head.tilt}deg`);
+    setVar('--stance-head-rise', `${stance.head.rise}px`);
+    setVar('--stance-eye-x', `${stance.eyes.x}px`);
+    setVar('--stance-eye-y', `${stance.eyes.y}px`);
+    setVar('--stance-antenna-tilt', `${stance.antenna.tilt}deg`);
+    setVar('--stance-antenna-scale', String(stance.antenna.scaleY));
+    setVar('--stance-breath', String(stance.breathScale));
+    const temp = LIB.coreTemp(stance.core.temperature);
+    setVar('--stance-core-tint', temp.tint);
+    applyArmVars('L', stance.arms.L);
+    applyArmVars('R', stance.arms.R);
+    state.atom = null;
+    state.sequence = null;
+    if (!options.keepMood) setMood(stance.mood);
+    clearStanceTimer();
+    return id;
+  }
+
+  function currentArmPose() {
+    if (state.armOverride) {
+      return {
+        L: { ...state.armOverride.L },
+        R: { ...state.armOverride.R },
+      };
+    }
+    const stance = stanceData();
+    return {
+      L: LIB.clampPose('L', stance.arms.L),
+      R: LIB.clampPose('R', stance.arms.R),
+    };
+  }
+
+  function readTransform(element) {
+    if (!element) return null;
+    const raw = window.getComputedStyle(element).transform;
+    if (!raw || raw === 'none') return { angle: 0, f: 0 };
+    try {
+      const matrix = new DOMMatrixReadOnly(raw);
+      return { angle: (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI, f: matrix.f };
+    } catch {
+      return null;
+    }
+  }
+
+  // 调试栏用实时角度：直接读 WAAPI/CSS 过渡后的计算值，而不是只显示 Stance 基准姿势。
+  function readComputedArmPose(side) {
+    const arm = readTransform(side === 'L' ? armL : armR);
+    const forearm = readTransform(side === 'L' ? forearmL : forearmR);
+    const rig = readTransform(side === 'L' ? shoulderRigL : shoulderRigR);
+    if (!arm || !forearm || !rig) return null;
+    return LIB.clampPose(side, {
+      lift: side === 'R' ? -arm.angle : arm.angle,
+      fold: side === 'R' ? forearm.angle : -forearm.angle,
+      shrug: -rig.f,
+    });
+  }
+
+  function applyArmPose(pose, options = {}) {
+    const next = {
+      L: LIB.clampArmPose('L', pose.L || currentArmPose().L),
+      R: LIB.clampArmPose('R', pose.R || currentArmPose().R),
+    };
+    state.armOverride = options.override === false ? null : next;
+    applyArmVars('L', next.L);
+    applyArmVars('R', next.R);
+    return next;
+  }
+
+  // ------------------------------------------------------------- atom compile
+
+  function normalizeParams(params = {}) {
+    const mirror = params.mirror === -1 || params.mirror === 1 ? params.mirror : Math.random() < 0.5 ? -1 : 1;
+    const speed = LIB.clamp(params.speed == null ? random(...LIB.ARM_LIMITS.speed) : params.speed, ...LIB.ARM_LIMITS.speed);
+    const intensity = LIB.clamp(
+      params.intensity == null ? random(...LIB.ARM_LIMITS.intensity) : params.intensity,
+      ...LIB.ARM_LIMITS.intensity
+    );
+    return { mirror, speed, intensity };
+  }
+
+  function armTransform(side, lift) {
+    return `rotate(${side === 'R' ? -lift : lift}deg)`;
+  }
+
+  function forearmTransform(side, fold) {
+    return `rotate(${side === 'R' ? fold : -fold}deg)`;
+  }
+
+  function compileArmFrames(side, frames, basePose, intensity) {
+    return frames.map(([at, delta]) => {
+      const pose = LIB.clampArmPose(side, {
+        lift: basePose.lift + (delta.lift || 0) * intensity,
+        fold: basePose.fold + (delta.fold || 0) * intensity,
+        shrug: basePose.shrug + (delta.shrug || 0) * intensity,
+      });
+      return {
+        at,
+        pose,
+        arm: armTransform(side, pose.lift),
+        forearm: forearmTransform(side, pose.fold),
+        rig: `translateY(${(-pose.shrug).toFixed(2)}px)`,
+      };
+    });
+  }
+
+  function frameList(frames, mapper) {
+    return frames.map(([at, value]) => {
+      const frame = mapper(value, at);
+      frame.offset = at;
+      return frame;
+    });
+  }
+
+  function playAtom(id, options = {}) {
+    const atom = LIB.ATOMS[id];
+    if (!atom) return false;
+    if (reduceMotion && !options.force) return false;
+    const params = normalizeParams(options.params || options);
+    const stance = stanceData();
+    const duration = Math.max(
+      220,
+      Math.round((atom.duration || 900) / LIB.clamp(params.speed, ...LIB.ARM_LIMITS.speed))
+    );
+    const token = beginAction(duration, options.force);
+    if (!token) return false;
+
+    state.atom = id;
+    state.sequence = null;
+    if (state.armOverride) resetArmVarsToStance();
+    const lateral = atom.mirror === 'lateral' ? params.mirror : 1;
+    const swapSides = atom.mirror === 'side' && params.mirror === -1;
+    const easing = atom.easing || 'cubic-bezier(0.22, 0.8, 0.36, 1)';
+    setMood(atom.mood || defaultMood(), Math.max(260, duration * 0.82));
+
+    if (atom.head) {
+      animate(
+        head,
+        frameList(atom.head, (value) => ({
+          transform:
+            `rotate(${(stance.head.tilt + (value.tilt || 0) * params.intensity * lateral).toFixed(2)}deg) ` +
+            `translate(${((value.x || 0) * params.intensity * lateral).toFixed(2)}px, ` +
+            `${((stance.head.rise + (value.rise || 0) * params.intensity)).toFixed(2)}px)`,
+        })),
+        duration,
+        easing
+      );
+    }
+    if (atom.eyes) {
+      animate(
+        eyes,
+        frameList(atom.eyes, (value) => ({
+          transform:
+            `translate(${(stance.eyes.x + (value.x || 0) * params.intensity * lateral).toFixed(2)}px, ` +
+            `${(stance.eyes.y + (value.y || 0) * params.intensity).toFixed(2)}px)`,
+        })),
+        duration,
+        easing
+      );
+    }
+    if (atom.antenna) {
+      animate(
+        antenna,
+        frameList(atom.antenna, (value) => ({
+          transform:
+            `rotate(${(stance.antenna.tilt + (value.tilt || 0) * params.intensity * lateral).toFixed(2)}deg) ` +
+            `scaleY(${(stance.antenna.scaleY * (value.scaleY == null ? 1 : value.scaleY)).toFixed(3)})`,
+        })),
+        duration,
+        easing
+      );
+    }
+    if (atom.neck) {
+      animate(
+        neck,
+        frameList(atom.neck, (value) => ({
+          transform:
+            `translateY(${(value.y || 0).toFixed(2)}px) ` +
+            `rotate(${(value.tilt || 0).toFixed(2)}deg) ` +
+            `scaleY(${(value.scaleY == null ? 1 : value.scaleY).toFixed(3)})`,
+        })),
+        duration,
+        easing
+      );
+    }
+    if (atom.eyeBars && eyeBars.length) {
+      const frames = frameList(atom.eyeBars, (value) => ({ transform: `scaleY(${(value.scaleY == null ? 1 : value.scaleY).toFixed(3)})` }));
+      animateAll(eyeBars, frames, duration, easing);
+    }
+    if (atom.body) {
+      animate(
+        petSvg,
+        frameList(atom.body, (value) => ({
+          transform:
+            `translateY(${(value.y || 0).toFixed(2)}px) ` +
+            `scale(${(value.scaleX == null ? 1 : value.scaleX).toFixed(3)}, ${(value.scaleY == null ? 1 : value.scaleY).toFixed(3)})`,
+        })),
+        duration,
+        easing
+      );
+    }
+    if (atom.arms) {
+      for (const sourceSide of ['L', 'R']) {
+        const frames = atom.arms[sourceSide];
+        if (!frames) continue;
+        const side = swapSides ? (sourceSide === 'L' ? 'R' : 'L') : sourceSide;
+        const basePose = LIB.clampPose(side, stance.arms[side]);
+        const compiled = compileArmFrames(side, frames, basePose, params.intensity);
+        const targetArm = side === 'L' ? armL : armR;
+        const targetForearm = side === 'L' ? forearmL : forearmR;
+        const targetRig = side === 'L' ? shoulderRigL : shoulderRigR;
+        animate(targetArm, compiled.map(({ at, arm }) => ({ offset: at, transform: arm })), duration, easing);
+        animate(targetForearm, compiled.map(({ at, forearm }) => ({ offset: at, transform: forearm })), duration, easing);
+        if (targetRig) {
+          animate(targetRig, compiled.map(({ at, rig }) => ({ offset: at, transform: rig })), duration, easing);
+        }
+      }
+    }
+
+    finishMood(token, defaultMood(), duration);
+    return true;
+  }
+
+  // ------------------------------------------------------------- sequence play
+
+  function sequencePoseFromStance() {
+    const stance = stanceData();
+    return {
+      head: { tilt: 0, rise: 0, x: 0 },
+      eyes: { x: 0, y: 0 },
+      antenna: { tilt: 0, scaleY: 1 },
+      arms: {
+        L: { lift: stance.arms.L.lift, fold: stance.arms.L.fold, shrug: stance.arms.L.shrug },
+        R: { lift: stance.arms.R.lift, fold: stance.arms.R.fold, shrug: stance.arms.R.shrug },
+      },
+      body: { y: 0, scaleX: 1, scaleY: 1 },
+      neck: { y: 0, scaleY: 1, tilt: 0 },
+      eyeBars: { scaleY: 1 },
+      sideLights: null,
+    };
+  }
+
+  function mergeSequencePose(target, step) {
+    if (step.head) Object.assign(target.head, step.head);
+    if (step.eyes) Object.assign(target.eyes, step.eyes);
+    if (step.antenna) Object.assign(target.antenna, step.antenna);
+    if (step.body) Object.assign(target.body, step.body);
+    if (step.neck) Object.assign(target.neck, step.neck);
+    if (step.eyeBars) Object.assign(target.eyeBars, step.eyeBars);
+    if (step.sideLights) target.sideLights = { ...step.sideLights };
+    if (step.arms) {
+      for (const side of ['L', 'R']) {
+        if (step.arms[side]) {
+          Object.assign(target.arms[side], step.arms[side]);
+          const clamped = LIB.clampArmPose(side, target.arms[side]);
+          target.arms[side] = { lift: clamped.lift, fold: clamped.fold, shrug: clamped.shrug };
+        }
+      }
+    }
+  }
+
+  function animateSequenceStep(previous, target, duration, easing) {
+    const stance = stanceData();
+    const headFrom = `rotate(${(stance.head.tilt + previous.head.tilt).toFixed(2)}deg) translate(${previous.head.x.toFixed(2)}px, ${(
+      stance.head.rise + previous.head.rise
+    ).toFixed(2)}px)`;
+    const headTo = `rotate(${(stance.head.tilt + target.head.tilt).toFixed(2)}deg) translate(${target.head.x.toFixed(2)}px, ${(
+      stance.head.rise + target.head.rise
+    ).toFixed(2)}px)`;
+    animate(head, [{ transform: headFrom }, { transform: headTo }], duration, easing);
+
+    const eyesFrom = `translate(${(stance.eyes.x + previous.eyes.x).toFixed(2)}px, ${(stance.eyes.y + previous.eyes.y).toFixed(2)}px)`;
+    const eyesTo = `translate(${(stance.eyes.x + target.eyes.x).toFixed(2)}px, ${(stance.eyes.y + target.eyes.y).toFixed(2)}px)`;
+    animate(eyes, [{ transform: eyesFrom }, { transform: eyesTo }], duration, easing);
+
+    const antennaFrom = `rotate(${(stance.antenna.tilt + previous.antenna.tilt).toFixed(2)}deg) scaleY(${(
+      stance.antenna.scaleY * previous.antenna.scaleY
+    ).toFixed(3)})`;
+    const antennaTo = `rotate(${(stance.antenna.tilt + target.antenna.tilt).toFixed(2)}deg) scaleY(${(
+      stance.antenna.scaleY * target.antenna.scaleY
+    ).toFixed(3)})`;
+    animate(antenna, [{ transform: antennaFrom }, { transform: antennaTo }], duration, easing);
+
+    animate(
+      neck,
+      [
+        { transform: `translateY(${previous.neck.y}px) rotate(${previous.neck.tilt}deg) scaleY(${previous.neck.scaleY})` },
+        { transform: `translateY(${target.neck.y}px) rotate(${target.neck.tilt}deg) scaleY(${target.neck.scaleY})` },
+      ],
+      duration,
+      easing
+    );
+
+    animate(
+      petSvg,
+      [
+        { transform: `translateY(${previous.body.y}px) scale(${previous.body.scaleX}, ${previous.body.scaleY})` },
+        { transform: `translateY(${target.body.y}px) scale(${target.body.scaleX}, ${target.body.scaleY})` },
+      ],
+      duration,
+      easing
+    );
+
+    if (eyeBars.length) {
+      animateAll(
+        eyeBars,
+        [
+          { transform: `scaleY(${previous.eyeBars.scaleY})` },
+          { transform: `scaleY(${target.eyeBars.scaleY})` },
+        ],
+        duration,
+        easing
+      );
+    }
+
+    for (const side of ['L', 'R']) {
+      const prevPose = LIB.clampPose(side, previous.arms[side]);
+      const nextPose = LIB.clampArmPose(side, target.arms[side]);
+      target.arms[side] = { lift: nextPose.lift, fold: nextPose.fold, shrug: nextPose.shrug };
+      const targetArm = side === 'L' ? armL : armR;
+      const targetForearm = side === 'L' ? forearmL : forearmR;
+      const targetRig = side === 'L' ? shoulderRigL : shoulderRigR;
+      animate(
+        targetArm,
+        [{ transform: armTransform(side, prevPose.lift) }, { transform: armTransform(side, nextPose.lift) }],
+        duration,
+        easing
+      );
+      animate(
+        targetForearm,
+        [{ transform: forearmTransform(side, prevPose.fold) }, { transform: forearmTransform(side, nextPose.fold) }],
+        duration,
+        easing
+      );
+      if (targetRig) {
+        animate(
+          targetRig,
+          [
+            { transform: `translateY(${(-prevPose.shrug).toFixed(2)}px)` },
+            { transform: `translateY(${(-nextPose.shrug).toFixed(2)}px)` },
+          ],
+          duration,
+          easing
+        );
+      }
+    }
+
+    if (target.sideLights) {
+      if (sideLightLeft) {
+        animate(sideLightLeft, [{ opacity: 1 }, { opacity: target.sideLights.left }], duration, easing);
+      }
+      if (sideLightRight) {
+        animate(sideLightRight, [{ opacity: 1 }, { opacity: target.sideLights.right }], duration, easing);
+      }
+    }
+  }
+
+  function playSequence(id, options = {}) {
+    const seq = LIB.SEQUENCES[id];
+    if (!seq) return false;
+    if (reduceMotion && !options.force) return false;
+    const token = beginAction(seq.duration, options.force);
+    if (!token) return false;
+
+    state.atom = null;
+    state.sequence = id;
+    if (state.armOverride) resetArmVarsToStance();
+    const previous = sequencePoseFromStance();
+    const target = sequencePoseFromStance();
+    if (options.params && options.params.mirror === -1) {
+      const swap = previous.arms.L;
+      previous.arms.L = previous.arms.R;
+      previous.arms.R = swap;
+      const swapT = target.arms.L;
+      target.arms.L = target.arms.R;
+      target.arms.R = swapT;
+    }
+    if (seq.mood) setMood(seq.mood, Math.max(500, seq.duration * 0.5));
+
+    for (const step of seq.steps) {
+      afterAction(token, step.at, () => {
+        if (step.mood) setMood(step.mood, (step.dur || 800) + 260);
+        if (step.core) {
+          const temp = LIB.coreTemp(step.core.temperature);
+          setVar('--stance-core-tint', temp.tint);
+        }
+        mergeSequencePose(target, step);
+        const stepDuration = step.dur || 800;
+        animateSequenceStep(
+          { ...previous, head: { ...previous.head }, eyes: { ...previous.eyes }, antenna: { ...previous.antenna }, body: { ...previous.body }, neck: { ...previous.neck }, eyeBars: { ...previous.eyeBars }, arms: { L: { ...previous.arms.L }, R: { ...previous.arms.R } }, sideLights: previous.sideLights },
+          target,
+          stepDuration,
+          step.easing || 'cubic-bezier(0.22, 0.8, 0.36, 1)'
+        );
+        // 冻结本步结束姿态，供下一步从当前值继续。
+        previous.head = { ...target.head };
+        previous.eyes = { ...target.eyes };
+        previous.antenna = { ...target.antenna };
+        previous.body = { ...target.body };
+        previous.neck = { ...target.neck };
+        previous.eyeBars = { ...target.eyeBars };
+        previous.arms = { L: { ...target.arms.L }, R: { ...target.arms.R } };
+        previous.sideLights = target.sideLights ? { ...target.sideLights } : null;
+      });
+    }
+
+    afterAction(token, seq.duration + 30, () => {
+      if (seq.endStance && LIB.STANCES[seq.endStance]) {
+        applyStance(seq.endStance, { keepMood: true });
+      }
+      state.sequence = null;
+      setMood(defaultMood());
+      state.busyUntil = 0;
+    });
+    return true;
+  }
+
+  // ------------------------------------------------------------- idle director
+
+  function clearIdleTimer() {
     window.clearTimeout(idleTimer);
     idleTimer = 0;
-    if (!moveIdle() || reduceMotion || tracking) return;
+  }
+
+  function scheduleDirector(delay = random(2800, 5400)) {
+    clearIdleTimer();
+    if (!moveIdle() || reduceMotion || state.tracking || !state.auto) return;
     idleTimer = window.setTimeout(() => {
       idleTimer = 0;
-      if (!moveIdle() || tracking) return;
-      if (clock() < busyUntil) {
-        queueIdle(random(700, 1300));
+      if (!moveIdle() || state.tracking || !state.auto) return;
+      if (clock() < state.busyUntil) {
+        scheduleDirector(random(600, 1200));
         return;
       }
-      const actions =
-        mode === 'dance'
-          ? [
-              'danceLeft',
-              'danceRight',
-              'danceSpin',
-              'tinyHop',
-              'proudPuff',
-              'doubleWave',
-              'lookAround',
-              'stretch',
-              'cheer',
-              'excitedShiver',
-            ]
-          : mode === 'hover'
-            ? [
-                'curiousPeek',
-                'listenTilt',
-                'surprisedLook',
-                'doubleWave',
-                'happyWave',
-                'doubleTake',
-                'ponder',
-                'shrug',
-                'quickNod',
-                'antennaFlick',
-              ]
-            : [
-                'lookAround',
-                'doubleTake',
-                'quickNod',
-                'doubleNod',
-                'thinkTap',
-                'leanLeft',
-                'leanRight',
-                'shrug',
-                'antennaFlick',
-                'antennaSweep',
-                'stretch',
-                'happyPulse',
-                'curiousPeek',
-                'ponder',
-                'winkFlash',
-                'excitedShiver',
-              ];
-      perform(choice(actions));
-      const wait = Math.max(2200, busyUntil - clock() + random(900, 2400));
-      queueIdle(wait);
+      const decision = director.choose({
+        stance: state.stance,
+        now: clock(),
+        allowSequences: state.mode === 'dance' || stanceData().group === 'listen',
+      });
+      if (decision.stance && LIB.STANCES[decision.stance]) {
+        applyStance(decision.stance);
+      }
+      if (decision.kind === 'breath') {
+        scheduleDirector(decision.restMs + random(400, 1200));
+        return;
+      }
+      const played =
+        decision.kind === 'sequence'
+          ? playSequence(decision.id, { params: decision.params })
+          : playAtom(decision.id, { params: decision.params });
+      if (!played) {
+        scheduleDirector(random(900, 1600));
+        return;
+      }
+      const wait = Math.max(1600, state.busyUntil - clock() + random(900, 2400));
+      scheduleDirector(wait);
     }, delay);
   }
 
-  function beginAction(duration) {
-    if (!moveIdle() || reduceMotion) return null;
-    if (clock() < busyUntil) return null;
+  // ------------------------------------------------------------- actions
+
+  function beginAction(duration, force = false) {
+    if (!force && (!moveIdle() || reduceMotion)) return null;
+    if (!force && clock() < state.busyUntil) return null;
     actionToken += 1;
     clearActionTimers();
-    busyUntil = clock() + duration;
+    state.busyUntil = clock() + duration;
     return actionToken;
   }
 
   function finishMood(token, mood = defaultMood(), delay = 0) {
     afterAction(token, delay, () => {
-      busyUntil = 0;
+      state.busyUntil = 0;
       setMood(mood);
     });
   }
 
   function perform(name) {
-    const duration = {
-      startup: 1250,
-      sleepyStretch: 1350,
-      doubleNod: 940,
-      thinkTap: 1500,
-      leanLeft: 1240,
-      leanRight: 1240,
-      lookAround: 1450,
-      quickNod: 780,
-      shrug: 1050,
-      antennaFlick: 900,
-      antennaSweep: 1040,
-      stretch: 1350,
-      happyPulse: 1250,
-      curiousPeek: 1200,
-      listenTilt: 1380,
-      surprisedLook: 1080,
-      happyWave: 1650,
-      doubleWave: 1780,
-      doubleTake: 1380,
-      ponder: 1450,
-      winkFlash: 760,
-      excitedShiver: 1180,
-      cheer: 1450,
-      tinyHop: 980,
-      proudPuff: 1460,
-      danceLeft: 1050,
-      danceRight: 1050,
-      danceSpin: 1300,
-    }[name];
-    const token = beginAction(duration || 900);
-    if (!token) return;
-
-    if (name === 'startup') {
-      setMood('surprised', 520);
-      animate(head, [
-        { transform: 'rotate(0deg) translate(0, 2px)' },
-        { transform: 'rotate(1deg) translate(0, -3px)', offset: 0.35 },
-        { transform: 'rotate(0deg) translate(0, 0)', offset: 0.72 },
-        { transform: 'rotate(0deg) translate(0, 0)' },
-      ], 720);
-      animate(antenna, [
-        { transform: 'rotate(0deg) scaleY(0.92)' },
-        { transform: 'rotate(-12deg) scaleY(1)', offset: 0.28 },
-        { transform: 'rotate(8deg)', offset: 0.58 },
-        { transform: 'rotate(0deg)' },
-      ], 760);
-      afterAction(token, 210, () => {
-        animate(armL, [
-          { transform: 'translateY(2px) rotate(0deg)' },
-          { transform: 'translateY(-1px) rotate(48deg)', offset: 0.48 },
-          { transform: 'translateY(1px) rotate(8deg)', offset: 0.82 },
-          { transform: 'translateY(0) rotate(0deg)' },
-        ], 920);
-        animate(armR, [
-          { transform: 'translateY(2px) rotate(0deg)' },
-          { transform: 'translateY(-1px) rotate(-48deg)', offset: 0.48 },
-          { transform: 'translateY(1px) rotate(-8deg)', offset: 0.82 },
-          { transform: 'translateY(0) rotate(0deg)' },
-        ], 920);
-      });
-      finishMood(token, defaultMood(), 1120);
-      return;
-    }
-
-    if (name === 'sleepyStretch') {
-      setMood('sleep', duration);
-      animate(head, [
-        { transform: 'rotate(-22.2deg) translate(-6.6px, 15.2px)' },
-        { transform: 'rotate(-23.8deg) translate(-7.5px, 16.8px)', offset: 0.44 },
-        { transform: 'rotate(-21.4deg) translate(-6px, 13.8px)', offset: 0.72 },
-        { transform: 'rotate(-23deg) translate(-7px, 16px)' },
-      ], 1100, 'ease-in-out');
-      animate(antenna, [
-        { transform: 'translateY(1px) rotate(-3deg) scaleY(0.9)' },
-        { transform: 'translateY(2px) rotate(-5deg) scaleY(0.88)', offset: 0.48 },
-        { transform: 'translateY(1px) rotate(-3deg) scaleY(0.9)' },
-      ], 1100, 'ease-in-out');
-      finishMood(token, 'sleep', duration - 40);
-      return;
-    }
-
-    if (name === 'doubleNod') {
-      setMood('happy', 760);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(2.5deg) translateY(4px)', offset: 0.2 },
-        { transform: 'rotate(-1deg) translateY(-2px)', offset: 0.4 },
-        { transform: 'rotate(2deg) translateY(3px)', offset: 0.6 },
-        { transform: 'rotate(-0.5deg) translateY(-1px)', offset: 0.78 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 850);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-8deg)', offset: 0.22 },
-        { transform: 'rotate(5deg)', offset: 0.42 },
-        { transform: 'rotate(-6deg)', offset: 0.64 },
-        { transform: 'rotate(0deg)' },
-      ], 850);
-      animateAll(eyeBars, [
-        { transform: 'scaleY(1)' },
-        { transform: 'scaleY(0.68) translateY(4px)', offset: 0.24 },
-        { transform: 'scaleY(0.86) translateY(2px)', offset: 0.56 },
-        { transform: 'scaleY(1) translateY(0)' },
-      ], 820);
-      finishMood(token, defaultMood(), 860);
-      return;
-    }
-
-    if (name === 'thinkTap') {
-      setMood('thinking', 1260);
-      animate(head, [
-        { transform: 'rotate(0deg) translate(0, 0)' },
-        { transform: 'rotate(7deg) translate(1px, 1px)', offset: 0.28 },
-        { transform: 'rotate(5.5deg) translate(1px, 2px)', offset: 0.72 },
-        { transform: 'rotate(0deg) translate(0, 0)' },
-      ], 1360, 'ease-in-out');
-      animate(eyes, [
-        { transform: 'translate(0, 0)' },
-        { transform: 'translate(1.2px, -1px)', offset: 0.3 },
-        { transform: 'translate(1.6px, -1px)', offset: 0.68 },
-        { transform: 'translate(0, 0)' },
-      ], 1360, 'ease-in-out');
-      animate(armR, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-34deg) translateY(-1px)', offset: 0.28 },
-        { transform: 'rotate(-25deg) translateY(-1px)', offset: 0.42 },
-        { transform: 'rotate(-35deg) translateY(-1px)', offset: 0.55 },
-        { transform: 'rotate(-27deg) translateY(-1px)', offset: 0.68 },
-        { transform: 'rotate(-33deg) translateY(-1px)', offset: 0.8 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1340);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(9deg)', offset: 0.3 },
-        { transform: 'rotate(6deg)', offset: 0.7 },
-        { transform: 'rotate(0deg)' },
-      ], 1280);
-      finishMood(token, defaultMood(), 1360);
-      return;
-    }
-
-    if (name === 'leanLeft' || name === 'leanRight') {
-      const direction = name === 'leanLeft' ? -1 : 1;
-      const mood = name === 'leanLeft' ? 'listen' : 'curious';
-      setMood(mood, 1080);
-      animate(head, [
-        { transform: 'rotate(0deg) translate(0, 0)' },
-        {
-          transform: `rotate(${direction * 8}deg) translate(${direction * 2}px, 2px)`,
-          offset: 0.34,
-        },
-        {
-          transform: `rotate(${direction * 7}deg) translate(${direction * 2}px, 2px)`,
-          offset: 0.7,
-        },
-        { transform: 'rotate(0deg) translate(0, 0)' },
-      ], 1120, 'ease-in-out');
-      animate(neck, [
-        { transform: 'translate(0, 0) rotate(0deg) scaleY(1)' },
-        { transform: `translate(${direction}px, 1px) rotate(${direction * 2}deg) scaleY(0.96)`, offset: 0.4 },
-        { transform: 'translate(0, 0) rotate(0deg) scaleY(1)' },
-      ], 1120, 'ease-in-out');
-      animate(direction < 0 ? armL : armR, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: `rotate(${direction * 10}deg) translateY(1px)`, offset: 0.4 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1040);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: `rotate(${direction * 12}deg)`, offset: 0.38 },
-        { transform: `rotate(${direction * 8}deg)`, offset: 0.7 },
-        { transform: 'rotate(0deg)' },
-      ], 1060);
-      finishMood(token, defaultMood(), 1120);
-      return;
-    }
-
-    if (name === 'lookAround') {
-      setMood('curious', 980);
-      animate(head, [
-        { transform: 'rotate(0deg) translate(0, 0)' },
-        { transform: 'rotate(-7deg) translate(-1px, 0)', offset: 0.25 },
-        { transform: 'rotate(-5deg) translate(-1px, 0)', offset: 0.48 },
-        { transform: 'rotate(7deg) translate(1px, 0)', offset: 0.72 },
-        { transform: 'rotate(0deg) translate(0, 0)' },
-      ], 1360);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(9deg)', offset: 0.27 },
-        { transform: 'rotate(-7deg)', offset: 0.72 },
-        { transform: 'rotate(0deg)' },
-      ], 1300);
-      finishMood(token, defaultMood(), 1160);
-      return;
-    }
-
-    if (name === 'quickNod') {
-      setMood('happy', 620);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(2deg) translateY(3px)', offset: 0.25 },
-        { transform: 'rotate(-1deg) translateY(-2px)', offset: 0.55 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 700);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-6deg)', offset: 0.35 },
-        { transform: 'rotate(3deg)', offset: 0.72 },
-        { transform: 'rotate(0deg)' },
-      ], 690);
-      finishMood(token, defaultMood(), 700);
-      return;
-    }
-
-    if (name === 'shrug') {
-      setMood('surprised', 760);
-      animate(armL, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(22deg) translateY(-2px)', offset: 0.34 },
-        { transform: 'rotate(17deg) translateY(-2px)', offset: 0.62 },
-        { transform: 'rotate(0deg)' },
-      ], 900);
-      animate(armR, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-22deg) translateY(-2px)', offset: 0.34 },
-        { transform: 'rotate(-17deg) translateY(-2px)', offset: 0.62 },
-        { transform: 'rotate(0deg)' },
-      ], 900);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-2deg) translateY(-1px)', offset: 0.4 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 900);
-      finishMood(token, defaultMood(), 900);
-      return;
-    }
-
-    if (name === 'antennaFlick') {
-      setMood('curious', 760);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(18deg)', offset: 0.16 },
-        { transform: 'rotate(-11deg)', offset: 0.34 },
-        { transform: 'rotate(7deg)', offset: 0.51 },
-        { transform: 'rotate(-4deg)', offset: 0.7 },
-        { transform: 'rotate(0deg)' },
-      ], 780, 'ease-out');
-      animate(head, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(2deg) translateY(-1px)', offset: 0.35 },
-        { transform: 'rotate(0deg)' },
-      ], 700);
-      finishMood(token, defaultMood(), 720);
-      return;
-    }
-
-    if (name === 'antennaSweep') {
-      setMood('happy', 920);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(20deg)', offset: 0.15 },
-        { transform: 'rotate(-16deg)', offset: 0.31 },
-        { transform: 'rotate(12deg)', offset: 0.47 },
-        { transform: 'rotate(-9deg)', offset: 0.63 },
-        { transform: 'rotate(5deg)', offset: 0.78 },
-        { transform: 'rotate(0deg)' },
-      ], 960, 'ease-in-out');
-      animate(head, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-2deg)', offset: 0.28 },
-        { transform: 'rotate(2deg)', offset: 0.6 },
-        { transform: 'rotate(0deg)' },
-      ], 900);
-      animateAll(eyeBars, [
-        { transform: 'scaleY(1)' },
-        { transform: 'scaleY(1.08)', offset: 0.24 },
-        { transform: 'scaleY(0.9)', offset: 0.62 },
-        { transform: 'scaleY(1)' },
-      ], 880);
-      finishMood(token, defaultMood(), 930);
-      return;
-    }
-
-    if (name === 'stretch') {
-      setMood('happy', 950);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(2deg) translateY(-3px)', offset: 0.4 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 950);
-      animate(neck, [
-        { transform: 'translateY(0) scaleY(1)' },
-        { transform: 'translateY(-2px) scaleY(1.03)', offset: 0.4 },
-        { transform: 'translateY(0) scaleY(1)' },
-      ], 950);
-      animate(armL, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(54deg) translateY(-1px)', offset: 0.42 },
-        { transform: 'rotate(46deg) translateY(-1px)', offset: 0.68 },
-        { transform: 'rotate(0deg)' },
-      ], 1120);
-      animate(armR, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-54deg) translateY(-1px)', offset: 0.42 },
-        { transform: 'rotate(-46deg) translateY(-1px)', offset: 0.68 },
-        { transform: 'rotate(0deg)' },
-      ], 1120);
-      finishMood(token, defaultMood(), 1120);
-      return;
-    }
-
-    if (name === 'happyPulse') {
-      setMood('happy', 1200);
-      animateAll(eyeBars, [
-        { transform: 'scaleY(1)' },
-        { transform: 'scaleY(0.68) translateY(4px)', offset: 0.32 },
-        { transform: 'scaleY(0.74) translateY(3px)', offset: 0.68 },
-        { transform: 'scaleY(1) translateY(0)' },
-      ], 920);
-      animate(armL, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(13deg)', offset: 0.38 },
-        { transform: 'rotate(0deg)' },
-      ], 850);
-      animate(armR, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-13deg)', offset: 0.38 },
-        { transform: 'rotate(0deg)' },
-      ], 850);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-7deg)', offset: 0.35 },
-        { transform: 'rotate(5deg)', offset: 0.6 },
-        { transform: 'rotate(0deg)' },
-      ], 920);
-      finishMood(token, defaultMood(), 950);
-      return;
-    }
-
-    if (name === 'curiousPeek') {
-      setMood('curious', 1080);
-      animate(head, [
-        { transform: 'rotate(0deg) translate(0, 0)' },
-        { transform: 'rotate(-8deg) translate(-1px, 2px)', offset: 0.38 },
-        { transform: 'rotate(-6deg) translate(-1px, 2px)', offset: 0.68 },
-        { transform: 'rotate(0deg) translate(0, 0)' },
-      ], 1080);
-      animateAll(eyeBars, [
-        { transform: 'scaleY(1)' },
-        { transform: 'scaleY(0.76) translateY(2px)', offset: 0.38 },
-        { transform: 'scaleY(1.06) translateY(-1px)', offset: 0.7 },
-        { transform: 'scaleY(1)' },
-      ], 1080);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(13deg)', offset: 0.28 },
-        { transform: 'rotate(10deg)', offset: 0.66 },
-        { transform: 'rotate(0deg)' },
-      ], 1040);
-      animate(eyes, [
-        { transform: 'translate(0, 0)' },
-        { transform: 'translate(-1.2px, 0.3px)', offset: 0.37 },
-        { transform: 'translate(1px, 0)', offset: 0.72 },
-        { transform: 'translate(0, 0)' },
-      ], 1080);
-      finishMood(token, defaultMood(), 1060);
-      return;
-    }
-
-    if (name === 'listenTilt') {
-      setMood('listen', 1200);
-      animate(head, [
-        { transform: 'rotate(0deg) translate(0, 0)' },
-        { transform: 'rotate(-9deg) translate(-2px, 2px)', offset: 0.28 },
-        { transform: 'rotate(-7deg) translate(-1px, 3px)', offset: 0.72 },
-        { transform: 'rotate(0deg) translate(0, 0)' },
-      ], 1280, 'ease-in-out');
-      animate(eyes, [
-        { transform: 'translate(0, 0)' },
-        { transform: 'translate(-1.4px, -0.5px)', offset: 0.3 },
-        { transform: 'translate(-1px, 0)', offset: 0.7 },
-        { transform: 'translate(0, 0)' },
-      ], 1260);
-      animate(armL, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(14deg) translateY(-1px)', offset: 0.35 },
-        { transform: 'rotate(8deg) translateY(0)', offset: 0.68 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1160);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(15deg)', offset: 0.3 },
-        { transform: 'rotate(10deg)', offset: 0.66 },
-        { transform: 'rotate(0deg)' },
-      ], 1200);
-      finishMood(token, defaultMood(), 1260);
-      return;
-    }
-
-    if (name === 'surprisedLook') {
-      setMood('surprised', 900);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(4deg) translateY(-4px)', offset: 0.2 },
-        { transform: 'rotate(1deg) translateY(-3px)', offset: 0.38 },
-        { transform: 'rotate(-3deg) translateY(-1px)', offset: 0.68 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 980, 'cubic-bezier(0.2, 0.9, 0.3, 1)');
-      animate(eyes, [
-        { transform: 'translate(0, 0)' },
-        { transform: 'translate(2.2px, -1px)', offset: 0.18 },
-        { transform: 'translate(-1.8px, 0)', offset: 0.56 },
-        { transform: 'translate(0, 0)' },
-      ], 980);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-20deg) scaleY(1.08)', offset: 0.2 },
-        { transform: 'rotate(14deg)', offset: 0.44 },
-        { transform: 'rotate(-6deg)', offset: 0.66 },
-        { transform: 'rotate(0deg)' },
-      ], 960);
-      animate(armL, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(19deg) translateY(-2px)', offset: 0.28 },
-        { transform: 'rotate(12deg) translateY(-1px)', offset: 0.6 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 880);
-      animate(armR, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-19deg) translateY(-2px)', offset: 0.28 },
-        { transform: 'rotate(-12deg) translateY(-1px)', offset: 0.6 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 880);
-      finishMood(token, defaultMood(), 960);
-      return;
-    }
-
-    if (name === 'happyWave') {
-      setMood('happy', 1360);
-      animate(head, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(4deg) translateY(-1px)', offset: 0.28 },
-        { transform: 'rotate(5deg) translateY(-1px)', offset: 0.72 },
-        { transform: 'rotate(0deg)' },
-      ], 1180);
-      animate(armR, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-58deg)', offset: 0.2 },
-        { transform: 'rotate(-35deg)', offset: 0.37 },
-        { transform: 'rotate(-59deg)', offset: 0.53 },
-        { transform: 'rotate(-35deg)', offset: 0.7 },
-        { transform: 'rotate(-54deg)', offset: 0.84 },
-        { transform: 'rotate(0deg)' },
-      ], 1380);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-9deg)', offset: 0.28 },
-        { transform: 'rotate(7deg)', offset: 0.5 },
-        { transform: 'rotate(-4deg)', offset: 0.72 },
-        { transform: 'rotate(0deg)' },
-      ], 1300);
-      animateAll(eyeBars, [
-        { transform: 'scaleY(1)' },
-        { transform: 'scaleY(0.72) translateY(3px)', offset: 0.24 },
-        { transform: 'scaleY(0.78) translateY(2px)', offset: 0.72 },
-        { transform: 'scaleY(1) translateY(0)' },
-      ], 1240);
-      finishMood(token, defaultMood(), 1350);
-      return;
-    }
-
-    if (name === 'doubleWave') {
-      setMood('happy', 1450);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-3deg) translateY(-2px)', offset: 0.25 },
-        { transform: 'rotate(3deg) translateY(-2px)', offset: 0.52 },
-        { transform: 'rotate(-2deg) translateY(-1px)', offset: 0.76 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1420);
-      animate(armL, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(62deg) translateY(-2px)', offset: 0.18 },
-        { transform: 'rotate(39deg) translateY(-1px)', offset: 0.34 },
-        { transform: 'rotate(65deg) translateY(-2px)', offset: 0.5 },
-        { transform: 'rotate(42deg) translateY(-1px)', offset: 0.66 },
-        { transform: 'rotate(60deg) translateY(-2px)', offset: 0.8 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1480);
-      animate(armR, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-62deg) translateY(-2px)', offset: 0.18 },
-        { transform: 'rotate(-39deg) translateY(-1px)', offset: 0.34 },
-        { transform: 'rotate(-65deg) translateY(-2px)', offset: 0.5 },
-        { transform: 'rotate(-42deg) translateY(-1px)', offset: 0.66 },
-        { transform: 'rotate(-60deg) translateY(-2px)', offset: 0.8 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1480);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-11deg)', offset: 0.26 },
-        { transform: 'rotate(9deg)', offset: 0.52 },
-        { transform: 'rotate(-5deg)', offset: 0.76 },
-        { transform: 'rotate(0deg)' },
-      ], 1400);
-      animateAll(eyeBars, [
-        { transform: 'scaleY(1)' },
-        { transform: 'scaleY(0.62) translateY(5px)', offset: 0.24 },
-        { transform: 'scaleY(0.72) translateY(3px)', offset: 0.7 },
-        { transform: 'scaleY(1) translateY(0)' },
-      ], 1320);
-      finishMood(token, defaultMood(), 1460);
-      return;
-    }
-
-    if (name === 'doubleTake') {
-      setMood('surprised', 620);
-      animate(head, [
-        { transform: 'rotate(0deg) translate(0, 0)' },
-        { transform: 'rotate(-6deg) translate(-1px, 0)', offset: 0.2 },
-        { transform: 'rotate(9deg) translate(1px, -1px)', offset: 0.44 },
-        { transform: 'rotate(7deg) translate(1px, 0)', offset: 0.62 },
-        { transform: 'rotate(0deg) translate(0, 0)' },
-      ], 1250, 'cubic-bezier(0.2, 0.75, 0.3, 1)');
-      animate(eyes, [
-        { transform: 'translate(0, 0)' },
-        { transform: 'translate(-2px, 0)', offset: 0.2 },
-        { transform: 'translate(2px, -1px)', offset: 0.44 },
-        { transform: 'translate(0, 0)' },
-      ], 1250);
-      animateAll(eyeBars, [
-        { transform: 'scaleY(1)' },
-        { transform: 'scaleY(1.18)', offset: 0.2 },
-        { transform: 'scaleY(1.2)', offset: 0.48 },
-        { transform: 'scaleY(1)' },
-      ], 1250, 'ease-out');
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-8deg)', offset: 0.28 },
-        { transform: 'rotate(11deg)', offset: 0.5 },
-        { transform: 'rotate(0deg)' },
-      ], 1180);
-      finishMood(token, defaultMood(), 1280);
-      return;
-    }
-
-    if (name === 'ponder') {
-      setMood('curious', 1260);
-      animate(head, [
-        { transform: 'rotate(0deg) translate(0, 0)' },
-        { transform: 'rotate(8deg) translate(1px, 1px)', offset: 0.3 },
-        { transform: 'rotate(7deg) translate(1px, 1px)', offset: 0.68 },
-        { transform: 'rotate(0deg) translate(0, 0)' },
-      ], 1320, 'ease-in-out');
-      animate(eyes, [
-        { transform: 'translate(0, 0)' },
-        { transform: 'translate(1.3px, -0.8px)', offset: 0.3 },
-        { transform: 'translate(-0.7px, -0.3px)', offset: 0.68 },
-        { transform: 'translate(0, 0)' },
-      ], 1320, 'ease-in-out');
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(7deg)', offset: 0.34 },
-        { transform: 'rotate(5deg)', offset: 0.7 },
-        { transform: 'rotate(0deg)' },
-      ], 1260);
-      finishMood(token, defaultMood(), 1320);
-      return;
-    }
-
-    if (name === 'winkFlash') {
-      setMood('wink', 680);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(3deg) translateY(-1px)', offset: 0.34 },
-        { transform: 'rotate(2deg) translateY(0)', offset: 0.72 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 700);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-10deg)', offset: 0.32 },
-        { transform: 'rotate(6deg)', offset: 0.62 },
-        { transform: 'rotate(0deg)' },
-      ], 720);
-      animate(armR, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-16deg) translateY(-1px)', offset: 0.34 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 680);
-      finishMood(token, defaultMood(), 720);
-      return;
-    }
-
-    if (name === 'excitedShiver') {
-      setMood('happy', 980);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-3deg) translateY(-2px)', offset: 0.16 },
-        { transform: 'rotate(3deg) translateY(-3px)', offset: 0.34 },
-        { transform: 'rotate(-2deg) translateY(-2px)', offset: 0.52 },
-        { transform: 'rotate(2deg) translateY(-3px)', offset: 0.7 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 900);
-      animate(armL, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(18deg)', offset: 0.3 },
-        { transform: 'rotate(7deg)', offset: 0.55 },
-        { transform: 'rotate(14deg)', offset: 0.74 },
-        { transform: 'rotate(0deg)' },
-      ], 900);
-      animate(armR, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-18deg)', offset: 0.3 },
-        { transform: 'rotate(-7deg)', offset: 0.55 },
-        { transform: 'rotate(-14deg)', offset: 0.74 },
-        { transform: 'rotate(0deg)' },
-      ], 900);
-      animateAll(eyeBars, [
-        { transform: 'scaleY(1)' },
-        { transform: 'scaleY(0.58) translateY(5px)', offset: 0.32 },
-        { transform: 'scaleY(0.72) translateY(3px)', offset: 0.62 },
-        { transform: 'scaleY(1) translateY(0)' },
-      ], 860, 'ease-out');
-      finishMood(token, defaultMood(), 940);
-      return;
-    }
-
-    if (name === 'cheer') {
-      setMood('happy', 1180);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-2deg) translateY(-4px)', offset: 0.34 },
-        { transform: 'rotate(-2deg) translateY(-3px)', offset: 0.68 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1040);
-      animate(armL, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(68deg) translateY(-2px)', offset: 0.35 },
-        { transform: 'rotate(58deg) translateY(-1px)', offset: 0.7 },
-        { transform: 'rotate(0deg)' },
-      ], 1120);
-      animate(armR, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-68deg) translateY(-2px)', offset: 0.35 },
-        { transform: 'rotate(-58deg) translateY(-1px)', offset: 0.7 },
-        { transform: 'rotate(0deg)' },
-      ], 1120);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-10deg)', offset: 0.3 },
-        { transform: 'rotate(8deg)', offset: 0.62 },
-        { transform: 'rotate(0deg)' },
-      ], 1080);
-      animateAll(eyeBars, [
-        { transform: 'scaleY(1)' },
-        { transform: 'scaleY(0.66) translateY(4px)', offset: 0.34 },
-        { transform: 'scaleY(0.72) translateY(3px)', offset: 0.7 },
-        { transform: 'scaleY(1) translateY(0)' },
-      ], 1020);
-      finishMood(token, defaultMood(), 1120);
-      return;
-    }
-
-    if (name === 'tinyHop') {
-      setMood('happy', 800);
-      animate(petSvg, [
-        { transform: 'translateY(0) scale(1)' },
-        { transform: 'translateY(1px) scale(1.025, 0.975)', offset: 0.18 },
-        { transform: 'translateY(-6px) scale(0.985, 1.018)', offset: 0.44 },
-        { transform: 'translateY(-1px) scale(1.01, 0.99)', offset: 0.7 },
-        { transform: 'translateY(0) scale(1)' },
-      ], 820, 'cubic-bezier(0.2, 0.85, 0.3, 1)');
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-2deg) translateY(2px)', offset: 0.18 },
-        { transform: 'rotate(2deg) translateY(-2px)', offset: 0.44 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 820);
-      animate(armL, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(28deg) translateY(-2px)', offset: 0.4 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 800);
-      animate(armR, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-28deg) translateY(-2px)', offset: 0.4 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 800);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(15deg)', offset: 0.24 },
-        { transform: 'rotate(-11deg)', offset: 0.54 },
-        { transform: 'rotate(0deg)' },
-      ], 820);
-      finishMood(token, 'focus', 850);
-      return;
-    }
-
-    if (name === 'proudPuff') {
-      setMood('proud', 1220);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-3deg) translateY(-3px)', offset: 0.3 },
-        { transform: 'rotate(-2deg) translateY(-3px)', offset: 0.72 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1280, 'cubic-bezier(0.2, 0.8, 0.3, 1)');
-      animate(neck, [
-        { transform: 'translateY(0) scaleY(1)' },
-        { transform: 'translateY(-2px) scaleY(1.05)', offset: 0.34 },
-        { transform: 'translateY(-1px) scaleY(1.03)', offset: 0.72 },
-        { transform: 'translateY(0) scaleY(1)' },
-      ], 1260);
-      animate(armL, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(35deg) translateY(-2px)', offset: 0.3 },
-        { transform: 'rotate(28deg) translateY(-1px)', offset: 0.7 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1180);
-      animate(armR, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-35deg) translateY(-2px)', offset: 0.3 },
-        { transform: 'rotate(-28deg) translateY(-1px)', offset: 0.7 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1180);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(13deg)', offset: 0.28 },
-        { transform: 'rotate(9deg)', offset: 0.7 },
-        { transform: 'rotate(0deg)' },
-      ], 1200);
-      finishMood(token, defaultMood(), 1260);
-      return;
-    }
-
-    if (name === 'danceLeft') {
-      setMood('happy', 760);
-      animate(armL, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(48deg) translateY(-1px)', offset: 0.3 },
-        { transform: 'rotate(24deg)', offset: 0.58 },
-        { transform: 'rotate(0deg)' },
-      ], 900);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-6deg) translateY(-1px)', offset: 0.3 },
-        { transform: 'rotate(2deg) translateY(0)', offset: 0.7 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 900);
-      finishMood(token, 'focus', 880);
-      return;
-    }
-
-    if (name === 'danceRight') {
-      setMood('happy', 760);
-      animate(armR, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-48deg) translateY(-1px)', offset: 0.3 },
-        { transform: 'rotate(-24deg)', offset: 0.58 },
-        { transform: 'rotate(0deg)' },
-      ], 900);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(6deg) translateY(-1px)', offset: 0.3 },
-        { transform: 'rotate(-2deg) translateY(0)', offset: 0.7 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 900);
-      finishMood(token, 'focus', 880);
-      return;
-    }
-
-    if (name === 'danceSpin') {
-      setMood('surprised', 520);
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: 'rotate(-9deg) translateY(-2px)', offset: 0.2 },
-        { transform: 'rotate(8deg) translateY(-1px)', offset: 0.44 },
-        { transform: 'rotate(-5deg)', offset: 0.67 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 1120, 'cubic-bezier(0.3, 0.1, 0.3, 1)');
-      animate(armL, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(52deg)', offset: 0.24 },
-        { transform: 'rotate(18deg)', offset: 0.52 },
-        { transform: 'rotate(44deg)', offset: 0.74 },
-        { transform: 'rotate(0deg)' },
-      ], 1120);
-      animate(armR, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(-52deg)', offset: 0.24 },
-        { transform: 'rotate(-18deg)', offset: 0.52 },
-        { transform: 'rotate(-44deg)', offset: 0.74 },
-        { transform: 'rotate(0deg)' },
-      ], 1120);
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: 'rotate(16deg)', offset: 0.22 },
-        { transform: 'rotate(-12deg)', offset: 0.5 },
-        { transform: 'rotate(7deg)', offset: 0.74 },
-        { transform: 'rotate(0deg)' },
-      ], 1080);
-      finishMood(token, 'focus', 1120);
-    }
+    return playAtom(name, { force: false });
   }
 
-  function pulseExpression(name, strength = 0.6) {
-    if (!eyeBars.length || paused || reduceMotion) return;
-    const magnitude = 0.68 + Math.min(1, strength) * 0.2;
-    animateAll(eyeBars, [
-      { transform: 'scaleY(1)' },
-      { transform: `scaleY(${magnitude.toFixed(2)})`, offset: 0.42 },
-      { transform: 'scaleY(1)' },
-    ], 220, 'ease-out');
-    if (strength > 0.55) {
-      animate(antenna, [
-        { transform: 'rotate(0deg)' },
-        { transform: `rotate(${(strength * 8).toFixed(1)}deg)`, offset: 0.42 },
-        { transform: 'rotate(0deg)' },
-      ], 310, 'ease-out');
-    }
-  }
+  // ------------------------------------------------------------- matrix rain
 
   const MATRIX_TRAIL_COLORS = ['#e2ffec', '#67ff9c', '#3de076', '#21b655', '#15843c', '#0e5b29'];
   const MATRIX_TRAIL_OPACITY = ['1', '0.92', '0.70', '0.48', '0.30', '0.18'];
@@ -1110,7 +759,7 @@
     matrixColumns.forEach((col, i) => {
       col.head = snapHeads[i % snapHeads.length];
       col.cells.forEach((cell, r) => {
-        cell.textContent = ((i * 3 + r * 5) % 2 === 0) ? '0' : '1';
+        cell.textContent = (i * 3 + r * 5) % 2 === 0 ? '0' : '1';
       });
       paintMatrixColumn(col, false);
     });
@@ -1123,138 +772,189 @@
 
   function startMatrix() {
     stopMatrix();
-    if (mode !== 'sleep' || paused || document.hidden) return;
+    if (state.mode !== 'sleep' || state.paused || document.hidden) return;
     stepMatrixRain(true);
     if (reduceMotion) return;
     // 仅在睡眠且窗口可见时驱动 8 列 01 二进制代码雨，不改 SVG transform 避免整层重排。
     matrixTimer = window.setInterval(() => {
-      if (mode !== 'sleep' || paused || document.hidden) return;
+      if (state.mode !== 'sleep' || state.paused || document.hidden) return;
       stepMatrixRain(false);
     }, 150);
   }
 
-  function setMode(nextMode) {
-    if (mode === nextMode && !snapLock) return;
-    mode = nextMode;
-    cancelActions();
-    window.clearTimeout(idleTimer);
-    idleTimer = 0;
-    setMood(defaultMood());
-    if (mode === 'sleep') {
-      stopMatrix();
-      startMatrix();
-    } else {
-      stopMatrix();
-      queueIdle(random(2400, 4300));
-    }
-  }
+  // ------------------------------------------------------------- public state transitions
 
   function sleep() {
-    snapLock = false;
-    tracking = false;
-    mode = 'sleep';
+    state.snapLock = false;
+    state.tracking = false;
+    state.mode = 'sleep';
     cancelActions();
-    window.clearTimeout(idleTimer);
-    idleTimer = 0;
+    clearIdleTimer();
     stopMatrix();
+    applyStance('deep_sleep', { force: true });
     setMood('sleep');
     startMatrix();
   }
 
   function wake() {
-    snapLock = false;
-    mode = 'awake';
+    state.snapLock = false;
+    state.mode = 'awake';
     cancelActions();
     stopMatrix();
+    applyStance('calm_float', { keepMood: true });
     setMood('surprised', 460);
-    perform('startup');
-    if (!tracking) queueIdle(random(3300, 5200));
+    playAtom('startup', { force: true });
+    if (!state.tracking) scheduleDirector(random(3300, 5200));
   }
 
   function play() {
-    snapLock = false;
-    mode = 'dance';
+    state.snapLock = false;
+    state.mode = 'dance';
     cancelActions();
     stopMatrix();
+    applyStance(stanceData().group === 'listen' ? state.stance : 'vibe_groove');
     setMood('focus');
-    if (!tracking) queueIdle(random(2500, 4100));
+    if (!state.tracking) scheduleDirector(random(2500, 4100));
   }
 
   function pause() {
-    snapLock = false;
-    mode = 'awake';
+    state.snapLock = false;
+    state.mode = 'awake';
     cancelActions();
     stopMatrix();
+    applyStance('calm_float', { keepMood: true });
     setMood('idle');
-    if (!tracking) queueIdle(random(3000, 5000));
+    if (!state.tracking) scheduleDirector(random(3000, 5000));
   }
 
   function hover() {
-    if (mode === 'sleep') return;
-    snapLock = false;
-    mode = 'hover';
+    if (state.mode === 'sleep') return;
+    state.snapLock = false;
+    state.mode = 'hover';
+    if (stanceData().group === 'idle') applyStance('curious_scan', { keepMood: true });
     setMood('curious', 2400);
-    if (clock() >= busyUntil) {
-      perform(choice(['curiousPeek', 'listenTilt', 'surprisedLook', 'doubleWave', 'quickNod', 'happyWave']));
+    if (clock() >= state.busyUntil) {
+      const decision = director.pickAction({ stance: state.stance, now: clock() });
+      if (decision.id) playAtom(decision.id, { params: decision.params });
     }
-    queueIdle(random(2200, 3900));
+    scheduleDirector(random(2200, 3900));
   }
 
   function leave() {
-    tracking = false;
-    if (mode === 'hover') {
-      mode = 'awake';
-      setMood('idle');
-      queueIdle(random(3000, 5000));
-    } else if (mode === 'dance') {
-      setMood('focus');
-      queueIdle(random(2200, 3900));
-    } else if (mode === 'awake') {
-      // track() 会清掉 idleTimer，若离开时正好停在 awake，需要重新排上空闲小动作，
-      // 否则会一直呆站到下次播放或入睡。
-      setMood('idle');
-      queueIdle(random(3000, 5000));
+    state.tracking = false;
+    if (state.mode === 'hover') {
+      state.mode = 'awake';
+      applyStance('calm_float');
+      scheduleDirector(random(3000, 5000));
+    } else if (state.mode === 'dance') {
+      setMood(defaultMood());
+      scheduleDirector(random(2200, 3900));
+    } else if (state.mode === 'awake') {
+      setMood(defaultMood());
+      scheduleDirector(random(3000, 5000));
     }
   }
 
   // Cursor resting on Lumi: hold a steady pose and let the renderer's
   // head-look variables do all the movement. No idle gestures, no sway.
   function track() {
-    if (mode === 'sleep') return;
-    tracking = true;
-    snapLock = false;
+    if (state.mode === 'sleep') return;
+    state.tracking = true;
+    state.snapLock = false;
     cancelActions();
-    window.clearTimeout(idleTimer);
-    idleTimer = 0;
+    clearIdleTimer();
     setMood('curious');
   }
 
   function interact() {
+    const now = clock();
+    if (now < state.overheatUntil) {
+      // 过热冷却期间继续戳只得到闹别扭反馈，不打断 overheat_poke 剧场。
+      setMood('sulky', 900);
+      return;
+    }
+    state.pokeTimes = state.pokeTimes.filter((at) => now - at < 3500);
+    state.pokeTimes.push(now);
+    if (state.pokeTimes.length >= 5) {
+      state.pokeTimes = [];
+      state.overheatUntil = now + 14000;
+      const played = playSequence('overheat_poke', { force: true });
+      if (played) {
+        state.mode = state.mode === 'sleep' ? 'awake' : state.mode;
+        return;
+      }
+    }
     if (!moveIdle()) {
       setMood('happy', 650);
       return;
     }
-    perform(
-      choice(
-        mode === 'dance'
-          ? ['danceSpin', 'tinyHop', 'proudPuff', 'doubleWave', 'happyPulse', 'quickNod']
-          : [
-              'winkFlash',
-              'doubleWave',
-              'proudPuff',
-              'surprisedLook',
-              'happyWave',
-              'quickNod',
-              'doubleNod',
-              'happyPulse',
-            ]
-      )
+    const decision = director.choose({
+      stance: state.stance,
+      now,
+      restChance: 0,
+      allowSequences: false,
+      sequenceChance: 0,
+    });
+    if (decision.stance && LIB.STANCES[decision.stance]) applyStance(decision.stance);
+    if (decision.id) playAtom(decision.id, { params: decision.params, force: true });
+    scheduleDirector(random(2600, 4300));
+  }
+
+  function beatArm(side, strength) {
+    const stance = stanceData();
+    const base = LIB.clampPose(side, stance.arms[side]);
+    const peak = LIB.clampArmPose(side, {
+      lift: base.lift + 70 + strength * 14,
+      fold: base.fold - 80,
+      shrug: base.shrug + 2,
+    });
+    const settle = LIB.clampArmPose(side, {
+      lift: base.lift + 52,
+      fold: base.fold - 62,
+      shrug: base.shrug + 1,
+    });
+    const targetArm = side === 'L' ? armL : armR;
+    const targetForearm = side === 'L' ? forearmL : forearmR;
+    const targetRig = side === 'L' ? shoulderRigL : shoulderRigR;
+    animate(
+      targetArm,
+      [
+        { transform: armTransform(side, base.lift) },
+        { transform: armTransform(side, peak.lift), offset: 0.34 },
+        { transform: armTransform(side, settle.lift), offset: 0.62 },
+        { transform: armTransform(side, base.lift) },
+      ],
+      380,
+      'cubic-bezier(0.2, 0.9, 0.25, 1)'
     );
-    queueIdle(random(2600, 4300));
+    animate(
+      targetForearm,
+      [
+        { transform: forearmTransform(side, base.fold) },
+        { transform: forearmTransform(side, peak.fold), offset: 0.34 },
+        { transform: forearmTransform(side, settle.fold), offset: 0.62 },
+        { transform: forearmTransform(side, base.fold) },
+      ],
+      380,
+      'cubic-bezier(0.2, 0.9, 0.25, 1)'
+    );
+    if (targetRig) {
+      animate(
+        targetRig,
+        [
+          { transform: `translateY(${-base.shrug}px)` },
+          { transform: `translateY(${-peak.shrug}px)`, offset: 0.34 },
+          { transform: `translateY(${-settle.shrug}px)`, offset: 0.62 },
+          { transform: `translateY(${-base.shrug}px)` },
+        ],
+        380,
+        'cubic-bezier(0.2, 0.9, 0.25, 1)'
+      );
+    }
   }
 
   function beat(strength = 0.6) {
-    if (mode !== 'dance' || paused || document.hidden) return;
+    if (state.mode !== 'dance' || state.paused || document.hidden) return;
     beatCount += 1;
     pulseExpression('focus', strength);
     if (beatCount % 8 === 0) {
@@ -1262,95 +962,216 @@
     }
     if (strength > 0.5 && clock() - lastRaiseAt > 340 && !reduceMotion) {
       lastRaiseAt = clock();
-      const side = lastRaiseSide === 0 ? 1 : 0;
+      const side = lastRaiseSide === 'L' ? 'R' : 'L';
       lastRaiseSide = side;
-      const arm = side === 0 ? armL : armR;
-      const forearm = side === 0 ? forearmL : forearmR;
-      const lift = 54 + strength * 16;
-
-      if (arm) {
-        animate(arm, [
-          { transform: 'rotate(0deg) translateY(0)' },
-          {
-            transform: `rotate(${side === 0 ? lift : -lift}deg) translateY(-3px)`,
-            offset: 0.34,
-          },
-          {
-            transform: `rotate(${side === 0 ? lift - 6 : -(lift - 6)}deg) translateY(-1px)`,
-            offset: 0.62,
-          },
-          { transform: 'rotate(0deg) translateY(0)' },
-        ], 380, 'cubic-bezier(0.2, 0.9, 0.25, 1)');
-      }
-
-      if (forearm) {
-        animate(forearm, [
-          { transform: 'rotate(0deg)' },
-          { transform: `rotate(${side === 0 ? -46 : 46}deg)`, offset: 0.34 },
-          { transform: `rotate(${side === 0 ? -38 : 38}deg)`, offset: 0.62 },
-          { transform: 'rotate(0deg)' },
-        ], 380, 'cubic-bezier(0.2, 0.9, 0.25, 1)');
-      }
-
-      animate(petSvg, [
-        { transform: 'translateY(0) scale(1)' },
-        { transform: 'translateY(2px) scale(1.02, 0.98)', offset: 0.2 },
-        { transform: `translateY(-${8 + strength * 5}px) scale(0.99, 1.01)`, offset: 0.42 },
-        { transform: 'translateY(0) scale(1)' },
-      ], 360, 'cubic-bezier(0.2, 0.85, 0.3, 1)');
+      beatArm(side, strength);
+      animate(
+        petSvg,
+        [
+          { transform: 'translateY(0) scale(1)' },
+          { transform: 'translateY(2px) scale(1.02, 0.98)', offset: 0.2 },
+          { transform: `translateY(-${8 + strength * 5}px) scale(0.99, 1.01)`, offset: 0.42 },
+          { transform: 'translateY(0) scale(1)' },
+        ],
+        360,
+        'cubic-bezier(0.2, 0.85, 0.3, 1)'
+      );
       setMood(choice(['happy', 'proud']), 320);
     }
-    if (!tracking && clock() - lastBeatAccentAt > 1800 && strength > 0.58) {
+    if (!state.tracking && clock() - lastBeatAccentAt > 1800 && strength > 0.58) {
       lastBeatAccentAt = clock();
-      animate(head, [
-        { transform: 'rotate(0deg) translateY(0)' },
-        { transform: `rotate(${strength > 0.8 ? -4 : 3}deg) translateY(${strength > 0.8 ? 2 : -1}px)`, offset: 0.34 },
-        { transform: 'rotate(0deg) translateY(0)' },
-      ], 440, 'ease-out');
+      const stance = stanceData();
+      animate(
+        head,
+        [
+          { transform: `rotate(${stance.head.tilt}deg) translateY(${stance.head.rise}px)` },
+          {
+            transform: `rotate(${stance.head.tilt + (strength > 0.8 ? -4 : 3)}deg) translateY(${
+              stance.head.rise + (strength > 0.8 ? 2 : -1)
+            }px)`,
+            offset: 0.34,
+          },
+          { transform: `rotate(${stance.head.tilt}deg) translateY(${stance.head.rise}px)` },
+        ],
+        440,
+        'ease-out'
+      );
+    }
+  }
+
+  function pulseExpression(name, strength = 0.6) {
+    if (!eyeBars.length || state.paused || reduceMotion) return;
+    const magnitude = 0.68 + Math.min(1, strength) * 0.2;
+    animateAll(
+      eyeBars,
+      [{ transform: 'scaleY(1)' }, { transform: `scaleY(${magnitude.toFixed(2)})`, offset: 0.42 }, { transform: 'scaleY(1)' }],
+      220,
+      'ease-out'
+    );
+    if (strength > 0.55) {
+      const stance = stanceData();
+      animate(
+        antenna,
+        [
+          { transform: `rotate(${stance.antenna.tilt}deg)` },
+          { transform: `rotate(${(stance.antenna.tilt + strength * 8).toFixed(1)}deg)`, offset: 0.42 },
+          { transform: `rotate(${stance.antenna.tilt}deg)` },
+        ],
+        310,
+        'ease-out'
+      );
     }
   }
 
   function pauseAll() {
-    paused = true;
+    state.paused = true;
+    body.classList.add('motion-paused');
     cancelActions();
+    clearIdleTimer();
     stopMatrix();
-    window.clearTimeout(idleTimer);
-    idleTimer = 0;
     window.clearTimeout(moodTimer);
   }
 
   function resume() {
-    paused = false;
+    state.paused = false;
+    body.classList.remove('motion-paused');
     setMood(defaultMood());
-    if (mode === 'sleep') startMatrix();
-    if (moveIdle()) queueIdle(random(700, 1500));
+    if (state.mode === 'sleep') startMatrix();
+    if (moveIdle()) scheduleDirector(random(700, 1500));
   }
 
   function snapshot(name) {
-    snapLock = true;
+    state.snapLock = true;
+    state.auto = false;
     cancelActions();
-    window.clearTimeout(idleTimer);
-    idleTimer = 0;
+    clearIdleTimer();
     stopMatrix();
     if (name === 'sleep') {
-      mode = 'sleep';
+      state.mode = 'sleep';
+      applyStance('deep_sleep', { force: true, keepMood: true });
       setMood('sleep');
       refreshMatrix();
     } else if (name === 'dance') {
-      mode = 'dance';
+      state.mode = 'dance';
+      applyStance('vibe_hype', { force: true, keepMood: true });
       setMood('focus');
     } else {
-      mode = name === 'wake' ? 'hover' : mode;
+      state.mode = name === 'wake' ? 'hover' : state.mode;
+      applyStance('calm_float', { force: true, keepMood: true });
       setMood(name === 'wake' ? 'curious' : defaultMood());
     }
   }
 
+  // ------------------------------------------------------------- public API
+
+  function setStance(id, options = {}) {
+    if (!LIB.STANCES[id]) return null;
+    if (options.force) {
+      cancelActions();
+      if (state.mode === 'sleep' && id !== 'deep_sleep') state.mode = 'awake';
+    }
+    if (state.mode === 'sleep' && !options.force) return null;
+    return applyStance(id);
+  }
+
+  function setArmTestPose(pose) {
+    if (!pose) return null;
+    const preset = typeof pose === 'string' ? LIB.ARM_PRESETS[pose] : pose;
+    if (!preset) return null;
+    cancelActions();
+    const current = currentArmPose();
+    const request = {
+      L: { ...current.L },
+      R: { ...current.R },
+    };
+    for (const side of ['L', 'R']) {
+      if (preset[side]) Object.assign(request[side], preset[side]);
+    }
+    return applyArmPose(request);
+  }
+
+  function setDirectorAuto(value) {
+    state.auto = !!value;
+    director.setAuto(state.auto);
+    if (state.auto) scheduleDirector(random(1200, 2400));
+    else clearIdleTimer();
+    return state.auto;
+  }
+
+  function listCatalog() {
+    return {
+      version: LIB.VERSION,
+      stances: LIB.STANCE_IDS.map((id) => ({
+        id,
+        label: LIB.STANCES[id].label,
+        group: LIB.STANCES[id].group,
+        mood: LIB.STANCES[id].mood,
+      })),
+      moods: LIB.MOODS.map((id) => ({ id, label: LIB.MOOD_LABELS[id] || id })),
+      tracks: Object.keys(LIB.TRACKS).map((id) => ({
+        id,
+        label: LIB.TRACKS[id].label,
+        channels: LIB.TRACKS[id].channels,
+      })),
+      sequences: LIB.SEQUENCE_IDS.map((id) => ({
+        id,
+        label: LIB.SEQUENCES[id].label,
+        duration: LIB.SEQUENCES[id].duration,
+      })),
+      atoms: LIB.ATOM_IDS.map((id) => ({
+        id,
+        label: LIB.ATOMS[id].label,
+        duration: LIB.ATOMS[id].duration,
+      })),
+      atomLabels: LIB.ATOM_LABELS.slice(),
+      armLimits: LIB.ARM_LIMITS,
+      armPresets: Object.keys(LIB.ARM_PRESETS).map((id) => ({
+        id,
+        label: LIB.ARM_PRESETS[id].label,
+        L: { ...LIB.ARM_PRESETS[id].L },
+        R: { ...LIB.ARM_PRESETS[id].R },
+      })),
+    };
+  }
+
+  function getDebugState() {
+    const computedL = readComputedArmPose('L');
+    const computedR = readComputedArmPose('R');
+    const armPose =
+      computedL && computedR
+        ? { L: { ...computedL }, R: { ...computedR } }
+        : currentArmPose();
+    return {
+      preview: isPreview,
+      stance: state.stance,
+      stanceLabel: stanceData().label,
+      mood: state.mood,
+      mode: state.mode,
+      atom: state.atom,
+      sequence: state.sequence,
+      busy: clock() < state.busyUntil,
+      auto: state.auto,
+      paused: state.paused,
+      tracking: state.tracking,
+      armPose,
+      armLimits: LIB.ARM_LIMITS,
+      history: director.getHistory(5),
+      directorStance: director.getState().stance,
+    };
+  }
+
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) pauseAll();
-    else resume();
+    if (document.hidden) {
+      body.classList.add('motion-hidden');
+      pauseAll();
+    } else {
+      body.classList.remove('motion-hidden');
+      resume();
+    }
   });
 
   window.lumiMotion = {
+    // legacy API
     sleep,
     wake,
     play,
@@ -1363,8 +1184,17 @@
     pauseAll,
     resume,
     snapshot,
+    // v1 API
+    setStance,
+    playSequence,
+    playAtom,
+    setArmTestPose,
+    setDirectorAuto,
+    getDebugState,
+    listCatalog,
   };
 
+  applyStance('calm_float', { keepMood: true });
   setMood('sleep');
   startMatrix();
 })();
