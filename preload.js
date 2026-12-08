@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('lumi', {
   onState: on('player:state'),
   onBeat: on('player:beat'),
   onCursor: on('cursor:pos'),
+  onDizzy: on('pet:dizzy'),
 
   // ---- 系统常驻能力（Phase 4）：全局快捷键 / 托盘 / 自启 / 通知 ----
   getSystemStatus: () => ipcRenderer.invoke('system:get-status'),

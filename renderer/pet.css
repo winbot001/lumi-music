@@ -337,6 +337,310 @@ body.sleeping .matrix-caret {
   animation: matrix-caret 1.2s steps(1, end) infinite;
 }
 
+/* --------------------------------------------------------------- visor mini display
+   面罩微屏：5 套轻量图层（eq / wave / radar / ring / glyph）。
+   只用 transform / opacity，不用 feGaussianBlur 或 drop-shadow 滤镜动画；
+   非激活模式 display:none，睡眠 / 隐藏 / 暂停 / 减少动效时整层停摆。 */
+
+.visor-display {
+  pointer-events: none;
+}
+
+.visor-display .visor-mode {
+  display: none;
+}
+
+.visor-display[data-mode="eq"] .visor-eq,
+.visor-display[data-mode="wave"] .visor-wave,
+.visor-display[data-mode="radar"] .visor-radar,
+.visor-display[data-mode="ring"] .visor-ring,
+.visor-display[data-mode="glyph"] .visor-glyph {
+  display: inline;
+}
+
+body.sleeping .visor-display,
+body.motion-hidden .visor-display,
+body.motion-paused .visor-display {
+  display: none !important;
+}
+
+/* eq：面罩下沿 5 根迷你均衡器柱（y=131..141，完全避开眼条 91..127 与白色高光） */
+.visor-eq-bar {
+  fill: #7df7f8;
+  fill-opacity: 0.9;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  transform: scaleY(var(--eq-k, 0.4));
+  transition: transform 130ms cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+
+/* wave：说话时的声波律动条，靠负延迟做出错峰起伏 */
+.visor-wave-bar {
+  fill: #8ffbff;
+  fill-opacity: 0.74;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: visor-wave-bounce 1.04s ease-in-out infinite;
+}
+
+.visor-wave-bar:nth-child(2) {
+  animation-delay: -0.11s;
+  animation-duration: 0.94s;
+}
+
+.visor-wave-bar:nth-child(3) {
+  animation-delay: -0.24s;
+  animation-duration: 1.12s;
+}
+
+.visor-wave-bar:nth-child(4) {
+  animation-delay: -0.36s;
+}
+
+.visor-wave-bar:nth-child(5) {
+  animation-delay: -0.48s;
+  animation-duration: 0.88s;
+}
+
+.visor-wave-bar:nth-child(6) {
+  animation-delay: -0.6s;
+}
+
+.visor-wave-bar:nth-child(7) {
+  animation-delay: -0.72s;
+  animation-duration: 1.08s;
+}
+
+.visor-wave-bar:nth-child(8) {
+  animation-delay: -0.84s;
+}
+
+.visor-wave-bar:nth-child(9) {
+  animation-delay: -0.96s;
+  animation-duration: 0.9s;
+}
+
+.visor-wave-bar:nth-child(10) {
+  animation-delay: -1.08s;
+}
+
+.visor-wave-bar:nth-child(11) {
+  animation-delay: -1.2s;
+  animation-duration: 1.14s;
+}
+
+.visor-wave-bar:nth-child(12) {
+  animation-delay: -1.32s;
+}
+
+/* radar：柔和扫描线（r=31 的弧段绕行，整圈都在眼条外沿），
+   只在 curious_scan / signal_hunt 剧场点亮 */
+.visor-radar-ring {
+  fill: none;
+  stroke: #87ffad;
+  stroke-width: 1;
+  stroke-opacity: 0.15;
+}
+
+.visor-radar-sweep {
+  fill: none;
+  stroke: #9bffd0;
+  stroke-width: 2.4;
+  stroke-opacity: 0.62;
+  stroke-linecap: round;
+  stroke-dasharray: 18 183;
+  transform-box: view-box;
+  transform-origin: 140px 109px;
+  animation: visor-radar-spin 2.8s linear infinite;
+}
+
+.visor-radar-blip {
+  fill: #d6ffe6;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: visor-blip 2.8s ease-in-out infinite;
+}
+
+/* ring：专注 / 核心充能细环，按住胸口核心时渐亮 */
+.visor-charge-ring {
+  fill: none;
+  stroke: #8ffbff;
+  stroke-width: 1.4;
+  stroke-opacity: 0.26;
+  stroke-dasharray: 3 7;
+  transform-box: view-box;
+  transform-origin: 140px 109px;
+  animation: visor-ring-spin 7s linear infinite;
+  transition: stroke-opacity 0.35s ease, stroke-width 0.35s ease;
+}
+
+.visor-corner-bracket {
+  fill: none;
+  stroke: #8ffbff;
+  stroke-width: 1.6;
+  stroke-opacity: 0.32;
+  stroke-linecap: round;
+  transition: stroke-opacity 0.35s ease;
+}
+
+body.core-charging .visor-charge-ring {
+  stroke-opacity: 0.95;
+  stroke-width: 2;
+  animation-duration: 2.2s;
+}
+
+body.core-charging .visor-corner-bracket {
+  animation: visor-bracket-pulse 1.1s ease-in-out infinite;
+}
+
+body.core-charging .core-ring {
+  stroke-opacity: 1;
+}
+
+/* glyph：情绪符号叠加层（星 / 晕眩环 / 困意弯月） */
+.visor-glyph .glyph-star {
+  fill: #fff6cf;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: opacity 0.3s ease;
+}
+
+.visor-glyph .glyph-star-right {
+  fill: #c8fbff;
+}
+
+.visor-glyph .glyph-dizzy {
+  fill: none;
+  stroke: #ffd27a;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: opacity 0.3s ease;
+}
+
+.visor-glyph .glyph-dizzy-dot {
+  fill: #ffe6b0;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.visor-glyph .glyph-moon {
+  fill: #e8dcff;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: opacity 0.3s ease;
+}
+
+.visor-glyph .glyph-drowse-dot {
+  fill: #e8dcff;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+body.mood-starry .visor-glyph .glyph-star {
+  opacity: 1;
+  animation: visor-glyph-twinkle 1.9s ease-in-out infinite;
+}
+
+body.mood-starry .visor-glyph .glyph-star-right {
+  animation-delay: -0.95s;
+}
+
+body.mood-dizzy .visor-glyph .glyph-dizzy {
+  opacity: 0.92;
+  animation: visor-dizzy-spin 1.5s linear infinite;
+}
+
+body.mood-dizzy .visor-glyph .glyph-dizzy-dot {
+  opacity: 0.9;
+  animation: visor-glyph-twinkle 0.9s ease-in-out infinite;
+}
+
+body.mood-drowsy .visor-glyph .glyph-moon {
+  opacity: 0.85;
+  animation: visor-moon-drift 3.4s ease-in-out infinite;
+}
+
+body.mood-drowsy .visor-glyph .glyph-drowse-dot {
+  opacity: 0.7;
+  animation: visor-glyph-twinkle 2.4s ease-in-out infinite;
+}
+
+@keyframes visor-wave-bounce {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(2.2);
+  }
+}
+
+@keyframes visor-radar-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes visor-ring-spin {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes visor-bracket-pulse {
+  0%,
+  100% {
+    stroke-opacity: 0.28;
+  }
+  50% {
+    stroke-opacity: 0.95;
+  }
+}
+
+@keyframes visor-blip {
+  0%,
+  70%,
+  100% {
+    opacity: 0.16;
+  }
+  12% {
+    opacity: 0.95;
+  }
+}
+
+@keyframes visor-glyph-twinkle {
+  0%,
+  100% {
+    transform: scale(0.82) rotate(-6deg);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.12) rotate(8deg);
+    opacity: 1;
+  }
+}
+
+@keyframes visor-dizzy-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes visor-moon-drift {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(-1.6px, -1.2px);
+  }
+}
+
 .expression-lights {
   opacity: 0;
   transition: opacity 0.26s ease;
@@ -1476,9 +1780,45 @@ body.tracking #headLook {
   .matrix-rain-column,
   .particle,
   .pet-shadow,
-  .hud {
+  .hud,
+  .visor-display,
+  .visor-display * {
     animation: none !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* --------------------------------------------------------------- speaking core
+   Phase 3 台词系统调用 setSpeaking(true) 时，胸口核心轻微律动；
+   dancing 状态下保留原有 core-pulse，不互相覆盖。 */
+
+body.speaking:not(.dancing) .core-light,
+body.speaking:not(.dancing) .core-halo {
+  animation: core-speak-pulse 0.72s ease-in-out infinite;
+}
+
+body.speaking .core-tint,
+body.speaking .base-tint {
+  animation: core-speak-glow 0.72s ease-in-out infinite;
+}
+
+@keyframes core-speak-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+@keyframes core-speak-glow {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  50% {
+    opacity: 0.34;
   }
 }
 

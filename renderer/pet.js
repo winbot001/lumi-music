@@ -33,6 +33,17 @@
   const CX = 44;
   const CY = 87;
 
+  // Phase 2 部件热区：几何全部收敛在 pet-hit-zones.js 里，可单测。
+  const ZONES = window.LumiPetHitZones || null;
+
+  // 长按 / 凝视 / 部位反馈的输入阈值
+  const LONG_PRESS_MS = 550;
+  const LONG_PRESS_MAX_MOVE = 5;
+  const STARE_HOLD_MS = 5000;
+  const STARE_MOVE_EPS = 0.35;
+  const STARE_COOLDOWN_MS = 45000;
+  const PART_REACT_COOLDOWN_MS = 900;
+
   // Hysteresis for waking / falling asleep again
   const NEAR = 56;
   const FAR = 71;
@@ -62,6 +73,16 @@
     // can run before the first real cursor sample arrives.
     cursorLocal: { x: CX, y: CY - 400 },
     lastBeatAt: 0,
+    hoverPart: null,
+    coreHolding: false,
+    petStrokeX: CX,
+    longPressed: false,
+    lastLongpressEndAt: 0,
+    stareSince: 0,
+    stareLastX: CX,
+    stareLastY: CY,
+    stareCooldownUntil: 0,
+    partReactAt: {},
   };
 
   let interactive = false;
@@ -72,6 +93,7 @@
   let press = null;
   let suppressClick = false;
   let clickTimer = 0;
+  let longPressTimer = 0;
   let lastClickToggle = null;
   let lastParticleAt = 0;
   let hintTimer = 0;
@@ -131,11 +153,54 @@
     }
   }
 
+  // Phase 3 台词系统直接订阅：window.addEventListener('lumi:pet-event', ...)
+  function broadcastPetEvent(detail) {
+    try {
+      window.dispatchEvent(
+        new CustomEvent('lumi:pet-event', {
+          detail: { at: now(), ...detail },
+        })
+      );
+    } catch {
+      /* CustomEvent unavailable: 表现层永远不能影响控制逻辑 */
+    }
+  }
+
+  function localFromClient(clientX, clientY) {
+    const bounds = scene.getBoundingClientRect();
+    return {
+      x: (clientX - bounds.left) / SCENE_SCALE,
+      y: (clientY - bounds.top) / SCENE_SCALE,
+    };
+  }
+
+  function hitPart(point) {
+    if (!ZONES) return null;
+    try {
+      return ZONES.hitPart(point);
+    } catch {
+      return null;
+    }
+  }
+
+  function hitPartDetail(point) {
+    if (!ZONES) return { part: null, side: null };
+    try {
+      return ZONES.hitPartDetail(point);
+    } catch {
+      return { part: null, side: null };
+    }
+  }
+
   // The window must stay click-through for the desktop; only the robot body
   // captures pointer events while the lightweight status bubble stays pass-through.
   function applyHitTest() {
     const p = state.cursorLocal;
-    const overBody = insideBody(p) || insideBody({ x: p.x, y: p.y + 9 });
+    const overBody =
+      insideBody(p) ||
+      insideBody({ x: p.x, y: p.y + 9 }) ||
+      !!hitPart(p) ||
+      !!hitPart({ x: p.x, y: p.y + 9 });
     const overPanel = isPreview && pointInDebugPanel(state.cursorWindow);
     wantInteractive = state.dragging || overBody || overPanel;
     setInteractive(wantInteractive);
@@ -240,6 +305,13 @@
 
   // ------------------------------------------------------------- face / pose
 
+  // 轻量 saccade：把"匀速伺服贴光标"换成"阶跃微跳 + 停顿"。
+  // 大位移（快速划过）仍然即时跟手；只有细小位移才做跳视，回到落点后停住。
+  const gaze = { x: 0, y: 0, holdUntil: 0 };
+  const GAZE_JUMP_MIN = 0.12;
+  const GAZE_JUMP_MAX = 0.55;
+  const GAZE_SNAP = 0.6;
+
   function updateEyes(x, y) {
     // 指针的轻微抖动不要放大成头部晃动：中心留一小块死区。
     const rawDx = clamp((x - CX) / 30, -1, 1);
@@ -256,16 +328,39 @@
     // instead of doing its own idle nodding.
     setClass('tracking', locked && state.awake);
 
-    document.documentElement.style.setProperty('--eye-x', (dx * 5.2 * focus).toFixed(2) + 'px');
-    document.documentElement.style.setProperty('--eye-y', (dy * 2.6 * focus).toFixed(2) + 'px');
-    document.documentElement.style.setProperty('--lean', (dx * -1.2 * focus).toFixed(2) + 'deg');
-    document.documentElement.style.setProperty('--head-tilt', (dx * 1.6 * focus).toFixed(2) + 'deg');
-    document.documentElement.style.setProperty('--look-turn', (dx * (locked ? 15 : 11) * focus).toFixed(2) + 'deg');
-    document.documentElement.style.setProperty('--antenna-tilt', (dx * -3.2 * focus).toFixed(2) + 'deg');
-    document.documentElement.style.setProperty(
-      '--head-rise',
-      (clamp(dy, 0, 1) * 1.4 * focus).toFixed(2) + 'px'
-    );
+    const targetX = dx * focus;
+    const targetY = dy * focus;
+    const at = now();
+    const gapX = targetX - gaze.x;
+    const gapY = targetY - gaze.y;
+    const gap = Math.hypot(gapX, gapY);
+
+    if (!responsive) {
+      gaze.x = targetX;
+      gaze.y = targetY;
+      gaze.holdUntil = 0;
+    } else if (gap >= GAZE_SNAP) {
+      // 快速划过：跟手优先，一次贴到目标，再停顿一拍。
+      gaze.x = targetX;
+      gaze.y = targetY;
+      gaze.holdUntil = at + 90 + Math.random() * 130;
+    } else if (at >= gaze.holdUntil && gap > GAZE_JUMP_MIN * 0.5) {
+      // 细小位移：一阶小跳，落点后保持不动，形成 saccade 的停顿感。
+      const step = Math.min(GAZE_JUMP_MAX, Math.max(GAZE_JUMP_MIN, gap * 0.85));
+      gaze.x += (gapX / gap) * step;
+      gaze.y += (gapY / gap) * step;
+      gaze.holdUntil = at + 140 + Math.random() * 300 / Math.max(0.4, focus + 0.25);
+    }
+
+    const gx = gaze.x;
+    const gy = gaze.y;
+    document.documentElement.style.setProperty('--eye-x', (gx * 5.2).toFixed(2) + 'px');
+    document.documentElement.style.setProperty('--eye-y', (gy * 2.6).toFixed(2) + 'px');
+    document.documentElement.style.setProperty('--lean', (gx * -1.2).toFixed(2) + 'deg');
+    document.documentElement.style.setProperty('--head-tilt', (gx * 1.6).toFixed(2) + 'deg');
+    document.documentElement.style.setProperty('--look-turn', (gx * (locked ? 15 : 11)).toFixed(2) + 'deg');
+    document.documentElement.style.setProperty('--antenna-tilt', (gx * -3.2).toFixed(2) + 'deg');
+    document.documentElement.style.setProperty('--head-rise', (clamp(gy, 0, 1) * 1.4).toFixed(2) + 'px');
   }
 
   function startBlinking() {
@@ -340,6 +435,9 @@
     if (state.playing) return;
     state.awake = false;
     state.hovering = false;
+    state.hoverPart = null;
+    state.stareSince = 0;
+    releaseCoreHold();
     hideTrackBubble();
     setClass('sleeping', true);
     setClass('awake', false);
@@ -453,10 +551,77 @@
     return Math.sqrt(dx * dx + dy * dy);
   }
 
+  // 旧版椭圆可点击范围保持不变（兼容既有 hover / 唤醒判定）；部位命中另走 hitPart。
   function insideBody(p) {
+    if (ZONES) return ZONES.insideBody(p);
     const nx = (p.x - CX) / 25.5;
     const ny = (p.y - CY) / 27.5;
     return nx * nx + ny * ny <= 1;
+  }
+
+  // 同一部位 900ms 内只反馈一次，避免悬停抖动把动作刷成鬼畜。
+  function canReactPart(part, cooldown = PART_REACT_COOLDOWN_MS) {
+    const last = state.partReactAt[part];
+    // 注意 0 表示"从未反馈"：不能用 now() - 0 判断，否则页面启动 1.8s 内会误判。
+    if (last && now() - last < cooldown) return false;
+    state.partReactAt[part] = now();
+    return true;
+  }
+
+  function reactToPart(part, side) {
+    if (!part || !state.awake || state.snapLock || state.dragging || document.hidden) return;
+    if (part === 'head') {
+      if (!canReactPart('head')) return;
+      motion('partPet');
+      broadcastPetEvent({ type: 'part_pet', part: 'head' });
+    } else if (part === 'antenna') {
+      if (!canReactPart('antenna', 1800)) return;
+      motion('partPoke', 'antenna');
+      broadcastPetEvent({ type: 'part_poke', part: 'antenna' });
+    } else if (part === 'arm') {
+      if (!canReactPart('arm')) return;
+      motion('partTouch', 'arm', side || 'L');
+      broadcastPetEvent({ type: 'part_touch', part: 'arm', side: side || 'L' });
+    }
+    // face / body / core 的强反馈分别交给长按与 pointerdown，不在这里刷事件。
+  }
+
+  function releaseCoreHold() {
+    if (!state.coreHolding) return;
+    state.coreHolding = false;
+    motion('partHold', 'core', false);
+  }
+
+  // 凝视回避：指针贴近且连续 5s 几乎不动 → caught_staring 小剧场，45s 冷却。
+  function trackStare(local) {
+    if (!state.awake || state.snapLock || state.dragging || isPreview) return;
+    const distance = Math.hypot(local.x - CX, local.y - CY);
+    const moved =
+      Math.hypot(local.x - state.stareLastX, local.y - state.stareLastY) > STARE_MOVE_EPS;
+    state.stareLastX = local.x;
+    state.stareLastY = local.y;
+    if (distance > NEAR || moved) {
+      state.stareSince = 0;
+      return;
+    }
+    if (now() < state.stareCooldownUntil) {
+      state.stareSince = 0;
+      return;
+    }
+    if (!state.stareSince) {
+      state.stareSince = now();
+      return;
+    }
+    if (now() - state.stareSince < STARE_HOLD_MS) return;
+    state.stareSince = 0;
+    state.stareCooldownUntil = now() + STARE_COOLDOWN_MS;
+    motion('playSequence', 'caught_staring', { force: true });
+    broadcastPetEvent({
+      type: 'stare_avoid',
+      part: 'face',
+      heldMs: STARE_HOLD_MS,
+      cooldownMs: STARE_COOLDOWN_MS,
+    });
   }
 
   function showHint() {
@@ -468,6 +633,23 @@
   function clearPendingClick() {
     window.clearTimeout(clickTimer);
     clickTimer = 0;
+  }
+
+  function cancelLongPress() {
+    window.clearTimeout(longPressTimer);
+    longPressTimer = 0;
+  }
+
+  function startLongPress() {
+    longPressTimer = 0;
+    if (!press || press.moved || state.longPressed) return;
+    state.longPressed = true;
+    // 长按松手后必须吞掉 click / dblclick，避免误触播放或暂停。
+    suppressClick = true;
+    clearPendingClick();
+    press.part = press.part || 'body';
+    motion('longpressStart');
+    broadcastPetEvent({ type: 'longpress_start', part: press.part });
   }
 
   function calibrateClickDelay() {
@@ -586,6 +768,7 @@
     }
     state.cursorLocal = local;
     updateEyes(local.x, local.y);
+    trackStare(local);
 
     const d = distanceToCursor();
     const near = d <= NEAR;
@@ -595,6 +778,22 @@
       if (!state.awake) wakeUp(d > NEAR);
     } else if (state.awake && !state.dragging) {
       scheduleSleepCheck();
+    }
+
+    // 5 部位热区：进入/离开某部位时给对应反馈（同一部位有节流）。
+    const partInfo = hitPartDetail(local);
+    const part = partInfo.part;
+    if (part !== state.hoverPart) {
+      state.hoverPart = part;
+      if (part === 'head') state.petStrokeX = local.x;
+      if (part) reactToPart(part, partInfo.side);
+      if (part !== 'core') releaseCoreHold();
+    } else if (part === 'head' && state.awake) {
+      // 在头部区域左右轻划 = 抚摸：横向位移超过 1.1 局布局像素就补一次反馈。
+      if (Math.abs(local.x - state.petStrokeX) > 1.1) {
+        state.petStrokeX = local.x;
+        reactToPart('head');
+      }
     }
 
     const hover = insideBody(local);
@@ -653,10 +852,28 @@
     state.lastBeatAt = now();
     const strength = b && Number.isFinite(b.strength) ? b.strength : 0.6;
     if (strength < 0.16) return;
+    // 向后兼容旧负载 { at, strength }：没有 tier 时 pet-motion 只做节拍表现。
+    const meta = b && b.tier ? { tier: b.tier, energyAvg: b.energyAvg } : null;
     pulseClass('beat', 220);
-    motion('beat', strength);
+    motion('beat', strength, meta);
     if (!reduceMotion && Math.random() < 0.75) spawnParticle('note');
   });
+
+  // 主进程甩动过猛 -> pet:dizzy：mood-dizzy + 面罩晕眩图形 2000ms，并广播给台词系统。
+  try {
+    window.lumi.onDizzy?.((payload) => {
+      if (!state.awake || state.snapLock || document.hidden) return;
+      pulseClass('react', 600);
+      motion('dizzy', 2000);
+      broadcastPetEvent({
+        type: 'dizzy',
+        part: 'body',
+        speed: payload && Number.isFinite(payload.speed) ? payload.speed : null,
+      });
+    });
+  } catch {
+    /* preload missing */
+  }
 
   // ------------------------------------------------------------- interactions
 
@@ -664,13 +881,33 @@
     if (e.button !== 0) return;
     if (e.target.closest && e.target.closest('.hud')) return;
     clearPendingClick();
+    cancelLongPress();
+    const local = localFromClient(e.clientX, e.clientY);
+    const partInfo = hitPartDetail(local);
     press = {
       x: e.screenX,
       y: e.screenY,
       moved: false,
       startedAt: now(),
+      part: partInfo.part,
+      side: partInfo.side,
     };
     suppressClick = false;
+    state.longPressed = false;
+
+    if (partInfo.part === 'core') {
+      // 按住胸口核心：核心灯渐亮 + 面罩 ring 充能
+      state.coreHolding = true;
+      motion('partHold', 'core', true);
+      broadcastPetEvent({ type: 'part_hold', part: 'core' });
+    } else if (partInfo.part === 'head' || partInfo.part === 'face' || partInfo.part === 'body') {
+      // 长按判定：>550ms 且位移 <=5px 才进入挣扎小动作
+      longPressTimer = window.setTimeout(startLongPress, LONG_PRESS_MS);
+    } else if (partInfo.part === 'antenna') {
+      motion('partPoke', 'antenna');
+      broadcastPetEvent({ type: 'part_poke', part: 'antenna' });
+    }
+
     try {
       petWrap.setPointerCapture(e.pointerId);
     } catch {
@@ -683,7 +920,9 @@
     if (!press) return;
     const dx = e.screenX - press.x;
     const dy = e.screenY - press.y;
-    if (!press.moved && Math.hypot(dx, dy) > 5) {
+    if (!press.moved && Math.hypot(dx, dy) > LONG_PRESS_MAX_MOVE) {
+      cancelLongPress();
+      releaseCoreHold();
       press.moved = true;
       state.dragging = true;
       setClass('dragging', true);
@@ -700,9 +939,14 @@
 
   function endPress(e, cancelled) {
     if (!press) return;
-    const wasDrag = press.moved;
-    const quick = now() - press.startedAt < 520;
+    const active = press;
     press = null;
+    cancelLongPress();
+    const wasDrag = active.moved;
+    const wasLong = state.longPressed;
+    state.longPressed = false;
+    releaseCoreHold();
+    const quick = now() - active.startedAt < 520;
 
     if (wasDrag) {
       state.dragging = false;
@@ -718,6 +962,18 @@
     }
 
     if (cancelled) return;
+
+    if (wasLong) {
+      // 长按结束：长舒一口气恢复，并吞掉这次 pointerup 之后的 click。
+      suppressClick = true;
+      state.lastLongpressEndAt = now();
+      clearPendingClick();
+      motion('longpressEnd');
+      broadcastPetEvent({ type: 'longpress_end', part: active.part || 'body' });
+      scheduleSleepCheck();
+      return;
+    }
+
     if (e && e.button !== 0) return;
     if (!quick) return;
     // Fast 210ms window eliminates sluggish 500-900ms waits; slow dblclicks still revert cleanly.
@@ -736,14 +992,23 @@
 
   petWrap.addEventListener('pointercancel', () => {
     if (press) {
-      state.dragging = false;
-      setClass('dragging', false);
-      try {
-        window.lumi.petDragEnd();
-      } catch {
-        /* ignore */
+      if (press.moved) {
+        state.dragging = false;
+        setClass('dragging', false);
+        try {
+          window.lumi.petDragEnd();
+        } catch {
+          /* ignore */
+        }
+      }
+      if (state.longPressed) {
+        motion('longpressEnd');
+        broadcastPetEvent({ type: 'longpress_end', part: press.part || 'body' });
       }
     }
+    cancelLongPress();
+    state.longPressed = false;
+    releaseCoreHold();
     press = null;
   });
 
@@ -757,6 +1022,8 @@
   petWrap.addEventListener('dblclick', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    // 长按松手后的双击窗口内不打开播放器，避免"挣扎完突然弹窗"。
+    if (now() - (state.lastLongpressEndAt || 0) < 700) return;
     openPlayer();
   });
 
@@ -900,6 +1167,7 @@
       '<div>Stance <b id="dbgStance">—</b></div>' +
       '<div>Mood <b id="dbgMood">—</b></div>' +
       '<div>Now <b id="dbgNow">—</b></div>' +
+      '<div>Visor <b id="dbgVisor">—</b></div>' +
       '<div class="dbg-history" id="dbgHistory">历史：—</div>' +
       '</div>' +
       '<div class="dbg-body"><div class="dbg-col" id="dbgColLeft"></div><div class="dbg-col" id="dbgColRight"></div></div>';
@@ -911,8 +1179,32 @@
     const stanceEl = panel.querySelector('#dbgStance');
     const moodEl = panel.querySelector('#dbgMood');
     const nowEl = panel.querySelector('#dbgNow');
+    const visorEl = panel.querySelector('#dbgVisor');
     const historyEl = panel.querySelector('#dbgHistory');
     const moodLabels = new Map(catalog.moods.map((mood) => [mood.id, mood.label]));
+
+    // 面罩微屏 5 套模式（+ 自动）：验收时一键切换
+    const visorSection = debugSection('面罩微屏（5）');
+    const visorButtons = [];
+    const visorModes = [
+      ['eq', 'EQ'],
+      ['wave', '声波'],
+      ['radar', '雷达'],
+      ['ring', '充能环'],
+      ['glyph', '情绪符'],
+      ['auto', '自动'],
+    ];
+    for (const [id, label] of visorModes) {
+      const btn = debugButton(label, '', () => {
+        motion('setVisorMode', id);
+        refresh();
+      });
+      btn.dataset.visor = id;
+      btn.title = 'visor · ' + id;
+      visorButtons.push(btn);
+      visorSection.grid.append(btn);
+    }
+    left.prepend(visorSection.wrap);
 
     // 12 Stance
     const stanceSection = debugSection('Stances（12）');
@@ -1065,6 +1357,16 @@
       });
       historyEl.textContent = '历史：' + (history.length ? history.join(' → ') : '—');
       autoBox.checked = !!snapshotState.auto;
+      if (visorEl) {
+        visorEl.textContent =
+          (snapshotState.visorMode || 'off') + (snapshotState.speaking ? ' · 说话' : '');
+      }
+      for (const btn of visorButtons) {
+        btn.classList.toggle(
+          'is-active',
+          btn.dataset.visor === (snapshotState.visorOverride || 'auto')
+        );
+      }
       for (const btn of stanceButtons) {
         btn.classList.toggle('is-active', btn.dataset.stance === snapshotState.stance);
       }
