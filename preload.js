@@ -63,4 +63,5 @@ contextBridge.exposeInMainWorld('lumi', {
   onState: on('player:state'),
   onBeat: on('player:beat'),
   onCursor: on('cursor:pos'),
+  onDizzy: on('pet:dizzy'),
 });

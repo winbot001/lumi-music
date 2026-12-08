@@ -52,6 +52,11 @@ let beatEnergy = 0;
 let lastBeatAt = 0;
 let discPulse = 0;
 
+// Phase 2：近 8 拍滑动窗口，把原始节拍强度沉淀成稳定分档（chill/groove/hype）。
+// 模块缺失时自动降级为旧负载 { at, strength }。
+const BEAT_ENERGY = window.LumiBeatEnergy || null;
+const beatWindow = BEAT_ENERGY ? BEAT_ENERGY.createEnergyTracker() : null;
+
 function ensureGraph() {
   if (ctx) return;
   try {
@@ -119,7 +124,14 @@ function detectBeat() {
   if (rising && now - lastBeatAt > 170) {
     lastBeatAt = now;
     const strength = Math.min(1, 0.4 + bass * 1.5);
-    if (window.lumi && window.lumi.publishBeat) window.lumi.publishBeat({ at: now, strength });
+    const energy = beatWindow ? beatWindow.push(strength) : null;
+    const payload = { at: now, strength };
+    if (energy) {
+      payload.energyAvg = energy.energyAvg;
+      payload.tier = energy.tier;
+      payload.highStreak = energy.highStreak;
+    }
+    if (window.lumi && window.lumi.publishBeat) window.lumi.publishBeat(payload);
     document.body.style.setProperty('--beat', strength.toFixed(3));
     if (!document.hidden) {
       discPulse = Math.max(discPulse, strength);
@@ -1607,6 +1619,7 @@ function loadTrackSource(track) {
   stopBeatDetector();
   beatEnergy = 0;
   lastBeatAt = 0;
+  if (beatWindow) beatWindow.reset();
   audio.src = track.stream;
 }
 

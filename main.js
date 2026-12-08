@@ -22,6 +22,7 @@ const { execFileSync } = require('node:child_process');
 const { Store } = require('./lib/store');
 const { readTrackMeta, readTrackMetaAsync } = require('./lib/metadata');
 const { repairText, repairTrack } = require('./lib/text-repair');
+const petPhysics = require('./lib/pet-physics');
 const online = require('./lib/online');
 
 const ROOT = __dirname;
@@ -50,6 +51,7 @@ let lastCursor = { x: 0, y: 0 };
 let lastPlayerState = { playing: false, title: '', artist: '', cover: '', beat: 0.6, hasTrack: false };
 let lastBeat = null;
 let petDrag = null;
+let petGlide = null;
 let quiting = false;
 let doubleClickDelay = 500;
 let windowResize = null;
@@ -612,6 +614,7 @@ function createPetWindow() {
   });
   petWindow.on('hide', () => {
     stopCursorTracking();
+    stopPetGlide();
     petDrag = null;
   });
 
@@ -624,6 +627,7 @@ function createPetWindow() {
   });
 
   petWindow.on('closed', () => {
+    stopPetGlide();
     petWindow = null;
     stopCursorTracking();
     petDrag = null;
@@ -728,10 +732,11 @@ function startCursorTracking() {
     if (!petWindow || petWindow.isDestroyed()) return;
     const p = screen.getCursorScreenPoint();
     if (petDrag) {
-      petWindow.setPosition(
-        Math.round(petDrag.winX + p.x - petDrag.startX),
-        Math.round(petDrag.winY + p.y - petDrag.startY)
-      );
+      const nextX = Math.round(petDrag.winX + p.x - petDrag.startX);
+      const nextY = Math.round(petDrag.winY + p.y - petDrag.startY);
+      petWindow.setPosition(nextX, nextY);
+      // 采样最近 ~80ms 的窗口位移，松手时换算成释放速度
+      if (petDrag.sampler) petDrag.sampler.push(nextX, nextY, Date.now());
       lastCursor = p;
     }
     if (Math.abs(p.x - lastCursor.x) < 2 && Math.abs(p.y - lastCursor.y) < 2) return;
@@ -753,6 +758,76 @@ function startCursorTracking() {
 function stopCursorTracking() {
   if (cursorTimer) clearInterval(cursorTimer);
   cursorTimer = null;
+}
+
+// ---------------------------------------------------------------- pet glide
+
+function stopPetGlide() {
+  if (!petGlide) return;
+  clearInterval(petGlide.timer);
+  petGlide = null;
+}
+
+// 松手后的阻尼惯性滑行：总时长 <=220ms、16ms 步进，边缘轻弹且严格钳制在工作区内。
+function startPetGlide(velocity) {
+  stopPetGlide();
+  if (!petWindow || petWindow.isDestroyed() || IS_SNAPSHOT) return;
+  const vx = Number(velocity && velocity.vx) || 0;
+  const vy = Number(velocity && velocity.vy) || 0;
+  const speed = Math.hypot(vx, vy);
+  if (speed < 0.05) return;
+
+  const bounds = petWindow.getBounds();
+  const area = screen.getDisplayMatching(bounds).workArea;
+  const plan = petPhysics.createGlide({
+    x: bounds.x,
+    y: bounds.y,
+    vx,
+    vy,
+    width: bounds.width,
+    height: bounds.height,
+    area,
+  });
+  if (!plan.frames.length) return;
+
+  // 甩动速度超过阈值：通知渲染层晕眩 2000ms。
+  if (petPhysics.isDizzyRelease(vx, vy)) {
+    try {
+      petWindow.webContents.send('pet:dizzy', { vx, vy, speed });
+    } catch {
+      /* renderer may be reloading */
+    }
+  }
+
+  petGlide = {
+    plan,
+    index: 0,
+    width: bounds.width,
+    height: bounds.height,
+    timer: setInterval(() => {
+      if (!petGlide || !petWindow || petWindow.isDestroyed()) {
+        stopPetGlide();
+        return;
+      }
+      const frame = petGlide.plan.frames[petGlide.index];
+      if (!frame) {
+        stopPetGlide();
+        return;
+      }
+      petGlide.index += 1;
+      // 不拖拽时窗口不能改变宽高：固定使用松手时的尺寸，避免高 DPI 下越滑越大。
+      petWindow.setBounds({
+        x: frame.x,
+        y: frame.y,
+        width: petGlide.width,
+        height: petGlide.height,
+      });
+      if (petGlide.index >= petGlide.plan.frames.length) {
+        store.set('petPos', { x: frame.x, y: frame.y });
+        stopPetGlide();
+      }
+    }, petPhysics.GLIDE.stepMs),
+  };
 }
 
 // ---------------------------------------------------------------- tray
@@ -1037,23 +1112,32 @@ function setupIpc() {
 
   ipcMain.on('pet:drag-start', (_e, start) => {
     if (!petWindow || petWindow.isDestroyed()) return;
+    // 重新开始拖拽要立刻取消尚未跑完的惯性滑行。
+    stopPetGlide();
     const b = petWindow.getBounds();
     const p = screen.getCursorScreenPoint();
+    const at = Date.now();
     petDrag = {
       startX: Number(start && start.x) || p.x,
       startY: Number(start && start.y) || p.y,
       winX: b.x,
       winY: b.y,
-      at: Date.now(),
+      at,
+      sampler: petPhysics.createVelocitySampler({ windowMs: petPhysics.GLIDE.velocityWindowMs }),
     };
+    petDrag.sampler.push(b.x, b.y, at);
   });
 
   ipcMain.on('pet:drag-end', () => {
-    if (petWindow && !petWindow.isDestroyed()) {
-      const b = petWindow.getBounds();
-      store.set('petPos', { x: b.x, y: b.y });
+    if (!petWindow || petWindow.isDestroyed()) {
+      petDrag = null;
+      return;
     }
+    const b = petWindow.getBounds();
+    const velocity = petDrag && petDrag.sampler ? petDrag.sampler.velocity() : { vx: 0, vy: 0, speed: 0 };
+    store.set('petPos', { x: b.x, y: b.y });
     petDrag = null;
+    startPetGlide(velocity);
   });
 }
 
@@ -1164,6 +1248,7 @@ if (!gotLock) {
     stopWindowResize();
     stopWindowDrag();
     stopCursorTracking();
+    stopPetGlide();
     // 位置类改动是防抖落盘的，退出前补写一次，避免丢掉最后一次拖动。
     if (store) store.flushNow();
   });

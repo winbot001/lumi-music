@@ -198,6 +198,53 @@
                   <rect class="matrix-glint" x="88" y="100" width="104" height="1" />
                 </g>
 
+                <!-- 面罩微屏：位于代码雨之下、眼条之上。只用 transform / opacity 驱动，
+                     无 filter / 模糊；睡眠、隐藏、暂停与 prefers-reduced-motion 下整层停摆。 -->
+                <g class="visor-display" data-mode="off" clip-path="url(#visorClip)" aria-hidden="true">
+                  <g class="visor-mode visor-eq">
+                    <rect class="visor-eq-bar" data-eq-bar x="120" y="128" width="4" height="13" rx="2" />
+                    <rect class="visor-eq-bar" data-eq-bar x="129" y="128" width="4" height="13" rx="2" />
+                    <rect class="visor-eq-bar" data-eq-bar x="138" y="128" width="4" height="13" rx="2" />
+                    <rect class="visor-eq-bar" data-eq-bar x="147" y="128" width="4" height="13" rx="2" />
+                    <rect class="visor-eq-bar" data-eq-bar x="156" y="128" width="4" height="13" rx="2" />
+                  </g>
+                  <g class="visor-mode visor-wave">
+                    <rect class="visor-wave-bar" x="99" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="106.4" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="113.8" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="121.2" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="128.6" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="136" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="143.4" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="150.8" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="158.2" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="165.6" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="173" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="180.4" y="136" width="2.4" height="5" rx="1.2" />
+                  </g>
+                  <g class="visor-mode visor-radar">
+                    <circle class="visor-radar-ring" cx="140" cy="109" r="32" />
+                    <circle class="visor-radar-sweep" cx="140" cy="109" r="32" />
+                    <circle class="visor-radar-blip" cx="170" cy="124" r="1.7" />
+                  </g>
+                  <g class="visor-mode visor-ring">
+                    <circle class="visor-charge-ring" cx="140" cy="109" r="32" />
+                    <path class="visor-corner-bracket" d="M92 96 A10 10 0 0 1 102 86" />
+                    <path class="visor-corner-bracket" d="M188 96 A10 10 0 0 0 178 86" />
+                    <path class="visor-corner-bracket" d="M92 122 A10 10 0 0 0 102 132" />
+                    <path class="visor-corner-bracket" d="M188 122 A10 10 0 0 1 178 132" />
+                  </g>
+                  <g class="visor-mode visor-glyph">
+                    <path class="glyph-star glyph-star-left" d="M97 81 l1.4 3.1 3.3.4-2.4 2.2.7 3.3-3-1.7-3 1.7.7-3.3-2.4-2.2 3.3-.4z" />
+                    <path class="glyph-star glyph-star-right" d="M184 80 l1.1 2.4 2.6.3-1.9 1.7.6 2.6-2.4-1.4-2.4 1.4.6-2.6-1.9-1.7 2.6-.3z" />
+                    <ellipse class="glyph-dizzy" cx="140" cy="84" rx="14" ry="4.2" />
+                    <circle class="glyph-dizzy-dot" cx="126" cy="84" r="1.5" />
+                    <circle class="glyph-dizzy-dot" cx="154" cy="84" r="1.5" />
+                    <path class="glyph-moon" d="M182 127.5a6.4 6.4 0 1 0 4.6 10.8 5.1 5.1 0 1 1-4.6-10.8z" />
+                    <circle class="glyph-drowse-dot" cx="176" cy="127" r="1" />
+                  </g>
+                </g>
+
                 <g class="eyes">
                   <rect class="eye-halo eye-halo-left" x="108" y="82" width="24" height="54" rx="11" fill="url(#haloGrad)" />
                   <rect class="eye-halo eye-halo-right" x="148" y="82" width="24" height="54" rx="11" fill="url(#haloGrad)" />
@@ -237,6 +284,8 @@
     </div>
     <div class="hint" id="hint">拖动 · 单击播放 · 双击打开</div>
 
+    <script src="beat-energy.js"></script>
+    <script src="pet-hit-zones.js"></script>
     <script src="pet-motion-library.js"></script>
     <script src="pet-director.js"></script>
     <script src="pet-motion.js"></script>

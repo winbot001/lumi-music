@@ -39,6 +39,8 @@
   const eyeCores = [...document.querySelectorAll('.eye-core')];
   const sideLightLeft = document.querySelector('.side-light-left');
   const sideLightRight = document.querySelector('.side-light-right');
+  const visorDisplay = document.querySelector('.visor-display');
+  const visorEqBars = [...document.querySelectorAll('[data-eq-bar]')];
   const matrixColumns = [...document.querySelectorAll('[data-rain-column]')].map((col, idx) => ({
     el: col,
     cells: [...col.querySelectorAll('[data-matrix]')],
@@ -58,6 +60,12 @@
   window.LUMI_PET_PREVIEW = isPreview;
   if (isPreview) body.classList.add('preview');
 
+  // Phase 2：分档能量窗口与面罩微屏。模块缺失时整体降级，不影响原有表现。
+  const ENERGY = window.LumiBeatEnergy || null;
+  const tierDebouncer = ENERGY ? ENERGY.createTierDebouncer() : null;
+  const VISOR_MODES = ['auto', 'eq', 'wave', 'radar', 'ring', 'glyph', 'off'];
+  const EQ_BASE = [0.3, 0.52, 0.78, 0.5, 0.34];
+
   const animationTargets = new Map();
   const actionTimers = new Set();
   const director = DIRECTOR_FACTORY.createDirector({ library: LIB, now: () => clock() });
@@ -76,12 +84,21 @@
     busyUntil: 0,
     pokeTimes: [],
     overheatUntil: 0,
+    // Phase 2 表演状态
+    visorMode: 'auto',
+    speaking: false,
+    chargingCore: false,
+    stanceLock: false,
+    longpress: false,
+    dizzyUntil: 0,
   };
 
   let idleTimer = 0;
   let matrixTimer = 0;
   let moodTimer = 0;
   let stanceTimer = 0;
+  let eqDecayTimer = 0;
+  let struggleAnim = null;
   let actionToken = 0;
   let beatCount = 0;
   let lastBeatAccentAt = 0;
@@ -104,6 +121,7 @@
     body.classList.remove(...MOODS.map((mood) => `mood-${mood}`));
     body.classList.add(`mood-${next}`);
     state.mood = next;
+    applyVisorMode();
     if (!duration || !Number.isFinite(duration)) return;
     moodTimer = window.setTimeout(() => {
       if (!state.paused && !document.hidden) setMood(defaultMood());
@@ -247,6 +265,7 @@
     state.sequence = null;
     if (!options.keepMood) setMood(stance.mood);
     clearStanceTimer();
+    applyVisorMode();
     return id;
   }
 
@@ -712,6 +731,338 @@
     return playAtom(name, { force: false });
   }
 
+  // ------------------------------------------------------------- visor mini display
+
+  function eqBase(index) {
+    return EQ_BASE[index] == null ? 0.4 : EQ_BASE[index];
+  }
+
+  // 自动模式按当前表演状态挑一层；手动 setVisorMode 时直接锁定那层。
+  function effectiveVisorMode() {
+    if (!visorDisplay) return 'off';
+    if (state.mode === 'sleep' || state.paused || document.hidden) return 'off';
+    if (state.visorMode !== 'auto') return state.visorMode;
+    if (state.speaking) return 'wave';
+    if (state.mood === 'dizzy' || state.mood === 'starry' || state.mood === 'drowsy') return 'glyph';
+    if (state.sequence === 'signal_hunt') return 'radar';
+    if (state.chargingCore || state.stance === 'focus_quiet') return 'ring';
+    if (state.stance.indexOf('vibe_') === 0) return 'eq';
+    if (state.stance === 'curious_scan') return 'radar';
+    return 'off';
+  }
+
+  function setEqBars(strength) {
+    const s = LIB.clamp(Number(strength) || 0, 0, 1);
+    visorEqBars.forEach((bar, index) => {
+      const accent = index === 2 ? 1 : index === 1 || index === 3 ? 0.72 : 0.46;
+      const peak = Math.min(1, eqBase(index) + (0.16 + s * 0.62) * accent);
+      bar.style.setProperty('--eq-k', peak.toFixed(3));
+    });
+  }
+
+  function resetEqBars() {
+    window.clearTimeout(eqDecayTimer);
+    eqDecayTimer = 0;
+    visorEqBars.forEach((bar, index) => {
+      bar.style.setProperty('--eq-k', String(eqBase(index)));
+    });
+  }
+
+  function applyVisorMode() {
+    if (!visorDisplay) return 'off';
+    const mode = effectiveVisorMode();
+    if (visorDisplay.dataset.mode !== mode) visorDisplay.dataset.mode = mode;
+    if (mode !== 'eq') resetEqBars();
+    return mode;
+  }
+
+  function pulseVisorEq(strength) {
+    if (!visorDisplay || visorDisplay.dataset.mode !== 'eq') return false;
+    if (state.paused || reduceMotion || document.hidden) return false;
+    setEqBars(strength);
+    window.clearTimeout(eqDecayTimer);
+    eqDecayTimer = window.setTimeout(() => {
+      eqDecayTimer = 0;
+      visorEqBars.forEach((bar, index) => {
+        bar.style.setProperty('--eq-k', String(eqBase(index)));
+      });
+    }, 130);
+    return true;
+  }
+
+  function setVisorMode(mode) {
+    state.visorMode = VISOR_MODES.includes(mode) ? mode : 'auto';
+    return applyVisorMode();
+  }
+
+  // Phase 3 台词钩子：说话时切 wave 声波面罩，并让胸口核心轻微律动。
+  function setSpeaking(on) {
+    const next = !!on;
+    if (next === state.speaking) return next;
+    state.speaking = next;
+    body.classList.toggle('speaking', next);
+    applyVisorMode();
+    return next;
+  }
+
+  // ------------------------------------------------------------- tier auto-switch
+
+  function stanceTier(id) {
+    if (!ENERGY) return null;
+    for (const tier of ENERGY.TIERS) {
+      if (ENERGY.TIER_TO_STANCE[tier] === id) return tier;
+    }
+    return null;
+  }
+
+  function resetTierLock() {
+    if (!tierDebouncer) return;
+    tierDebouncer.reset(stanceTier(state.stance), clock());
+  }
+
+  // 听歌态按能量分档平滑切 vibe_*；手动锁姿 / 连戳闹别扭 / 剧场进行中都不覆盖。
+  function applyTier(tier) {
+    if (!ENERGY || !tierDebouncer) return false;
+    if (state.mode !== 'dance' || state.stanceLock) return false;
+    if (state.sequence) return false; // 剧场进行中不强行换姿
+    if (state.overheatUntil > clock() || state.sequence === 'overheat_poke') return false;
+    if (state.mood === 'sulky') return false;
+    const target = ENERGY.TIER_TO_STANCE[tier];
+    if (!target || !LIB.STANCES[target]) return false;
+    if (state.stance === target) return false;
+    const applied = tierDebouncer.request(tier, clock());
+    if (!applied) return false;
+    const nextStance = ENERGY.TIER_TO_STANCE[applied];
+    if (!nextStance || state.stance === nextStance) return false;
+    cancelActions();
+    applyStance(nextStance);
+    if (!state.tracking) scheduleDirector(random(2000, 3600));
+    return true;
+  }
+
+  // ------------------------------------------------------------- part reactions
+
+  function partReactionAllowed() {
+    return state.mode !== 'sleep' && !state.paused && !reduceMotion && !document.hidden;
+  }
+
+  // 摸头：眯眼开心 + 天线舒缓摆动
+  function partPet() {
+    if (!partReactionAllowed()) return false;
+    const stance = stanceData();
+    setMood('happy', 1500);
+    animate(
+      antenna,
+      [
+        { transform: `rotate(${stance.antenna.tilt}deg) scaleY(${stance.antenna.scaleY})` },
+        {
+          transform: `rotate(${stance.antenna.tilt + 7}deg) scaleY(${(stance.antenna.scaleY * 1.03).toFixed(3)})`,
+          offset: 0.3,
+        },
+        {
+          transform: `rotate(${stance.antenna.tilt - 5}deg) scaleY(${(stance.antenna.scaleY * 0.99).toFixed(3)})`,
+          offset: 0.66,
+        },
+        { transform: `rotate(${stance.antenna.tilt}deg) scaleY(${stance.antenna.scaleY})` },
+      ],
+      1400,
+      'ease-in-out'
+    );
+    animateAll(
+      eyeBars,
+      [
+        { transform: 'scaleY(1)' },
+        { transform: 'scaleY(0.62)', offset: 0.3 },
+        { transform: 'scaleY(0.72)', offset: 0.7 },
+        { transform: 'scaleY(1)' },
+      ],
+      1200,
+      'ease-in-out'
+    );
+    return true;
+  }
+
+  // 戳天线：惊跳 + antennaFlick
+  function partPoke(part) {
+    if (!partReactionAllowed()) return false;
+    if (part !== 'antenna') return false;
+    setMood('surprised', 900);
+    const played = playAtom('antennaFlick', {
+      force: true,
+      params: { speed: 1.08, intensity: 1.05, mirror: 1 },
+    });
+    animate(
+      petSvg,
+      [
+        { transform: 'translateY(0) scale(1)' },
+        { transform: 'translateY(-7px) scale(0.985, 1.02)', offset: 0.34 },
+        { transform: 'translateY(0) scale(1.012, 0.988)', offset: 0.7 },
+        { transform: 'translateY(0) scale(1)' },
+      ],
+      520,
+      'cubic-bezier(0.2, 0.9, 0.3, 1)'
+    );
+    return played;
+  }
+
+  // 碰手臂：对应侧小幅回摆，全部经 ARM_LIMITS 钳制
+  function partTouch(part, side = 'L') {
+    if (!partReactionAllowed()) return false;
+    if (part !== 'arm') return false;
+    const s = side === 'R' ? 'R' : 'L';
+    const base = LIB.clampPose(s, stanceData().arms[s]);
+    const nudge = LIB.clampArmPose(s, {
+      lift: base.lift + (s === 'R' ? -8 : 8),
+      fold: base.fold + 5,
+      shrug: base.shrug,
+    });
+    const arm = s === 'L' ? armL : armR;
+    const fore = s === 'L' ? forearmL : forearmR;
+    const rig = s === 'L' ? shoulderRigL : shoulderRigR;
+    const easing = 'cubic-bezier(0.2, 0.9, 0.3, 1)';
+    animate(
+      arm,
+      [
+        { transform: armTransform(s, base.lift) },
+        { transform: armTransform(s, nudge.lift), offset: 0.32 },
+        { transform: armTransform(s, base.lift) },
+      ],
+      520,
+      easing
+    );
+    animate(
+      fore,
+      [
+        { transform: forearmTransform(s, base.fold) },
+        { transform: forearmTransform(s, nudge.fold), offset: 0.32 },
+        { transform: forearmTransform(s, base.fold) },
+      ],
+      520,
+      easing
+    );
+    if (rig) {
+      animate(
+        rig,
+        [
+          { transform: `translateY(${(-base.shrug).toFixed(2)}px)` },
+          { transform: `translateY(${(-nudge.shrug).toFixed(2)}px)`, offset: 0.32 },
+          { transform: `translateY(${(-base.shrug).toFixed(2)}px)` },
+        ],
+        520,
+        easing
+      );
+    }
+    setMood('curious', 700);
+    return true;
+  }
+
+  // 按住胸口核心：核心灯渐亮 + 面罩切 ring 充能
+  function partHold(part, on) {
+    if (part !== 'core') return false;
+    const next = !!on;
+    if (next === state.chargingCore) return next;
+    state.chargingCore = next;
+    body.classList.toggle('core-charging', next);
+    if (next) setMood('focus');
+    else if (state.mode !== 'sleep') setMood(defaultMood());
+    applyVisorMode();
+    return next;
+  }
+
+  function cancelStruggle() {
+    if (!struggleAnim) return;
+    try {
+      struggleAnim.cancel();
+    } catch {
+      /* animation already finished */
+    }
+    struggleAnim = null;
+  }
+
+  // 长按挣扎：害羞委屈的微幅晃动，松手后长舒一口气
+  function longpressStart() {
+    if (!partReactionAllowed()) return false;
+    state.longpress = true;
+    cancelActions();
+    setMood('shy');
+    const stance = stanceData();
+    cancelStruggle();
+    if (head && typeof head.animate === 'function') {
+      try {
+        struggleAnim = head.animate(
+          [
+            {
+              transform: `rotate(${(stance.head.tilt - 2).toFixed(2)}deg) translateY(${(stance.head.rise + 1).toFixed(2)}px)`,
+            },
+            {
+              transform: `rotate(${(stance.head.tilt + 3).toFixed(2)}deg) translateY(${(stance.head.rise + 2).toFixed(2)}px)`,
+            },
+            {
+              transform: `rotate(${(stance.head.tilt - 3).toFixed(2)}deg) translateY(${(stance.head.rise + 1).toFixed(2)}px)`,
+            },
+            {
+              transform: `rotate(${(stance.head.tilt + 1.5).toFixed(2)}deg) translateY(${(stance.head.rise + 2).toFixed(2)}px)`,
+            },
+          ],
+          { duration: 460, iterations: Infinity, easing: 'ease-in-out' }
+        );
+      } catch {
+        struggleAnim = null;
+      }
+    }
+    animateAll(eyeBars, [{ transform: 'scaleY(1)' }, { transform: 'scaleY(0.72)' }], 260, 'ease-out');
+    return true;
+  }
+
+  function longpressEnd() {
+    if (!state.longpress) return false;
+    state.longpress = false;
+    cancelStruggle();
+    const stance = stanceData();
+    setMood('calm_closed', 900);
+    animate(
+      petSvg,
+      [
+        { transform: 'translateY(0) scale(1)' },
+        { transform: 'translateY(1px) scale(1.03, 0.97)', offset: 0.18 },
+        { transform: 'translateY(-2px) scale(0.985, 1.015)', offset: 0.55 },
+        { transform: 'translateY(0) scale(1)' },
+      ],
+      820,
+      'cubic-bezier(0.2, 0.8, 0.3, 1)'
+    );
+    animate(
+      head,
+      [
+        {
+          transform: `rotate(${(stance.head.tilt + 2).toFixed(2)}deg) translateY(${(stance.head.rise + 2).toFixed(2)}px)`,
+        },
+        {
+          transform: `rotate(${(stance.head.tilt - 1).toFixed(2)}deg) translateY(${stance.head.rise.toFixed(2)}px)`,
+        },
+      ],
+      900,
+      'ease-out'
+    );
+    animateAll(
+      eyeBars,
+      [{ transform: 'scaleY(0.7)' }, { transform: 'scaleY(0.3)', offset: 0.35 }, { transform: 'scaleY(1)' }],
+      900,
+      'ease-in-out'
+    );
+    return true;
+  }
+
+  // 甩晕：mood-dizzy + 面罩 glyph 晕眩环
+  function dizzy(duration = 2000) {
+    if (state.paused || reduceMotion || document.hidden) return false;
+    const ms = Number.isFinite(duration) && duration > 0 ? duration : 2000;
+    state.dizzyUntil = clock() + ms;
+    setMood('dizzy', ms);
+    applyVisorMode();
+    return true;
+  }
+
   // ------------------------------------------------------------- matrix rain
 
   const MATRIX_TRAIL_COLORS = ['#e2ffec', '#67ff9c', '#3de076', '#21b655', '#15843c', '#0e5b29'];
@@ -787,6 +1138,7 @@
   function sleep() {
     state.snapLock = false;
     state.tracking = false;
+    state.stanceLock = false;
     state.mode = 'sleep';
     cancelActions();
     clearIdleTimer();
@@ -798,32 +1150,38 @@
 
   function wake() {
     state.snapLock = false;
+    state.stanceLock = false;
     state.mode = 'awake';
     cancelActions();
     stopMatrix();
     applyStance('calm_float', { keepMood: true });
     setMood('surprised', 460);
     playAtom('startup', { force: true });
+    resetTierLock();
     if (!state.tracking) scheduleDirector(random(3300, 5200));
   }
 
   function play() {
     state.snapLock = false;
+    state.stanceLock = false;
     state.mode = 'dance';
     cancelActions();
     stopMatrix();
     applyStance(stanceData().group === 'listen' ? state.stance : 'vibe_groove');
     setMood('focus');
+    resetTierLock();
     if (!state.tracking) scheduleDirector(random(2500, 4100));
   }
 
   function pause() {
     state.snapLock = false;
+    state.stanceLock = false;
     state.mode = 'awake';
     cancelActions();
     stopMatrix();
     applyStance('calm_float', { keepMood: true });
     setMood('idle');
+    resetTierLock();
     if (!state.tracking) scheduleDirector(random(3000, 5000));
   }
 
@@ -953,10 +1311,13 @@
     }
   }
 
-  function beat(strength = 0.6) {
+  function beat(strength = 0.6, meta = null) {
     if (state.mode !== 'dance' || state.paused || document.hidden) return;
+    // 先按稳定分档切 vibe_*（内置 4000ms 防抖），再渲染色一次节拍。
+    if (meta && meta.tier) applyTier(meta.tier);
     beatCount += 1;
     pulseExpression('focus', strength);
+    pulseVisorEq(strength);
     if (beatCount % 8 === 0) {
       setMood(choice(['happy', 'surprised']), 340);
     }
@@ -1029,6 +1390,7 @@
     cancelActions();
     clearIdleTimer();
     stopMatrix();
+    applyVisorMode();
     window.clearTimeout(moodTimer);
   }
 
@@ -1055,6 +1417,9 @@
       state.mode = 'dance';
       applyStance('vibe_hype', { force: true, keepMood: true });
       setMood('focus');
+      // 静态验收：面罩 eq 直接定格一组好看的柱子（无动画、无滤镜）
+      applyVisorMode();
+      setEqBars(0.86);
     } else {
       state.mode = name === 'wake' ? 'hover' : state.mode;
       applyStance('calm_float', { force: true, keepMood: true });
@@ -1066,6 +1431,8 @@
 
   function setStance(id, options = {}) {
     if (!LIB.STANCES[id]) return null;
+    // 调试栏手动锁姿：自动分档/导演都不再覆盖，直到恢复自动调度或切歌。
+    state.stanceLock = options.lockStance === false ? false : true;
     if (options.force) {
       cancelActions();
       if (state.mode === 'sleep' && id !== 'deep_sleep') state.mode = 'awake';
@@ -1093,8 +1460,13 @@
   function setDirectorAuto(value) {
     state.auto = !!value;
     director.setAuto(state.auto);
-    if (state.auto) scheduleDirector(random(1200, 2400));
-    else clearIdleTimer();
+    if (state.auto) {
+      state.stanceLock = false;
+      resetTierLock();
+      scheduleDirector(random(1200, 2400));
+    } else {
+      clearIdleTimer();
+    }
     return state.auto;
   }
 
@@ -1157,6 +1529,13 @@
       armLimits: LIB.ARM_LIMITS,
       history: director.getHistory(5),
       directorStance: director.getState().stance,
+      visorMode: effectiveVisorMode(),
+      visorOverride: state.visorMode,
+      speaking: state.speaking,
+      chargingCore: state.chargingCore,
+      stanceLock: state.stanceLock,
+      tier: tierDebouncer ? tierDebouncer.appliedTier : null,
+      dizzy: clock() < state.dizzyUntil,
     };
   }
 
@@ -1192,6 +1571,18 @@
     setDirectorAuto,
     getDebugState,
     listCatalog,
+    // Phase 2 API（Phase 3 台词/气泡系统可直接复用）
+    setVisorMode,
+    setSpeaking,
+    setMood,
+    pulseVisor: pulseVisorEq,
+    partPet,
+    partPoke,
+    partTouch,
+    partHold,
+    longpressStart,
+    longpressEnd,
+    dizzy,
   };
 
   applyStance('calm_float', { keepMood: true });
