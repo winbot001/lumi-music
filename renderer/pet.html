@@ -201,10 +201,16 @@
                 <g class="eyes">
                   <rect class="eye-halo eye-halo-left" x="108" y="82" width="24" height="54" rx="11" fill="url(#haloGrad)" />
                   <rect class="eye-halo eye-halo-right" x="148" y="82" width="24" height="54" rx="11" fill="url(#haloGrad)" />
-                  <rect class="eye-bar eye-left" x="115" y="91" width="10" height="36" rx="5" fill="url(#cyanGrad)" />
-                  <rect class="eye-bar eye-right" x="155" y="91" width="10" height="36" rx="5" fill="url(#cyanGrad)" />
-                  <rect class="eye-core" x="118.2" y="94" width="3.6" height="27" rx="1.8" fill="#F4FFFF" opacity=".9" />
-                  <rect class="eye-core" x="158.2" y="94" width="3.6" height="27" rx="1.8" fill="#F4FFFF" opacity=".9" />
+                  <!-- 青色眼条与白色高光绑定在同一变换分组：mood/blink/WAAPI 的缩放与位移
+                       同时作用于高光，避免高光留在原地从眼眶顶部穿出。 -->
+                  <g class="eye-bar eye-left">
+                    <rect class="eye-cyan" x="115" y="91" width="10" height="36" rx="5" fill="url(#cyanGrad)" />
+                    <rect class="eye-core" x="118.2" y="94" width="3.6" height="27" rx="1.8" fill="#F4FFFF" opacity=".9" />
+                  </g>
+                  <g class="eye-bar eye-right">
+                    <rect class="eye-cyan" x="155" y="91" width="10" height="36" rx="5" fill="url(#cyanGrad)" />
+                    <rect class="eye-core" x="158.2" y="94" width="3.6" height="27" rx="1.8" fill="#F4FFFF" opacity=".9" />
+                  </g>
                 </g>
 
                 <g class="expression-lights">

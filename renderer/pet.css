@@ -272,8 +272,13 @@ body.dragging .pet-svg {
 }
 
 .eye-bar {
-  transform-origin: center;
-  transform-box: fill-box;
+  /* 眼条与高光共用一个变换分组；轴心取眼条中心，view-box 保证 SVG 坐标精确。 */
+  transform-origin: 120px 109px;
+  transform-box: view-box;
+}
+
+.eye-bar.eye-right {
+  transform-origin: 160px 109px;
 }
 
 /* 情绪色温只改 fill/opacity，不新增 filter，颜色切换交给过渡。 */
