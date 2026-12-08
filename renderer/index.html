@@ -46,6 +46,8 @@
       <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></symbol>
       <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 0 0 17h1.4a2.2 2.2 0 0 0 1.6-3.7 1.8 1.8 0 0 1 1.3-3h1.6A4.1 4.1 0 0 0 22 9.7C22 6.2 17.5 3.5 12 3.5Z" /><circle cx="8" cy="10" r="1" /><circle cx="11.5" cy="7.5" r="1" /><circle cx="15.5" cy="9" r="1" /></symbol>
       <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></symbol>
+      <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.2" r="7.3" /><path d="M12 9.6v3.9l2.5 1.6M9.2 3.2h5.6M12 3.2v2.7M18.2 6.9l1.5-1.5" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.6 4.6L19 6.9" /></symbol>
     </svg>
 
     <div class="app">
@@ -96,6 +98,19 @@
               <span class="tab-label">在线音乐</span>
             </button>
           </nav>
+
+          <div class="side-section-label">专注</div>
+          <div class="focus-side">
+            <button id="btnFocusCapsule" class="focus-capsule" type="button" title="番茄钟：开始 / 暂停专注">
+              <span class="focus-capsule-icon"><svg><use href="#i-timer" /></svg></span>
+              <span class="focus-capsule-meta">
+                <b id="focusCapsuleTitle">开始专注</b>
+                <small id="focusCapsuleSub">25 分钟番茄钟</small>
+              </span>
+              <span id="focusCapsuleClock" class="focus-capsule-clock">25:00</span>
+            </button>
+            <button id="btnFocusStop" class="focus-stop-btn" type="button" title="结束当前专注 / 休息" aria-label="结束当前专注或休息" hidden><svg><use href="#i-close" /></svg></button>
+          </div>
 
           <div class="sidebar-foot">
             <button id="petStatusCard" class="pet-fusion-card" data-act="mini" title="隐藏主窗口，保留桌面宠物伴随听歌" type="button">
@@ -374,6 +389,60 @@
                     <div class="shortcut-chip"><span>喜欢当前歌曲</span><kbd>L</kbd></div>
                     <div class="shortcut-chip"><span>上一首 / 下一首</span><kbd>P / N</kbd></div>
                   </div>
+                </div>
+
+                <div id="settingsFocusGroup" class="settings-group settings-focus-group">
+                  <div class="settings-group-head">
+                    <div>
+                      <h3>专注与番茄钟</h3>
+                      <p class="settings-group-sub">番茄计时、休息节奏与桌宠专注表演</p>
+                    </div>
+                    <span id="focusTodayChip" class="count-chip">已完成 0 轮</span>
+                  </div>
+
+                  <div class="settings-inline-row">
+                    <div class="settings-inline-meta">
+                      <b>专注时长</b>
+                      <small id="focusDurationHint">25 分钟专注 · 5 分钟休息</small>
+                    </div>
+                    <div id="focusPresetSeg" class="seg-pill" role="tablist" aria-label="专注时长预设">
+                      <button data-focus-minutes="15" type="button">15</button>
+                      <button data-focus-minutes="25" type="button">25</button>
+                      <button data-focus-minutes="45" type="button">45</button>
+                      <button data-focus-minutes="60" type="button">60</button>
+                    </div>
+                  </div>
+
+                  <div class="settings-inline-row focus-custom-row">
+                    <div class="settings-inline-meta">
+                      <b>自定义节奏</b>
+                      <small>1 ~ 180 分钟专注，1 ~ 60 分钟休息；改完立即生效</small>
+                    </div>
+                    <div class="focus-number-fields">
+                      <label class="focus-number-field">专注 <input id="focusMinutesInput" type="number" min="1" max="180" step="1" value="25" /> 分钟</label>
+                      <label class="focus-number-field">休息 <input id="focusBreakInput" type="number" min="1" max="60" step="1" value="5" /> 分钟</label>
+                    </div>
+                  </div>
+
+                  <div class="settings-list">
+                    <button class="setting-row" data-focus-toggle="muteDuringFocus" type="button" aria-pressed="false">
+                      <span class="setting-icon"><svg><use href="#i-volume-off" /></svg></span>
+                      <span><b>专注期间自动静音</b><small>开始专注时静音音乐，专注结束或提前结束时恢复</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-focus-toggle="notifyOnComplete" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
+                      <span><b>结束后弹出系统通知</b><small>遵守免打扰与专注提醒开关，静默时只做站内提示</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                  </div>
+
+                  <div class="focus-card-actions">
+                    <button id="btnFocusCardStart" class="pill-action focus-primary" type="button">开始专注</button>
+                    <button id="btnFocusCardStop" class="skin-auto-btn" type="button" hidden>结束本轮</button>
+                    <span id="focusCardStatus" class="focus-card-status">未开始 · 准备好就按下</span>
+                  </div>
+                  <p class="settings-note">专注时桌宠会切到安静姿态、面罩亮起专注环，并暂停主动搭话；最后 5 分钟只做轻提示，不弹窗打断你。托盘与侧栏都可以随时暂停或结束。</p>
                 </div>
 
                 <div id="settingsSystemGroup" class="settings-group settings-system-group">

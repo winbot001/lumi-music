@@ -49,6 +49,14 @@ const state = {
   },
   shortcutStatuses: [],
   systemStatus: null,
+  // Phase 5 番茄钟：主进程每秒广播精简快照，渲染层只负责显示与控制。
+  focus: null,
+  focusConfig: {
+    focusMinutes: 25,
+    breakMinutes: 5,
+    muteDuringFocus: false,
+    notifyOnComplete: true,
+  },
 };
 
 // --------------------------------------------------------------- audio graph & pet beat detector
@@ -2189,6 +2197,238 @@ $('#btnTestNotification')?.addEventListener('click', sendTestNotification);
 if (window.lumi.onSystemStatus) window.lumi.onSystemStatus((status) => applySystemStatus(status));
 syncSystemSettingsUI();
 
+// --------------------------------------------------------------- Phase 5 · 专注 / 番茄钟
+
+const FOCUS_PRESETS = [15, 25, 45, 60];
+const FOCUS_LAST5_MS = 5 * 60 * 1000;
+let focusRestoreToastShown = false;
+
+function focusFormatClock(ms) {
+  const total = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return minutes + ':' + String(seconds).padStart(2, '0');
+}
+
+function focusEngaged(snapshot) {
+  const phase = snapshot && snapshot.phase;
+  return phase === 'focusing' || phase === 'paused' || phase === 'breaking';
+}
+
+function maybeFocusRestoreToast(snapshot) {
+  if (!snapshot || !snapshot.restoreExpired || focusRestoreToastShown) return;
+  focusRestoreToastShown = true;
+  toast('上次的专注计时已到期，已为你结算完成');
+}
+
+function applyFocusState(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return;
+  state.focus = snapshot;
+  if (snapshot.config) state.focusConfig = { ...state.focusConfig, ...snapshot.config };
+  renderFocusUI();
+  maybeFocusRestoreToast(snapshot);
+  if (snapshot.event === 'complete') {
+    toast('专注完成 · 已完成 ' + (snapshot.completedCount || 0) + ' 轮');
+  } else if (snapshot.event === 'break-complete') {
+    toast('休息结束，随时可以开始下一轮');
+  }
+}
+
+function renderFocusUI() {
+  const snapshot = state.focus;
+  const config = state.focusConfig;
+  const phase = (snapshot && snapshot.phase) || 'idle';
+  const remaining = Number.isFinite(snapshot && snapshot.remainingMs) ? snapshot.remainingMs : 0;
+  const clock = phase === 'idle' ? config.focusMinutes + ':00' : focusFormatClock(remaining);
+  const engaged = focusEngaged(snapshot);
+  const last5 =
+    phase === 'focusing' &&
+    (!!(snapshot && snapshot.last5Done) || remaining <= FOCUS_LAST5_MS);
+  const completedCount = Number.isFinite(snapshot && snapshot.completedCount) ? snapshot.completedCount : 0;
+
+  document.body.classList.toggle('focus-active', phase === 'focusing' || phase === 'paused');
+  document.body.classList.toggle('focus-break', phase === 'breaking');
+  document.body.classList.toggle('focus-paused', phase === 'paused');
+  document.body.classList.toggle('focus-last5', last5);
+
+  const title = $('#focusCapsuleTitle');
+  const sub = $('#focusCapsuleSub');
+  const clockEl = $('#focusCapsuleClock');
+  if (title) {
+    title.textContent =
+      phase === 'focusing'
+        ? '专注中'
+        : phase === 'paused'
+          ? '已暂停'
+          : phase === 'breaking'
+            ? '休息中'
+            : phase === 'completed'
+              ? '本轮完成'
+              : '开始专注';
+  }
+  if (sub) {
+    sub.textContent =
+      phase === 'focusing'
+        ? '请勿打扰'
+        : phase === 'paused'
+          ? '接着计时'
+          : phase === 'breaking'
+            ? '放松一下'
+            : phase === 'completed'
+              ? '累计 ' + completedCount + ' 轮'
+              : config.focusMinutes + ' 分钟番茄钟';
+  }
+  if (clockEl) clockEl.textContent = phase === 'completed' ? '完成' : clock;
+  const stopBtn = $('#btnFocusStop');
+  if (stopBtn) stopBtn.hidden = !engaged;
+
+  const chip = $('#focusTodayChip');
+  if (chip) chip.textContent = '已完成 ' + completedCount + ' 轮';
+
+  const durationHint = $('#focusDurationHint');
+  if (durationHint) {
+    durationHint.textContent = config.focusMinutes + ' 分钟专注 · ' + config.breakMinutes + ' 分钟休息';
+  }
+
+  const minutesInput = $('#focusMinutesInput');
+  const breakInput = $('#focusBreakInput');
+  if (minutesInput && document.activeElement !== minutesInput) minutesInput.value = String(config.focusMinutes);
+  if (breakInput && document.activeElement !== breakInput) breakInput.value = String(config.breakMinutes);
+
+  $$('#focusPresetSeg button').forEach((btn) => {
+    const active = Number(btn.dataset.focusMinutes) === config.focusMinutes;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+
+  $$('[data-focus-toggle]').forEach((btn) => {
+    const on = !!config[btn.dataset.focusToggle];
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+
+  const cardStart = $('#btnFocusCardStart');
+  if (cardStart) {
+    cardStart.textContent =
+      phase === 'focusing'
+        ? '暂停'
+        : phase === 'paused'
+          ? '继续'
+          : phase === 'breaking'
+            ? '跳过休息'
+            : '开始专注';
+    cardStart.dataset.mode = phase;
+  }
+  const cardStop = $('#btnFocusCardStop');
+  if (cardStop) cardStop.hidden = !engaged;
+
+  const status = $('#focusCardStatus');
+  if (status) {
+    status.classList.toggle('is-breaking', phase === 'breaking');
+    if (phase === 'focusing') status.innerHTML = '进行中 · 剩余 <strong>' + clock + '</strong>';
+    else if (phase === 'paused') status.innerHTML = '已暂停 · 剩余 <strong>' + clock + '</strong>';
+    else if (phase === 'breaking') status.innerHTML = '休息中 · 剩余 <strong>' + clock + '</strong>';
+    else if (phase === 'completed') status.innerHTML = '本轮完成 · 累计 <strong>' + completedCount + '</strong> 轮';
+    else status.textContent = '未开始 · 准备好就按下';
+  }
+}
+
+async function refreshFocusState() {
+  if (!window.lumi || !window.lumi.focusGet) return;
+  try {
+    const snapshot = await window.lumi.focusGet();
+    if (snapshot) {
+      state.focus = snapshot;
+      if (snapshot.config) state.focusConfig = { ...state.focusConfig, ...snapshot.config };
+      renderFocusUI();
+      maybeFocusRestoreToast(snapshot);
+    }
+  } catch {
+    /* 保持占位 UI，不阻断播放器启动 */
+  }
+}
+
+async function runFocusCommand(invoke, successMessage) {
+  let snapshot = null;
+  try {
+    snapshot = await invoke();
+  } catch {
+    toast('专注操作失败，请重试');
+    return null;
+  }
+  if (snapshot) applyFocusState(snapshot);
+  if (successMessage) toast(successMessage);
+  return snapshot;
+}
+
+async function focusToggleFromUI() {
+  if (!window.lumi || !window.lumi.focusStart) return;
+  const phase = (state.focus && state.focus.phase) || 'idle';
+  if (phase === 'focusing') {
+    await runFocusCommand(() => window.lumi.focusPause(), '专注已暂停');
+  } else if (phase === 'paused') {
+    await runFocusCommand(() => window.lumi.focusResume(), '继续专注');
+  } else if (phase === 'breaking') {
+    await runFocusCommand(() => window.lumi.focusStop(), '已结束休息');
+  } else {
+    const minutes = state.focusConfig.focusMinutes;
+    await runFocusCommand(() => window.lumi.focusStart({ minutes }), '开始专注 ' + minutes + ' 分钟');
+  }
+}
+
+async function focusStopFromUI() {
+  if (!window.lumi || !window.lumi.focusStop) return;
+  await runFocusCommand(() => window.lumi.focusStop(), '已结束本轮专注');
+}
+
+async function focusUpdateConfig(patch, message) {
+  if (!window.lumi || !window.lumi.focusUpdateConfig) return;
+  // 先乐观更新输入态，主进程返回后以权威快照为准。
+  state.focusConfig = { ...state.focusConfig, ...patch };
+  renderFocusUI();
+  await runFocusCommand(() => window.lumi.focusUpdateConfig(patch), message || '');
+}
+
+$('#btnFocusCapsule')?.addEventListener('click', focusToggleFromUI);
+$('#btnFocusStop')?.addEventListener('click', focusStopFromUI);
+$('#btnFocusCardStart')?.addEventListener('click', focusToggleFromUI);
+$('#btnFocusCardStop')?.addEventListener('click', focusStopFromUI);
+
+$$('#focusPresetSeg button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const minutes = Number(btn.dataset.focusMinutes);
+    if (!FOCUS_PRESETS.includes(minutes)) return;
+    focusUpdateConfig({ focusMinutes: minutes }, '专注时长：' + minutes + ' 分钟');
+  });
+});
+
+function bindFocusNumberInput(input, key, min, max, label) {
+  if (!input) return;
+  input.addEventListener('change', () => {
+    const raw = Number(input.value);
+    const value = Number.isFinite(raw) ? Math.min(max, Math.max(min, Math.round(raw))) : state.focusConfig[key];
+    input.value = String(value);
+    focusUpdateConfig({ [key]: value }, label + '：' + value + ' 分钟');
+  });
+}
+bindFocusNumberInput($('#focusMinutesInput'), 'focusMinutes', 1, 180, '专注时长');
+bindFocusNumberInput($('#focusBreakInput'), 'breakMinutes', 1, 60, '休息时长');
+
+$$('[data-focus-toggle]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const key = btn.dataset.focusToggle;
+    const next = !state.focusConfig[key];
+    const messages = {
+      muteDuringFocus: next ? '已开启专注自动静音' : '已关闭专注自动静音',
+      notifyOnComplete: next ? '已开启结束通知' : '已关闭结束通知',
+    };
+    focusUpdateConfig({ [key]: next }, messages[key] || '设置已更新');
+  });
+});
+
+if (window.lumi.onFocusState) window.lumi.onFocusState((snapshot) => applyFocusState(snapshot));
+renderFocusUI();
+
 async function togglePinWindow(force) {
   if (!window.lumi.togglePin) return;
   state.pinned = !!(await window.lumi.togglePin(force));
@@ -2317,6 +2557,7 @@ function switchTab(name) {
     syncVisualModeUI();
     syncLayoutTier();
     syncSystemSettingsUI();
+    renderFocusUI();
     if ($('#libCount')) $('#libCount').textContent = `${state.library.length} 首歌曲`;
   }
 }
@@ -3295,6 +3536,7 @@ startMemoryListenReporting();
   renderPlayIcons();
   switchTab(state.tab || 'now');
   await refreshSystemStatus();
+  await refreshFocusState();
 
   if (state.library.length) {
     state.queue = state.library.slice();

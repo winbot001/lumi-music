@@ -79,4 +79,14 @@ contextBridge.exposeInMainWorld('lumi', {
   memoryExport: () => ipcRenderer.invoke('memory:export'),
   memoryClear: () => ipcRenderer.invoke('memory:clear'),
   onMemoryState: on('memory:state'),
+
+  // ---- 专注 / 番茄钟（Phase 5）----
+  focusGet: () => ipcRenderer.invoke('focus:get'),
+  // payload: { minutes } / { durationMs } / { break: true, minutes: 5 }
+  focusStart: (payload) => ipcRenderer.invoke('focus:start', payload),
+  focusPause: () => ipcRenderer.invoke('focus:pause'),
+  focusResume: () => ipcRenderer.invoke('focus:resume'),
+  focusStop: () => ipcRenderer.invoke('focus:stop'),
+  focusUpdateConfig: (patch) => ipcRenderer.invoke('focus:update-config', patch),
+  onFocusState: on('focus:state'),
 });
