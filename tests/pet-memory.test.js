@@ -11,6 +11,7 @@ const {
   VERSION,
   AFFINITY_TIERS,
   POKE_FLOOR,
+  WOODEN_FISH_MAX,
   affinityTier,
 } = require('../lib/pet-memory.js');
 const lines = require('../renderer/pet-lines.js');
@@ -31,6 +32,7 @@ const CONTRACT_KEYS = [
   'topTracks',
   'pokeCountToday',
   'focusCompletedTotal',
+  'woodenFishCount',
   'affinity',
 ];
 
@@ -70,6 +72,7 @@ test('initialises the version-1 contract atomically in userData', () => {
   assert.deepEqual(raw.topTracks, []);
   assert.equal(raw.pokeCountToday, 0);
   assert.equal(raw.focusCompletedTotal, 0);
+  assert.equal(raw.woodenFishCount, 0);
   assert.equal(raw.affinity, 30);
 });
 
@@ -428,4 +431,56 @@ test('memory + line bank produce a real next-day opening context', () => {
   const text = lines.renderLine(line.text, opened);
   assert.match(text, /2/);
   assert.doesNotMatch(text, /\{|topTrack|topArtist|seenDays|closeHour/);
+});
+test('Pack A: wooden fish taps persist, upgrade old memory files and stay capped', () => {
+  const dir = tempDir();
+  const now = at(2026, 3, 1, 9);
+  fs.mkdirSync(dir, { recursive: true });
+  // 旧版 pet-memory.json 没有 woodenFishCount：升级只补默认 0，绝不丢老数据。
+  const old = {
+    version: 1,
+    displayName: 'Lumi',
+    firstSeenDate: '2026-02-01',
+    lastOpenDate: '2026-03-01',
+    seenDays: 5,
+    lastCloseHour: 1,
+    previousCloseHour: 2,
+    totalListenSec: 120,
+    artistCounts: { A: 2 },
+    trackCounts: {},
+    pokeCountToday: 1,
+    focusCompletedTotal: 2,
+    affinity: 44,
+  };
+  fs.writeFileSync(path.join(dir, 'pet-memory.json'), JSON.stringify(old), 'utf8');
+
+  const mem = new PetMemory({ dir, now });
+  assert.equal(mem.data.woodenFishCount, 0);
+  assert.equal(mem.data.seenDays, 5, 'upgrade keeps the old counters');
+  assert.equal(mem.data.totalListenSec, 120);
+  assert.equal(mem.data.affinity, 44);
+
+  const before = mem.data.affinity;
+  const first = mem.recordInteraction({ kind: 'wooden_fish' });
+  assert.equal(first.woodenFishCount, 1);
+  assert.equal(mem.data.affinity, Math.min(100, before + 1), 'one gentle +1');
+  assert.equal(readFile(mem).woodenFishCount, 1, 'count is flushed to disk');
+
+  for (let i = 0; i < 400; i += 1) mem.recordInteraction({ kind: 'wooden_fish' });
+  assert.equal(mem.data.woodenFishCount, 401);
+  assert.equal(mem.data.affinity, 100, 'affinity is capped at 100');
+  assert.equal(mem.summary().woodenFishCount, 401);
+  assert.equal(mem.openResult(false).woodenFishCount, 401);
+
+  const reopened = new PetMemory({ dir, now });
+  assert.equal(reopened.data.woodenFishCount, 401, 'count survives a restart');
+
+  // 脏值：负数归零，天文数字收敛到上限。
+  fs.writeFileSync(mem.file, JSON.stringify({ ...reopened.snapshot(), woodenFishCount: -9 }), 'utf8');
+  assert.equal(new PetMemory({ dir, now }).data.woodenFishCount, 0);
+  fs.writeFileSync(mem.file, JSON.stringify({ ...reopened.snapshot(), woodenFishCount: 1e12 }), 'utf8');
+  assert.equal(new PetMemory({ dir, now }).data.woodenFishCount, WOODEN_FISH_MAX);
+
+  const cleared = new PetMemory({ dir, now }).clear(now);
+  assert.equal(cleared.woodenFishCount, 0);
 });

@@ -1261,6 +1261,8 @@
     clickTimer = window.setTimeout(() => {
       clickTimer = 0;
       lastClickToggle = { at: now(), hasTrack: state.hasTrack, title: state.title, playing: state.playing };
+      // Pack A：木鱼态下单点 = 手敲一下，不误触播放/暂停。
+      if (packATapIntercept()) return;
       motion('interact');
       registerPoke();
       togglePlayback();
@@ -2017,7 +2019,7 @@
     left.prepend(visorSection.wrap);
 
     // 12 Stance
-    const stanceSection = debugSection('Stances（12）');
+    const stanceSection = debugSection('Stances（' + catalog.stances.length + '）');
     const stanceButtons = [];
     for (const stance of catalog.stances) {
       const btn = debugButton(stance.label, '', () => {
@@ -2516,6 +2518,352 @@
     },
   };
 
+  // === Pack A · activities & sfx ===
+  //
+  // 生活化道具活动（敲木鱼 / 打字工作 / 扫地整理 / 捧杯休息）、极轻 WebAudio
+  // 拟声、木鱼功德记忆。全部增量逻辑，不改动任何既有播放器控制路径：
+  //  - 消费可选的 window.lumi.onPetActivity（包 B 会在 main/preload 接通）
+  //  - 监听 onPetSettings 的 sfxEnabled / dnd，统一喂给 pet-sfx 门控
+  //  - 木鱼态下单点桌宠 = 手敲木鱼（不误触播放/暂停），双击仍打开播放器
+  //  - 番茄钟进入 breaking 自动切 charging_sip 陪着歇；focusing 可选打字工作
+
+  const packA = {
+    sfxEnabled: true,
+    dnd: false,
+    meritTaps: 0,
+    activity: null,
+    focusPhase: 'idle',
+    focusTyping: false,
+    lastMeritAt: 0,
+  };
+
+  const ACTIVITY_META = [
+    ['wooden_fish', '敲木鱼'],
+    ['typing_work', '打字工作'],
+    ['sweeping_tidy', '扫地整理'],
+    ['charging_sip', '捧杯休息'],
+  ];
+
+  // 飘字偶尔换口味：功德为主，偶尔穿插心静 / 焦虑 -1 / Bug -1。
+  const MERIT_LINES = [
+    ['功德 +1', 'gold', 0.68],
+    ['心静 +1', 'gold', 0.16],
+    ['焦虑 -1', 'cyan', 0.1],
+    ['Bug -1', 'cyan', 0.06],
+  ];
+
+  function sfxEngine() {
+    try {
+      return window.LumiPetSfx && typeof window.LumiPetSfx.defaultSfx === 'function'
+        ? window.LumiPetSfx.defaultSfx()
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function playSfx(name) {
+    try {
+      const engine = sfxEngine();
+      if (engine && typeof engine.play === 'function') engine.play(name);
+    } catch {
+      /* 声音永远不是主功能 */
+    }
+  }
+
+  function applySfxSettings(settings) {
+    const next = settings && typeof settings === 'object' ? settings : {};
+    if (next.sfxEnabled !== undefined) packA.sfxEnabled = !!next.sfxEnabled;
+    if (next.dnd !== undefined) packA.dnd = !!next.dnd;
+    try {
+      sfxEngine()?.configure?.({ enabled: packA.sfxEnabled, dnd: packA.dnd });
+    } catch {
+      /* optional bridge */
+    }
+  }
+
+  function pickMeritLine() {
+    const roll = Math.random();
+    let acc = 0;
+    for (const [line, tone, weight] of MERIT_LINES) {
+      acc += weight;
+      if (roll <= acc) return { line, tone };
+    }
+    return { line: MERIT_LINES[0][0], tone: MERIT_LINES[0][1] };
+  }
+
+  // 功德飘字借 HTML 层 #particles：SVG 内做文字动画会让整张矢量图每帧重栅格化。
+  function spawnMeritText(line, tone) {
+    if (!particles || document.hidden || reduceMotion) return false;
+    if (particles.childElementCount >= PARTICLE_MAX) return false;
+    const el = document.createElement('span');
+    el.className = 'particle merit' + (tone === 'cyan' ? ' alt' : '');
+    el.style.setProperty('--l', (34 + Math.random() * 20).toFixed(1) + 'px');
+    el.style.setProperty('--t', (86 + Math.random() * 8).toFixed(1) + 'px');
+    el.style.setProperty('--dx', (-2 + Math.random() * 12).toFixed(1) + 'px');
+    el.style.setProperty('--dy', (-19 - Math.random() * 8).toFixed(1) + 'px');
+    el.style.setProperty('--dur', (1.25 + Math.random() * 0.35).toFixed(2) + 's');
+    el.style.setProperty('--delay', (Math.random() * 0.08).toFixed(2) + 's');
+    el.style.setProperty('--rot', ((Math.random() - 0.5) * 12).toFixed(0) + 'deg');
+    el.style.setProperty('--sc', (0.9 + Math.random() * 0.16).toFixed(2));
+    el.textContent = line;
+    particles.appendChild(el);
+    const cleanup = () => el.remove();
+    el.addEventListener('animationend', cleanup, { once: true });
+    el.addEventListener('animationcancel', cleanup, { once: true });
+    return true;
+  }
+
+  function currentActivityName() {
+    const info = motion('getActivity') || motion('getDebugState') || {};
+    return info && info.activity ? String(info.activity) : '';
+  }
+
+  function startPackActivity(name, options = {}) {
+    const applied = motion('setActivity', name, options);
+    if (!applied) return false;
+    packA.activity = name;
+    if (options.speak === true) {
+      const label = ACTIVITY_META.find(([id]) => id === name);
+      speak('interact', { sub: name }, { proactive: false });
+      if (label && !hasSpeech()) showTrackBubble(label[1], 2200);
+    }
+    return true;
+  }
+
+  function stopPackActivity(options = {}) {
+    const stopped = motion('stopActivity', options);
+    packA.activity = '';
+    return !!stopped;
+  }
+
+  function tapWoodenFish(source = 'manual') {
+    const result = motion('tapWoodenFish', { auto: source === 'auto' });
+    return !!(result && result.ok);
+  }
+
+  // 每次敲击（自动节拍 + 手敲）都记一笔功德：计数与关系度都在主进程落盘。
+  window.addEventListener('lumi:pet-woodfish-tap', (event) => {
+    const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
+    packA.meritTaps += 1;
+    packA.lastMeritAt = now();
+    reportMemoryInteraction('wooden_fish');
+    const picked = pickMeritLine();
+    spawnMeritText(picked.line, picked.tone);
+    if (detail.auto !== true && packA.meritTaps % 9 === 0) playSfx('chime');
+  });
+
+  // 木鱼态下的单击：手敲木鱼而不是播放/暂停。双击（dblclick）仍然打开播放器。
+  function packATapIntercept() {
+    if (state.snapLock) return false;
+    if (currentActivityName() !== 'wooden_fish') return false;
+    return tapWoodenFish('manual');
+  }
+
+  // 摸头 / 戳天线各配一声极轻拟声，音量低到只有凑近才听得出。
+  window.addEventListener('lumi:pet-event', (event) => {
+    const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
+    const sub = mapPetEvent(detail);
+    if (sub === 'head') playSfx('pet_head');
+    else if (sub === 'antenna') playSfx('poke_antenna');
+  });
+
+  // 第一次用户手势里解锁 AudioContext：之后的自动节拍才能真的响。
+  document.addEventListener(
+    'pointerdown',
+    () => {
+      try {
+        sfxEngine()?.unlock?.();
+      } catch {
+        /* 解锁失败就静音运行 */
+      }
+    },
+    { once: true, passive: true }
+  );
+
+  function normalizeActivityName(raw) {
+    const key = String(raw == null ? '' : raw)
+      .trim()
+      .toLowerCase()
+      .replace(/^activity[-_:]/, '')
+      .replace(/[-_\s]/g, '_');
+    if (!key) return null;
+    const map = {
+      wooden_fish: 'wooden_fish',
+      woodenfish: 'wooden_fish',
+      woodfish: 'wooden_fish',
+      fish: 'wooden_fish',
+      typing_work: 'typing_work',
+      typing: 'typing_work',
+      typingwork: 'typing_work',
+      code: 'typing_work',
+      sweeping_tidy: 'sweeping_tidy',
+      sweeping: 'sweeping_tidy',
+      sweep: 'sweeping_tidy',
+      sweepingtidy: 'sweeping_tidy',
+      library_tidy: 'sweeping_tidy',
+      charging_sip: 'charging_sip',
+      charging: 'charging_sip',
+      sip: 'charging_sip',
+      charging_sip_: 'charging_sip',
+      stop: '',
+      none: '',
+      idle: '',
+      activity_stop: '',
+      activitystop: '',
+    };
+    return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null;
+  }
+
+  function applyExternalActivity(payload) {
+    const raw =
+      typeof payload === 'string'
+        ? payload
+        : payload && typeof payload === 'object'
+          ? payload.activity || payload.action || payload.name || payload.id || ''
+          : '';
+    const name = normalizeActivityName(raw);
+    if (name === null) return false;
+    if (!name) return stopPackActivity();
+    return startPackActivity(name);
+  }
+
+  try {
+    window.lumi.onPetActivity?.((payload) => {
+      try {
+        applyExternalActivity(payload);
+      } catch {
+        /* 活动桥接失败不影响播放器 */
+      }
+    });
+  } catch {
+    /* preload 还没有 onPetActivity（包 B 接通前） */
+  }
+
+  try {
+    window.lumi.onPetSettings?.((settings) => applySfxSettings(settings));
+  } catch {
+    /* preload missing */
+  }
+
+  // 番茄钟：breaking 自动捧杯歇着；focusing 可选切打字工作（默认关，调试栏可开）。
+  function applyFocusActivity(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return;
+    const phase = String(snapshot.phase || 'idle');
+    const event = String(snapshot.event || '');
+    const previous = packA.focusPhase;
+    packA.focusPhase = phase;
+    if (phase === 'breaking') {
+      // 等 Phase 5 的姿态恢复跑完再切，避免两边互相覆盖。
+      schedule(() => {
+        if (packA.focusPhase !== 'breaking') return;
+        startPackActivity('charging_sip', { lockStance: false });
+        playSfx('chime');
+      }, 160);
+      return;
+    }
+    if (phase === 'focusing') {
+      if (packA.focusTyping && (event === 'start' || previous !== 'focusing')) {
+        startPackActivity('typing_work', { lockStance: true });
+      }
+      return;
+    }
+    if (previous === 'breaking' && currentActivityName() === 'charging_sip') {
+      stopPackActivity();
+    }
+  }
+
+  try {
+    window.lumi.onFocusState?.((snapshot) => {
+      try {
+        applyFocusActivity(snapshot);
+      } catch {
+        /* ignore */
+      }
+    });
+  } catch {
+    /* preload missing */
+  }
+
+  // --pet-preview 调试栏：生活活动（4）+ 手敲一下 + 音效开关。
+  function mountActivityDebugPanel() {
+    if (!isPreview || !debugPanel) return;
+    const columns = debugPanel.querySelectorAll('.dbg-col');
+    if (!columns.length) return;
+    const section = debugSection('生活活动（4）');
+    for (const [id, label] of ACTIVITY_META) {
+      const btn = debugButton(label, '', () => {
+        motion('setDirectorAuto', false);
+        startPackActivity(id, { lockStance: true, speak: true });
+        window.setTimeout(() => {
+          if (debugInputs) syncArmSliders(motion('getDebugState')?.armPose);
+        }, 90);
+      });
+      btn.dataset.activity = id;
+      btn.title = 'activity · ' + id;
+      section.grid.append(btn);
+    }
+    const tapBtn = debugButton('手敲一下', 'preset', () => {
+      if (currentActivityName() !== 'wooden_fish') {
+        startPackActivity('wooden_fish', { lockStance: true });
+      }
+      window.setTimeout(() => tapWoodenFish('manual'), 80);
+    });
+    tapBtn.dataset.activity = 'tap';
+    tapBtn.title = 'tap · wooden_fish';
+    section.grid.append(tapBtn);
+    const stopBtn = debugButton('收道具', '', () => {
+      stopPackActivity();
+    });
+    stopBtn.dataset.activity = 'stop';
+    section.grid.append(stopBtn);
+    const sfxBtn = debugButton('音效：开', '', (button) => {
+      packA.sfxEnabled = !packA.sfxEnabled;
+      try {
+        sfxEngine()?.configure?.({ enabled: packA.sfxEnabled, dnd: packA.dnd });
+      } catch {
+        /* ignore */
+      }
+      button.textContent = packA.sfxEnabled ? '音效：开' : '音效：关';
+      button.classList.toggle('is-active', packA.sfxEnabled === false);
+    });
+    sfxBtn.dataset.activity = 'sfx';
+    section.grid.append(sfxBtn);
+    columns[0].append(section.wrap);
+  }
+
+  // 验收 / CDP 扶手：不引入任何常驻 UI。
+  window.lumiPetPhaseA = {
+    setActivity: (name, options) => applyExternalActivity(typeof name === 'string' ? name : name),
+    start: (name) => startPackActivity(name, { lockStance: true, speak: false }),
+    stop: () => stopPackActivity(),
+    tapWoodenFish: () => tapWoodenFish('manual'),
+    setSfx: (patch) => applySfxSettings(patch || {}),
+    setDnd: (value) => applySfxSettings({ dnd: value }),
+    setFocusTyping: (value) => {
+      packA.focusTyping = !!value;
+      return packA.focusTyping;
+    },
+    mountDebugPanel: () => mountActivityDebugPanel(),
+    getDebugState() {
+      const motionState = motion('getDebugState') || {};
+      return {
+        activity: motionState.activity || '',
+        prop: motionState.prop || 'none',
+        woodenFishTaps: motionState.woodenFishTaps || 0,
+        sessionTaps: packA.meritTaps,
+        stance: motionState.stance || '',
+        mood: motionState.mood || '',
+        sfx: sfxEngine()?.getState?.() || null,
+        sfxEnabled: packA.sfxEnabled,
+        dnd: packA.dnd,
+        focusPhase: packA.focusPhase,
+        focusTyping: packA.focusTyping,
+        meritLines: MERIT_LINES.map(([line]) => line),
+      };
+    },
+  };
+
   // ------------------------------------------------------------- boot
 
   // The pet is awake as soon as the app starts. It only dozes off after two
@@ -2530,6 +2878,7 @@
   scheduleSleepCheck();
   buildDebugPanel();
   mountSpeechDebugPanel();
+  mountActivityDebugPanel();
   schedule(() => {
     if (!state.awake) applyHitTest();
   }, 600);

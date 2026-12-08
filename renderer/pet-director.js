@@ -35,6 +35,12 @@
     transitionChance: 0.45,
     historyLimit: 24,
     historyView: 5,
+    // Pack A：待机/休息期低频率进入生活化活动姿态（敲木鱼 / 打字 / 扫地 / 捧杯）。
+    // 低频 + 独立 LRU 冷却，避免每 10 秒就"摆道具"。
+    activity: {
+      chance: 0.18,
+      cooldown: [150000, 300000],
+    },
   };
 
   function createDirector(options = {}) {
@@ -117,6 +123,45 @@
       state.stance = next;
       state.stanceDwellUntil = now + stanceDwell(next);
       return next !== previous ? next : null;
+    }
+
+    // ---------------------------------------------------------- Pack A · activities
+    //
+    // 生活化活动只在调用方显式允许（allowActivity）时出现：待机、休息、hover
+    // 这些"没事干"的阶段。听歌 / 专注 / 睡眠仍然走原来的动作池。
+    function activityPool() {
+      const ids = Array.isArray(lib.ACTIVITY_STANCES) ? lib.ACTIVITY_STANCES : [];
+      return ids.filter((id) => !!lib.STANCES[id]);
+    }
+
+    function maybeActivity(ctx) {
+      if (!ctx || ctx.allowActivity !== true) return null;
+      const pool = activityPool();
+      if (!pool.length) return null;
+      const now = sessionNow(ctx);
+      const chance = ctx.activityChance == null ? limits.activity.chance : Number(ctx.activityChance);
+      if (!(rng() < chance)) return null;
+      const eligible = pool.filter((id) => !isCooling('activity:' + id, now) && id !== state.stance);
+      if (!eligible.length) return null;
+      const id = eligible[Math.floor(rng() * eligible.length)];
+      const cooldownUntil = now + randRange(limits.activity.cooldown);
+      state.cooldowns.set('activity:' + id, cooldownUntil);
+      const dwell = lib.STANCES[id].dwell || [14000, 26000];
+      const dwellMs = randRange(dwell);
+      state.stance = id;
+      state.stanceDwellUntil = now + dwellMs;
+      const entry = {
+        kind: 'activity',
+        id: null,
+        label: 'activity',
+        stance: id,
+        at: now,
+        dwellMs,
+        cooldownUntil,
+        params: null,
+      };
+      record(entry);
+      return entry;
     }
 
     function record(entry) {
@@ -235,6 +280,9 @@
     function choose(ctx = {}) {
       const now = sessionNow(ctx);
       syncStance(ctx);
+      // 活动姿态优先于普通原子动作：一旦决定"过日子"，就让这段时间安静地过完。
+      const activity = maybeActivity(ctx);
+      if (activity) return activity;
       const restChance = ctx.restChance == null ? limits.restChance : ctx.restChance;
       if (restChance > 0 && rng() < restChance) {
         const stanceChanged = maybeAdvanceStance(ctx);

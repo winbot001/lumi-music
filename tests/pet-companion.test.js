@@ -8,6 +8,8 @@ const {
   ACTION_LIST,
   ACTION_WHITELIST,
   PLAYER_ACTIONS,
+  PET_ACTIONS,
+  HISTORY_LIMIT,
   FOCUS_MINUTES,
   VOICE_REASONS,
   MODEL_REASONS,
@@ -16,6 +18,7 @@ const {
   normalizeContext,
   composeReply,
   ask,
+  createConversationHistory,
   sanitizeAction,
   sanitizeSpeakText,
   isQuietHour,
@@ -562,4 +565,97 @@ test('companion: composeReply 直接接受意图对象', () => {
   const reply = composeReply(parseIntent('下一首'), CTX);
   assert.equal(reply.action, ACTIONS.NEXT);
   assert.equal(reply.kind, 'action');
+});
+// ---------------------------------------------------------------- Pack A · 生活活动 / 短记忆
+
+test('companion: Pack A 生活活动指令全部落在白名单内', () => {
+  const cases = [
+    ['敲木鱼', ACTIONS.WOODEN_FISH],
+    ['敲会儿木鱼', ACTIONS.WOODEN_FISH],
+    ['假装工作', ACTIONS.TYPING_WORK],
+    ['敲代码', ACTIONS.TYPING_WORK],
+    ['扫地', ACTIONS.SWEEPING_TIDY],
+    ['整理曲库', ACTIONS.LIBRARY_TIDY],
+    ['喝杯茶', ACTIONS.CHARGING_SIP],
+    ['歇会儿', ACTIONS.CHARGING_SIP],
+    ['停下', ACTIONS.ACTIVITY_STOP],
+  ];
+  for (const [text, action] of cases) {
+    const intent = parseIntent(text);
+    assert.equal(intent.kind, 'action', text);
+    assert.equal(intent.action, action, text);
+    assert.ok(ACTION_WHITELIST.has(action), text);
+    assert.ok(PET_ACTIONS.has(action), text + ' 应属于桌宠动作');
+    assert.equal(PLAYER_ACTIONS.has(action), false, text + ' 不应走播放器通道');
+    assert.deepEqual(sanitizeAction(action), { action, args: {} });
+  }
+  const reply = ask('敲会儿木鱼', CTX);
+  assert.equal(reply.action, ACTIONS.WOODEN_FISH);
+  assert.ok(reply.reply.length > 0);
+  assert.equal(reply.mood, 'happy');
+});
+
+test('companion: 木鱼功德问答读取持久化计数', () => {
+  const withCount = ask('敲了多少下木鱼', { ...CTX, memory: { ...CTX.memory, woodenFishCount: 42 } });
+  assert.equal(withCount.kind, 'question');
+  assert.equal(withCount.reply.includes('42'), true);
+  assert.equal(withCount.reply.includes('功德'), true);
+
+  const empty = ask('敲了多少下木鱼', { ...CTX, memory: { ...CTX.memory, woodenFishCount: 0 } });
+  assert.equal(empty.reply.includes('还没敲过'), true);
+
+  // 「敲木鱼」仍然是指令，不会被功德问答吞掉。
+  assert.equal(parseIntent('敲木鱼').kind, 'action');
+  assert.equal(parseIntent('木鱼敲了几下').kind, 'question');
+});
+
+test('companion: 8 轮短期历史支撑"刚才说啥 / 再来一次"', () => {
+  const history = createConversationHistory();
+  assert.equal(history.limit, HISTORY_LIMIT);
+  for (let i = 1; i <= 12; i += 1) {
+    history.push({
+      user: '第 ' + i + ' 轮问话',
+      reply: '第 ' + i + ' 轮回答。',
+      action: i === 12 ? ACTIONS.WOODEN_FISH : ACTIONS.NONE,
+    });
+  }
+  assert.equal(history.size(), 8, 'history is bounded to 8 rounds');
+  assert.equal(history.list()[0].user, '第 5 轮问话');
+  assert.equal(history.latest(1)[0].reply, '第 12 轮回答。');
+  assert.equal(history.messages().length, 16);
+
+  const context = { ...CTX, ...history.context() };
+  const recall = ask('刚才说啥', context);
+  assert.equal(recall.kind, 'question');
+  assert.equal(recall.reply.includes('第 12 轮回答'), true);
+
+  const again = ask('再说一遍', context);
+  assert.equal(again.action, ACTIONS.WOODEN_FISH);
+  assert.equal(again.kind, 'action');
+
+  const nothing = ask('刚才说啥', CTX);
+  assert.ok(nothing.reply.length > 0);
+
+  history.clear();
+  assert.equal(history.size(), 0);
+});
+
+test('companion: 模型上下文带最近 8 轮历史但绝不带密钥', () => {
+  const history = createConversationHistory();
+  for (let i = 1; i <= 10; i += 1) {
+    history.push({ user: '历史问句 ' + i, reply: '历史回答 ' + i });
+  }
+  const messages = buildModelMessages({
+    context: CTX,
+    text: '接着聊',
+    apiKey: 'sk-very-secret',
+    history: history.list(),
+  });
+  const joined = messages.map((item) => item.content).join('\n');
+  assert.equal(messages[0].role, 'system');
+  assert.equal(messages[messages.length - 1].role, 'user');
+  assert.equal(messages.length, 1 + 16 + 1, '8 轮 = 16 条历史消息');
+  assert.equal(joined.includes('sk-very-secret'), false);
+  assert.equal(joined.includes('历史问句 10'), true);
+  assert.equal(joined.includes('历史问句 1\n'), false, '最早的轮次被裁掉');
 });
