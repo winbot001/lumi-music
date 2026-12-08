@@ -94,7 +94,6 @@ body.morph-to-wide .sidebar {
 .tl:hover { filter: brightness(1.12); transform: scale(1.06); }
 .tl-close { background: #ff5f57; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
 .tl-min { background: #febc2e; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
-.tl-min.active { box-shadow: 0 0 0 2px rgba(254, 188, 46, 0.36), inset 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
 .tl-zoom { background: #28c840; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
 
 .brand { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, 0.92); }
@@ -212,6 +211,12 @@ body.morph-to-wide .sidebar {
 .kbd-pill { flex: 0 0 auto; font-size: 10px; padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.1); color: var(--text-secondary); }
 .search-capsule:hover { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.2); color: #fff; }
 .title-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+/* 齿轮设置按钮：打开设置页时保持明确的激活高亮，与置顶 / 紧凑 / 队列区分。 */
+#btnSettings.active {
+  background: color-mix(in srgb, var(--accent-bright) 30%, rgba(255, 255, 255, 0.12));
+  color: #fff;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-bright) 62%, transparent);
+}
 
 .content {
   flex: 1; min-height: 0; overflow-y: auto; padding: 22px 26px 96px;
@@ -223,7 +228,32 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 .view.active { display: flex; flex-direction: column; }
 @keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 /* Now Playing Stage */
-.view-now { justify-content: center; }
+.view-now { justify-content: center; position: relative; }
+/* 沉浸舞台入口只属于「正在播放」页：胶囊按钮 + 文案，避免和窗口最大化混淆。 */
+.now-stage-tools { position: absolute; top: 0; right: 2px; display: flex; justify-content: flex-end; z-index: 3; }
+.stage-immersive-btn {
+  height: 30px; padding: 0 12px 0 10px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px) saturate(1.2);
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
+}
+.stage-immersive-btn svg {
+  width: 14px; height: 14px; fill: none; stroke: currentColor;
+  stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0;
+}
+.stage-immersive-btn:hover {
+  background: color-mix(in srgb, var(--accent-bright) 26%, rgba(255, 255, 255, 0.12));
+  border-color: color-mix(in srgb, var(--accent-bright) 52%, transparent);
+  color: #fff;
+}
+.stage-immersive-btn:active { transform: scale(0.96); }
+.stage-immersive-btn.active {
+  color: #fff;
+  background: color-mix(in srgb, var(--accent-bright) 34%, rgba(255, 255, 255, 0.12));
+  border-color: color-mix(in srgb, var(--accent-bright) 66%, transparent);
+}
 .stage-grid {
   display: grid; grid-template-columns: minmax(250px, 316px) minmax(0, 1fr);
   gap: 36px; align-items: center; max-width: 900px; width: 100%; margin: 0 auto;
@@ -1024,6 +1054,7 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
   .drawer-close-btn { display: inline-flex; }
   .sidebar .traffic { display: none; }
   .titlebar-compact-left { display: flex; }
+  .title-actions { gap: 2px; }
   .search-capsule-text { display: none; }
   .search-capsule { flex: 0 0 auto; padding: 0 10px; }
   .toolbar-pill span { display: none; }
@@ -1036,6 +1067,7 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
 
   .content { padding: 14px 16px 104px; overflow-x: hidden; }
   .stage-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; justify-items: center; text-align: center; }
+  .now-stage-tools { position: static; justify-content: center; margin-bottom: 2px; }
   .stage-meta-panel { gap: 12px; }
   .cover-3d-wrap { width: 212px; height: 212px; }
   .disc-wrap { width: 224px; height: 224px; }

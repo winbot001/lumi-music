@@ -706,11 +706,11 @@ function updatePetFusionCard() {
   const active = state.playing && !audio.paused;
   card.classList.toggle('syncing', active);
   if (active && state.current) {
-    text.textContent = `节拍同步中 · ${state.current.title}`;
+    text.textContent = '正在伴舞 · 点击仅留桌宠';
   } else if (state.current) {
-    text.textContent = '已就绪 · 点击专注桌面宠物';
+    text.textContent = '已就绪 · 点击仅留桌宠';
   } else {
-    text.textContent = '待机伴随 · 点击专注桌宠';
+    text.textContent = '待机伴随 · 点击仅留桌宠';
   }
 }
 
@@ -2026,7 +2026,7 @@ function closeOverlays(except = null) {
     document.body.classList.remove('immersive-open');
     $('#immersiveOverlay').classList.remove('open');
     $('#immersiveOverlay').setAttribute('aria-hidden', 'true');
-    $('#btnImmersive').classList.remove('active');
+    syncImmersiveButton();
   }
   if (except !== 'cmd' && state.cmdOpen) {
     closeCmdPalette();
@@ -2064,6 +2064,16 @@ function setQueueOpen(open) {
   }
 }
 
+function syncImmersiveButton() {
+  const btn = $('#btnImmersive');
+  if (!btn) return;
+  const open = !!state.immersiveOpen;
+  btn.classList.toggle('active', open);
+  btn.setAttribute('aria-expanded', String(open));
+  btn.title = open ? '退出沉浸式播放舞台' : '展开沉浸式播放舞台';
+  btn.setAttribute('aria-label', open ? '退出沉浸式播放舞台' : '展开沉浸式播放舞台');
+}
+
 function setImmersiveOpen(open) {
   const nextOpen = !!open;
   if (nextOpen) closeOverlays('immersive');
@@ -2071,7 +2081,7 @@ function setImmersiveOpen(open) {
   document.body.classList.toggle('immersive-open', nextOpen);
   $('#immersiveOverlay').classList.toggle('open', nextOpen);
   $('#immersiveOverlay').setAttribute('aria-hidden', String(!nextOpen));
-  $('#btnImmersive').classList.toggle('active', nextOpen);
+  syncImmersiveButton();
   if (nextOpen) {
     drawSpectrumFrame(!state.playing || audio.paused);
     if (state.playing && !audio.paused) startVisualizer();
@@ -2873,7 +2883,8 @@ function switchTab(name) {
   $$('[data-act="settings"]').forEach((btn) => {
     btn.classList.toggle('active', onSettings);
     btn.setAttribute('aria-expanded', String(onSettings));
-    btn.title = onSettings ? '返回上一页面' : '打开设置页';
+    btn.setAttribute('aria-label', onSettings ? '退出设置页' : '打开设置页');
+    btn.title = onSettings ? '退出设置页' : '打开设置页';
   });
   $$('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === name));
   closeOverlays();
