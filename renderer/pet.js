@@ -1204,6 +1204,11 @@
 
   function bootGreeting() {
     if (p3.bootGreeted || state.snapLock) return;
+    // Phase 6：若记忆快照已经用 next_day 开场，就不再补一句普通 boot。
+    if (p6.nextDaySpoken) {
+      p3.bootGreeted = true;
+      return;
+    }
     p3.bootGreeted = true;
     speak('boot', { bucket: p3Bucket(p3Hour()) }, { proactive: true });
   }
@@ -1322,6 +1327,12 @@
       ['连听 1h', 'long_listen', { minutes: 60 }, {}],
       ['连听 2h', 'long_listen', { minutes: 120 }, {}],
       ['深夜', 'late_night', {}, {}],
+      [
+        '次日引用',
+        'next_day',
+        { sub: 'top_artist', topArtist: '周杰伦', topTrack: '夜曲', seenDays: 4, closeHour: '2' },
+        {},
+      ],
       ['唤醒', 'idle_wake', {}, {}],
       ['悬停', 'interact', { sub: 'hover' }, {}],
       ['天线', 'interact', { sub: 'antenna' }, {}],
@@ -1774,6 +1785,237 @@
       }
     }
   }
+
+  // ------------------------------------------------------------- Phase 6 · memory & night
+  //
+  // Additive block: memory snapshot -> next-day opening line, gentle affinity
+  // reporting from pokes / touches, and the 23:00–04:59 ambience arc. Nothing
+  // here touches the Phase 5 focus integration.
+
+  const p6 = {
+    memory: null,
+    open: null,
+    affinity: 30,
+    tier: 'newcomer',
+    memoryReady: false,
+    nextDaySpoken: false,
+    nightMode: null,
+  };
+
+  function p6TierOf(value) {
+    if (window.LumiPetLines && typeof window.LumiPetLines.affinityTier === 'function') {
+      return window.LumiPetLines.affinityTier(value);
+    }
+    const number = Number(value);
+    const safe = Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : 30;
+    if (safe < 35) return 'newcomer';
+    if (safe < 70) return 'familiar';
+    return 'close';
+  }
+
+  function applyAffinity(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return p6.affinity;
+    p6.affinity = Math.max(0, Math.min(100, number));
+    p6.tier = p6TierOf(p6.affinity);
+    body.dataset.affinity = p6.tier;
+    try {
+      window.lumiSpeech?.setAffinity?.(p6.affinity);
+    } catch {
+      /* speech engine optional */
+    }
+    return p6.affinity;
+  }
+
+  function reportMemoryInteraction(kind) {
+    if (!window.lumi || typeof window.lumi.memoryRecord !== 'function') return null;
+    try {
+      const pending = window.lumi.memoryRecord({ kind });
+      if (pending && typeof pending.then === 'function') {
+        pending
+          .then((result) => {
+            if (result && Number.isFinite(result.affinity)) applyAffinity(result.affinity);
+          })
+          .catch(() => {});
+      }
+      return pending;
+    } catch {
+      return null;
+    }
+  }
+
+  function hasYesterdayContext() {
+    const open = p6.open;
+    if (!open || open.isNewDay !== true) return false;
+    return open.previousCloseHour !== null && open.previousCloseHour !== undefined
+      ? true
+      : !!open.topArtist || !!open.topTrack;
+  }
+
+  function maybeSpeakNextDay() {
+    if (!p6.memoryReady || p3.bootGreeted || p6.nextDaySpoken || state.snapLock) return null;
+    if (!hasYesterdayContext()) return null;
+    const open = p6.open || {};
+    const closeHour =
+      open.closeHour ||
+      (open.previousCloseHour !== null && open.previousCloseHour !== undefined
+        ? String(open.previousCloseHour)
+        : '');
+    const ctx = {
+      topArtist: open.topArtist || '',
+      topTrack: open.topTrack || '',
+      seenDays: open.seenDays || 1,
+      previousCloseHour: open.previousCloseHour,
+      closeHour,
+      affinity: p6.affinity,
+      tier: p6.tier,
+    };
+    if (window.LumiPetLines && typeof window.LumiPetLines.pickNextDaySub === 'function') {
+      ctx.sub = window.LumiPetLines.pickNextDaySub(open);
+    }
+    const result = speak('next_day', ctx, { proactive: true });
+    if (result && result.spoken) {
+      p6.nextDaySpoken = true;
+      // next_day 占用了本次开机首句，boot 不再补话。
+      p3.bootGreeted = true;
+    }
+    return result;
+  }
+
+  function applyMemoryPayload(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.data && typeof payload.data === 'object') p6.memory = payload.data;
+    if (payload.open && typeof payload.open === 'object') p6.open = payload.open;
+    p6.memoryReady = true;
+    const affinity =
+      payload.data && Number.isFinite(payload.data.affinity) ? payload.data.affinity : payload.affinity;
+    applyAffinity(affinity);
+    maybeSpeakNextDay();
+  }
+
+  // 主进程在桌宠 load 完成后广播快照；memoryGet 是防止广播先于监听注册的兜底。
+  try {
+    window.lumi.onMemoryState?.(applyMemoryPayload);
+  } catch {
+    /* preload missing */
+  }
+  if (window.lumi && typeof window.lumi.memoryGet === 'function') {
+    try {
+      Promise.resolve(window.lumi.memoryGet()).then(applyMemoryPayload).catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // 戳与摸：每一下都记，主进程负责温和的关系度曲线。
+  petWrap.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (!event || event.button !== 0) return;
+      if (event.target && event.target.closest && event.target.closest('.hud')) return;
+      reportMemoryInteraction('poke');
+    },
+    { passive: true }
+  );
+
+  window.addEventListener('lumi:pet-event', (event) => {
+    const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
+    const sub = mapPetEvent(detail);
+    if (sub === 'head' || sub === 'antenna' || sub === 'core' || sub === 'arm') {
+      reportMemoryInteraction('stroke');
+    } else if (sub === 'longpress') {
+      reportMemoryInteraction('companion');
+    }
+  });
+
+  // ------------------------------------------------------------- night ambience
+
+  function p6Hour() {
+    return new Date(p3Now()).getHours();
+  }
+
+  function p6IsNightHour() {
+    if (window.LumiPetLines && typeof window.LumiPetLines.isNightModeHour === 'function') {
+      return window.LumiPetLines.isNightModeHour(p6Hour());
+    }
+    const hour = p6Hour();
+    return hour >= 23 || hour < 5;
+  }
+
+  function p6RestingStance() {
+    if (state.playing || state.dragging) return;
+    const hour = p6Hour();
+    const stance = hour >= 1 && hour < 5 ? 'drowsy' : 'daydream';
+    try {
+      motion('setStance', stance, { force: true });
+    } catch {
+      /* motion library optional */
+    }
+  }
+
+  /**
+   * Toggle body.night-mode for 23:00–04:59. Exposed for verification so a
+   * screenshot can pin the clock to 23:30 without waiting for wall time.
+   */
+  function applyNightMode(force) {
+    const on = p6IsNightHour();
+    const changed = on !== p6.nightMode;
+    p6.nightMode = on;
+    body.classList.toggle('night-mode', on);
+    body.dataset.night = on ? '1' : '0';
+    document.documentElement.style.setProperty('--night-tempo', on ? '1.25' : '1');
+    if (on) {
+      const debug = state.snapLock ? null : motion('getDebugState');
+      const stance = debug && debug.stance;
+      const resting = stance === 'daydream' || stance === 'drowsy' || stance === 'deep_sleep';
+      if (!state.snapLock && (changed || force === true || !resting)) p6RestingStance();
+    } else if (changed) {
+      // Leaving the night window hands control back to the idle director.
+      try {
+        motion('setDirectorAuto', true);
+      } catch {
+        /* ignore */
+      }
+    }
+    return on;
+  }
+
+  window.setInterval(() => {
+    if (state.snapLock) return;
+    applyNightMode(false);
+  }, 60000);
+  schedule(() => applyNightMode(true), 800);
+
+  // Verification / debugging facade (CDP, preview, future tests).
+  window.lumiPetPhase6 = {
+    applyMemoryPayload,
+    applyAffinity,
+    refreshNightMode: (force = true) => applyNightMode(force !== false),
+    isNightMode: () => body.classList.contains('night-mode'),
+    speakNextDay() {
+      p6.memoryReady = true;
+      p3.bootGreeted = false;
+      p6.nextDaySpoken = false;
+      return maybeSpeakNextDay();
+    },
+    setClock(fn) {
+      if (typeof fn === 'function') window.__petNow = fn;
+      else delete window.__petNow;
+    },
+    simulateInteraction: (kind) => reportMemoryInteraction(kind),
+    getDebugState() {
+      return {
+        affinity: p6.affinity,
+        tier: p6.tier,
+        memoryReady: p6.memoryReady,
+        nextDaySpoken: p6.nextDaySpoken,
+        nightMode: !!p6.nightMode,
+        nightClass: body.classList.contains('night-mode'),
+        open: p6.open,
+        memory: p6.memory,
+      };
+    },
+  };
 
   // ------------------------------------------------------------- boot
 

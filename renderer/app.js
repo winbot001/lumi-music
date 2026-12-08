@@ -3047,6 +3047,208 @@ function demoOnline() {
   }));
 }
 
+// --------------------------------------------------------------- Phase 6 · 记忆与隐私
+// 设置页最底部的独立分组：展示 Lumi 记住了什么，并提供导出 / 清空。
+// 数据只在主进程 userData/pet-memory.json，渲染进程不直接碰文件系统。
+
+const MEMORY_TIER_COPY = {
+  newcomer: { label: '初见', hint: '初见 · 还在一点点熟悉，Lumi 说话会克制些' },
+  familiar: { label: '熟络', hint: '熟络 · 已经能自然聊天，偶尔会主动搭话' },
+  close: { label: '亲近', hint: '亲近 · 很熟了，Lumi 会更松弛地陪你' },
+};
+
+const memoryPanel = {
+  data: null,
+  open: null,
+  confirming: false,
+};
+
+function memoryTierOf(affinity) {
+  const value = Number(affinity);
+  if (!Number.isFinite(value) || value < 35) return 'newcomer';
+  if (value < 70) return 'familiar';
+  return 'close';
+}
+
+function formatMemoryDuration(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  if (total <= 0) return '还没有开始';
+  if (total < 60) return total + ' 秒';
+  const minutes = Math.round(total / 60);
+  if (minutes < 60) return minutes + ' 分钟';
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? hours + ' 小时 ' + rest + ' 分' : hours + ' 小时';
+}
+
+function formatMemoryHour(hour) {
+  const value = Number(hour);
+  if (!Number.isInteger(value) || value < 0 || value > 23) return '暂无记录';
+  return String(value).padStart(2, '0') + ':00';
+}
+
+function renderMemoryTopList(selector, items, describe) {
+  const root = $(selector);
+  if (!root) return;
+  root.innerHTML = '';
+  const list = Array.isArray(items) ? items.slice(0, 5) : [];
+  if (!list.length) {
+    const empty = document.createElement('li');
+    empty.className = 'is-empty';
+    empty.textContent = '还没有听歌记录';
+    root.append(empty);
+    return;
+  }
+  list.forEach((item, index) => {
+    const row = document.createElement('li');
+    const rank = document.createElement('span');
+    rank.className = 'memory-rank';
+    rank.textContent = String(index + 1).padStart(2, '0');
+    const name = document.createElement('span');
+    name.className = 'memory-name';
+    name.textContent = describe(item).name;
+    name.title = describe(item).title || describe(item).name;
+    const count = document.createElement('span');
+    count.className = 'memory-count';
+    count.textContent = describe(item).count;
+    row.append(rank, name, count);
+    root.append(row);
+  });
+}
+
+function renderMemoryPanel() {
+  const data = memoryPanel.data;
+  if (!data) return;
+  const tier = MEMORY_TIER_COPY[memoryTierOf(data.affinity)] || MEMORY_TIER_COPY.newcomer;
+  const setText = (selector, text) => {
+    const node = $(selector);
+    if (node) node.textContent = text;
+  };
+  setText('#memorySeenDays', String(data.seenDays || 1) + ' 天');
+  setText('#memoryFirstSeen', '第一次见面：' + (data.firstSeenDate || '—'));
+  setText('#memoryListenTotal', formatMemoryDuration(data.totalListenSec));
+  setText('#memoryAffinity', String(data.affinity) + ' / 100');
+  setText('#memoryAffinityTier', tier.hint);
+  setText('#memoryCloseHour', formatMemoryHour(data.previousCloseHour));
+  if (!data.previousCloseHour && Number.isInteger(data.lastCloseHour)) {
+    setText('#memoryCloseHour', formatMemoryHour(data.lastCloseHour) + '（本次）');
+  }
+
+  renderMemoryTopList('#memoryTopArtists', data.topArtists, (item) => ({
+    name: item.name,
+    title: item.name,
+    count: String(item.count),
+  }));
+  renderMemoryTopList('#memoryTopTracks', data.topTracks, (item) => ({
+    name: item.name,
+    title: item.artist ? item.name + ' · ' + item.artist : item.name,
+    count: String(item.count),
+  }));
+
+  const hint = $('#memoryFileHint');
+  if (hint) {
+    hint.textContent =
+      '记忆文件：userData/pet-memory.json（全本地存储，不上传任何服务器）· 当前关系度 ' +
+      data.affinity +
+      ' / 100';
+  }
+}
+
+function applyMemoryPayload(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  if (payload.data && typeof payload.data === 'object') memoryPanel.data = payload.data;
+  if (payload.open && typeof payload.open === 'object') memoryPanel.open = payload.open;
+  renderMemoryPanel();
+}
+
+async function refreshMemoryPanel() {
+  if (!window.lumi || typeof window.lumi.memoryGet !== 'function') return;
+  try {
+    applyMemoryPayload(await window.lumi.memoryGet());
+  } catch {
+    /* 记忆面板失败不能阻断播放器 */
+  }
+}
+
+function setMemoryConfirm(open) {
+  memoryPanel.confirming = !!open;
+  const box = $('#memoryClearConfirm');
+  if (box) box.hidden = !memoryPanel.confirming;
+  const clearBtn = $('#btnMemoryClear');
+  if (clearBtn) clearBtn.setAttribute('aria-expanded', String(memoryPanel.confirming));
+}
+
+async function exportMemory() {
+  if (!window.lumi || typeof window.lumi.memoryExport !== 'function') return;
+  try {
+    const result = await window.lumi.memoryExport();
+    if (result && result.saved) toast('记忆已导出：' + result.path);
+    else if (result && result.reason === 'canceled') toast('已取消导出');
+    else toast('导出失败，请重试');
+  } catch {
+    toast('导出失败，请重试');
+  }
+}
+
+async function clearMemory() {
+  if (!window.lumi || typeof window.lumi.memoryClear !== 'function') return;
+  try {
+    const result = await window.lumi.memoryClear();
+    applyMemoryPayload(result);
+    setMemoryConfirm(false);
+    toast('记忆已清空，关系和听歌记录都回到初始状态');
+  } catch {
+    toast('清空失败，请重试');
+  }
+}
+
+function bindMemoryPanel() {
+  $('#btnMemoryExport')?.addEventListener('click', exportMemory);
+  $('#btnMemoryClear')?.addEventListener('click', () => setMemoryConfirm(!memoryPanel.confirming));
+  $('#btnMemoryClearCancel')?.addEventListener('click', () => setMemoryConfirm(false));
+  $('#btnMemoryClearConfirm')?.addEventListener('click', clearMemory);
+  // 进入设置页时刷新一次（不修改 switchTab，避免与并行阶段冲突）。
+  document.addEventListener(
+    'click',
+    (event) => {
+      const trigger = event.target && event.target.closest ? event.target.closest('[data-act="settings"]') : null;
+      if (trigger) window.setTimeout(refreshMemoryPanel, 80);
+    },
+    true
+  );
+  if (window.lumi && typeof window.lumi.onMemoryState === 'function') {
+    window.lumi.onMemoryState(applyMemoryPayload);
+  }
+  refreshMemoryPanel();
+}
+
+// 播放中每 30 秒增量上报：副歌听歌时长 + 当前歌手 / 曲目进入 Top5。
+let memoryListenTicker = 0;
+function reportMemoryListenSlice() {
+  if (!window.lumi || typeof window.lumi.memoryRecord !== 'function') return;
+  if (!state.current || audio.paused || !state.playing) return;
+  try {
+    Promise.resolve(
+      window.lumi.memoryRecord({
+        kind: 'listen',
+        seconds: 30,
+        title: state.current.title,
+        artist: state.current.artist,
+      })
+    ).catch(() => {});
+  } catch {
+    /* 记忆写入失败不能影响播放 */
+  }
+}
+
+function startMemoryListenReporting() {
+  window.clearInterval(memoryListenTicker);
+  memoryListenTicker = window.setInterval(reportMemoryListenSlice, 30000);
+}
+
+bindMemoryPanel();
+startMemoryListenReporting();
+
 (async function boot() {
   const saved = await window.lumi.loadState();
   if (saved) {

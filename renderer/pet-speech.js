@@ -44,6 +44,7 @@
   // track changes may refresh every 1.5s without feeling laggy.
   const PASSIVE_COOLDOWN = {
     boot: 3000,
+    next_day: 3000,
     play_first: 2000,
     track_change: 1500,
     rapid_skip: 2000,
@@ -118,12 +119,26 @@
       ? Math.max(0, config.dedupeWindowMs)
       : DEDUPE_WINDOW;
     const cooldowns = Object.assign({}, PASSIVE_COOLDOWN, config.passiveCooldownMs || {});
+    const initialAffinity = Number.isFinite(config.affinity)
+      ? Math.min(100, Math.max(0, Number(config.affinity)))
+      : 30;
+
+    function resolveTier(value) {
+      if (bank && typeof bank.affinityTier === 'function') return bank.affinityTier(value);
+      const number = Number(value);
+      const safe = Number.isFinite(number) ? Math.min(100, Math.max(0, number)) : 30;
+      if (safe < 35) return 'newcomer';
+      if (safe < 70) return 'familiar';
+      return 'close';
+    }
 
     const state = {
       enabled: config.enabled === false ? false : true,
       suppressProactive: config.suppressProactive === true,
       suppressReason: config.suppressProactive === true ? String(config.suppressReason || 'manual') : '',
       activeDisplayName: displayName,
+      affinity: initialAffinity,
+      affinityTier: resolveTier(initialAffinity),
       lastLineId: '',
       usedAtById: new Map(),
       lastSpokenAtByScene: new Map(),
@@ -242,9 +257,14 @@
      * - in both cases the previous line cannot be repeated immediately.
      */
     function pickLine(pool, timeMs) {
+      const tiered =
+        bank && typeof bank.filterPoolForTier === 'function'
+          ? bank.filterPoolForTier(pool, state.affinityTier)
+          : pool;
+      const candidates = Array.isArray(tiered) && tiered.length ? tiered : pool;
       const fresh = [];
       const stale = [];
-      for (const line of pool) {
+      for (const line of candidates) {
         const usedAt = state.usedAtById.get(line.id);
         if (usedAt === undefined || timeMs - usedAt >= dedupeWindowMs) fresh.push(line);
         else stale.push({ line, usedAt });
@@ -356,6 +376,22 @@
       return state.activeDisplayName;
     }
 
+    /**
+     * Phase 6: relationship tier gently changes which lines can be picked.
+     * Newcomers skip the most intimate lines, close companions skip the
+     * distant ones; there is no other penalty.
+     */
+    function setAffinity(value) {
+      const number = Number(value);
+      state.affinity = Number.isFinite(number) ? Math.min(100, Math.max(0, number)) : 30;
+      state.affinityTier = resolveTier(state.affinity);
+      return { affinity: state.affinity, tier: state.affinityTier };
+    }
+
+    function getAffinity() {
+      return { affinity: state.affinity, tier: state.affinityTier };
+    }
+
     function getState() {
       const timeMs = now();
       prune(timeMs);
@@ -384,6 +420,8 @@
         remainingDay: Math.max(0, proactiveDayLimit - state.dayCount),
         dedupeWindowMs,
         dedupeTracked: state.usedAtById.size,
+        affinity: state.affinity,
+        affinityTier: state.affinityTier,
         lastLineId: state.lastLineId,
         cooldowns: cooldownsLeft,
         logCount: logs.length,
@@ -401,6 +439,8 @@
       getEnabled,
       setSuppressProactive,
       setDisplayName,
+      setAffinity,
+      getAffinity,
       getState,
       getRecentLogs,
       // exposed for debugging / tests, not part of the public contract

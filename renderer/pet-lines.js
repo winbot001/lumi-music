@@ -49,6 +49,12 @@
       mood: 'late_night',
       label: '深夜听歌',
     },
+    // Phase 6：次日开机引用。isNewDay 且存在有效昨日上下文时优先于 boot。
+    next_day: {
+      subs: ['general', 'yesterday_close', 'top_artist', 'top_track', 'streak'],
+      mood: 'happy',
+      label: '次日开机引用',
+    },
     idle_wake: {
       subs: ['default'],
       mood: 'happy',
@@ -227,6 +233,46 @@
       ],
     },
 
+    // 次日引用：语气分档由 tone 字段表达（reserved=克制 / warm=自然 / close=松弛），
+    // 具体选句倾向由 filterPoolForTier 按关系度过滤。
+    next_day: {
+      general: [
+        { text: '又见面了。昨天的歌单我留着，今天继续？', tone: 'warm' },
+        { text: '开机了。昨天没听完的那首，今天还在。', tone: 'warm' },
+        { text: '我记得你，昨天也在这张桌面。', tone: 'close' },
+        { text: '换了一天，歌单还在原地等你。', tone: 'reserved' },
+        { text: '早安。今天的耳朵准备好了吗？', tone: 'warm' },
+      ],
+      yesterday_close: [
+        { text: '昨天 {closeHour} 点才收工，今天别开机就硬撑。', tone: 'close' },
+        { text: '{name} 记着你昨晚 {closeHour} 点才关灯。今天听点轻的。', tone: 'close' },
+        { text: '昨晚熬到 {closeHour} 点，今天先慢一点。', tone: 'warm' },
+        { text: '你昨天收工时是 {closeHour} 点。今晚想早点吗？', tone: 'reserved' },
+        { text: '昨天那么晚，今天我不催你，只提醒喝水。', tone: 'warm' },
+      ],
+      top_artist: [
+        { text: '昨天你循环最多的是 {topArtist}，我记下了。', tone: 'warm' },
+        { text: '{topArtist} 最近很常来，今天要不要接着听？', tone: 'warm' },
+        { text: '我记得你最近偏 {topArtist}。', tone: 'close' },
+        { text: '上次开机你听了很多 {topArtist}，今天换不换？', tone: 'reserved' },
+        { text: '{topArtist} 的歌单还没听腻吧？', tone: 'warm' },
+      ],
+      top_track: [
+        { text: '昨天 {topTrack} 出现得最多，今天还想听吗？', tone: 'warm' },
+        { text: '我把 {topTrack} 记在了最上面。', tone: 'close' },
+        { text: '最近你总回到 {topTrack}。', tone: 'warm' },
+        { text: '昨天没听够的 {topTrack}，今天可以补上。', tone: 'close' },
+        { text: '{topTrack} 昨天陪你最久。', tone: 'reserved' },
+      ],
+      streak: [
+        { text: '连续第 {seenDays} 天见到你了。', tone: 'warm' },
+        { text: '第 {seenDays} 天了，桌面还是这张。', tone: 'reserved' },
+        { text: '我们又见面了，今天是第 {seenDays} 天。', tone: 'warm' },
+        { text: '连续 {seenDays} 天，我开始习惯你开机的声音。', tone: 'close' },
+        { text: '第 {seenDays} 天。今天想从哪首开始？', tone: 'warm' },
+      ],
+    },
+
     late_night: {
       default: [
         '快十二点了。音量我记住了。',
@@ -354,16 +400,33 @@
     },
   };
 
+  // 关系度语气标签：直接给既有场景补充轻量 tone，不重写台词正文。
+  // reserved = 初见克制，warm = 自然，close = 熟络松弛。
+  const TONE_OVERRIDES = {
+    'boot.morning': ['reserved', 'warm', 'reserved', 'warm', 'close', 'warm'],
+    'boot.afternoon': ['warm', 'reserved', 'warm', 'close', 'warm', 'reserved'],
+    'boot.evening': ['close', 'warm', 'close', 'warm', 'warm', 'reserved'],
+    'boot.late_night': ['reserved', 'close', 'warm', 'warm', 'close', 'warm'],
+    'interact.hover': ['reserved', 'warm', 'close', 'warm'],
+    'late_night.default': [
+      'warm', 'close', 'reserved', 'warm', 'close', 'reserved',
+      'warm', 'close', 'reserved', 'warm', 'close', 'reserved',
+      'warm', 'close', 'reserved', 'warm', 'close', 'reserved',
+    ],
+  };
+
   function normalizeLine(scene, sub, entry, index) {
     const isObject = entry && typeof entry === 'object';
     const text = isObject ? entry.text : entry;
     const fallbackMood = (SCENE_DEFS[scene] && SCENE_DEFS[scene].mood) || 'idle';
+    const toneOverrides = TONE_OVERRIDES[scene + '.' + sub] || [];
     return {
       id: scene + '.' + sub + '.' + String(index + 1).padStart(2, '0'),
       text: String(text),
       mood: (isObject && entry.mood) || fallbackMood,
       scene,
       sub,
+      tone: (isObject && entry.tone) || toneOverrides[index] || '',
       action: (isObject && entry.action) || null,
     };
   }
@@ -463,6 +526,10 @@
     minutes: '60',
     count: '3',
     time: '这个点',
+    topArtist: '你最近常听的那位',
+    topTrack: '最近常听的那首',
+    seenDays: '两',
+    closeHour: '很晚',
   };
 
   function safeValue(value) {
@@ -514,11 +581,78 @@
     return tidy(output.replace(/[{}]/g, ''));
   }
 
+  // ------------------------------------------------------------- Phase 6
+  // 关系度三档与深夜时间判定都放在台词库里：纯函数、可单测，桌宠只负责调用。
+  const AFFINITY_TIERS = Object.freeze({
+    newcomer: Object.freeze({ min: 0, max: 34, label: '初见' }),
+    familiar: Object.freeze({ min: 35, max: 69, label: '熟络' }),
+    close: Object.freeze({ min: 70, max: 100, label: '亲近' }),
+  });
+
+  function affinityTier(value) {
+    const number = Number(value);
+    const safe = Number.isFinite(number) ? Math.min(100, Math.max(0, number)) : 30;
+    if (safe < AFFINITY_TIERS.familiar.min) return 'newcomer';
+    if (safe < AFFINITY_TIERS.close.min) return 'familiar';
+    return 'close';
+  }
+
+  /**
+   * Tone-aware selection. Newcomers never get the most intimate lines and a
+   * close companion never gets the distant ones; the middle tier keeps all.
+   * Falls back to the untouched pool when a scene has no tone tags, so old
+   * scenes behave exactly as before.
+   */
+  function filterPoolForTier(pool, tier) {
+    const list = Array.isArray(pool) ? pool : [];
+    if (!list.length) return [];
+    const named = tier === 'newcomer' || tier === 'familiar' || tier === 'close';
+    const level = named
+      ? tier
+      : Number.isFinite(Number(tier)) && tier !== null && tier !== ''
+        ? affinityTier(tier)
+        : 'familiar';
+    if (level === 'familiar') return list.slice();
+    const blocked = level === 'close' ? 'reserved' : 'close';
+    const kept = list.filter((line) => !line || line.tone !== blocked);
+    return kept.length ? kept : list.slice();
+  }
+
+  function isNightModeHour(hour) {
+    if (hour === null || hour === undefined || typeof hour === 'boolean') return false;
+    if (typeof hour === 'string' && !hour.trim()) return false;
+    const value = Number(hour);
+    if (!Number.isFinite(value)) return false;
+    return value >= 23 || value < 5;
+  }
+
+  /**
+   * Pick the most relevant next-day bucket. A late close is always the
+   * strongest memory; otherwise rotate between top artist / top track /
+   * streak / general so the same line does not open every morning.
+   */
+  function pickNextDaySub(ctx, random) {
+    const context = ctx && typeof ctx === 'object' ? ctx : {};
+    const rng = typeof random === 'function' ? random : Math.random;
+    const closeHour = Number(context.previousCloseHour);
+    const lateClose = Number.isFinite(closeHour) && (closeHour >= 23 || closeHour < 5);
+    if (lateClose) return 'yesterday_close';
+    const candidates = [];
+    if (context.topTrack) candidates.push('top_track');
+    if (context.topArtist) candidates.push('top_artist');
+    if (Number(context.seenDays) >= 2) candidates.push('streak');
+    candidates.push('general');
+    let index = Math.floor(rng() * candidates.length);
+    if (!Number.isFinite(index) || index < 0) index = 0;
+    return candidates[index % candidates.length];
+  }
+
   const api = {
     DEFAULT_DISPLAY_NAME,
     SCENE_DEFS,
     SCENE_GROUPS,
     TOTAL_LINES,
+    AFFINITY_TIERS,
     getAllLines: () => ALL_LINES.slice(),
     getPool,
     getLine,
@@ -529,6 +663,10 @@
     bucketForHour,
     resolveSub,
     renderLine,
+    affinityTier,
+    filterPoolForTier,
+    isNightModeHour,
+    pickNextDaySub,
   };
 
   if (typeof module === 'object' && module && module.exports) {

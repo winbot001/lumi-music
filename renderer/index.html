@@ -462,6 +462,71 @@
                     <button id="btnTestNotification" class="skin-auto-btn" type="button">测试通知</button>
                   </div>
                 </div>
+
+                <div id="settingsMemoryGroup" class="settings-group settings-memory-group">
+                  <div class="settings-group-head">
+                    <div>
+                      <h3>记忆与隐私</h3>
+                      <p class="settings-group-sub">Lumi 记得的东西全部保存在本机 userData/pet-memory.json，不出网、无遥测，可随时导出或清空。</p>
+                    </div>
+                    <span class="count-chip">仅本地</span>
+                  </div>
+
+                  <div class="settings-list memory-stat-list">
+                    <div class="setting-row memory-stat">
+                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
+                      <span><b>见面天数</b><small id="memoryFirstSeen">第一次见面：—</small></span>
+                      <span id="memorySeenDays" class="setting-value">—</span>
+                    </div>
+                    <div class="setting-row memory-stat">
+                      <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
+                      <span><b>累计听歌时长</b><small>只累计真正播放中的时间，暂停不计</small></span>
+                      <span id="memoryListenTotal" class="setting-value">—</span>
+                    </div>
+                    <div class="setting-row memory-stat">
+                      <span class="setting-icon"><svg><use href="#i-heart" /></svg></span>
+                      <span><b>关系度</b><small id="memoryAffinityTier">初见 · 还在一点点熟悉</small></span>
+                      <span id="memoryAffinity" class="setting-value">—</span>
+                    </div>
+                    <div class="setting-row memory-stat">
+                      <span class="setting-icon"><svg><use href="#i-disc" /></svg></span>
+                      <span><b>昨日收工时间</b><small>第二天开机时，Lumi 会据此问候你</small></span>
+                      <span id="memoryCloseHour" class="setting-value">—</span>
+                    </div>
+                  </div>
+
+                  <div class="memory-tops">
+                    <div class="memory-top-card">
+                      <b>最常听歌手 Top 5</b>
+                      <ol id="memoryTopArtists" class="memory-top-list"><li class="is-empty">还没有听歌记录</li></ol>
+                    </div>
+                    <div class="memory-top-card">
+                      <b>最常听曲目 Top 5</b>
+                      <ol id="memoryTopTracks" class="memory-top-list"><li class="is-empty">还没有听歌记录</li></ol>
+                    </div>
+                  </div>
+
+                  <p id="memoryFileHint" class="settings-note">记忆文件：userData/pet-memory.json（全本地存储，不上传任何服务器）</p>
+
+                  <div class="settings-inline-row memory-actions-row">
+                    <div class="settings-inline-meta">
+                      <b>数据自主</b>
+                      <small>导出一份可读 JSON，或清空全部记忆并恢复初始关系度</small>
+                    </div>
+                    <div class="memory-actions">
+                      <button id="btnMemoryExport" class="skin-auto-btn" type="button">导出记忆 JSON</button>
+                      <button id="btnMemoryClear" class="skin-auto-btn memory-danger-btn" type="button">清空全部记忆</button>
+                    </div>
+                  </div>
+
+                  <div id="memoryClearConfirm" class="memory-confirm" hidden>
+                    <p>清空后见面天数、听歌记录、Top 5 与关系度都会回到初始状态，且无法撤销。确定要清空吗？</p>
+                    <div class="memory-confirm-actions">
+                      <button id="btnMemoryClearCancel" class="confirm-btn" type="button">取消</button>
+                      <button id="btnMemoryClearConfirm" class="confirm-btn danger" type="button">确认清空</button>
+                    </div>
+                  </div>
+                </div>
               </div>
             </section>
           </main>

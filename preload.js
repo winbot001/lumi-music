@@ -72,4 +72,11 @@ contextBridge.exposeInMainWorld('lumi', {
   onSystemStatus: on('system:status'),
   // 主进程广播的桌宠静默状态，Phase 2 / Phase 3 窗口按需接入。
   onPetSettings: on('pet:settings'),
+
+  // ---- 本地最小记忆（Phase 6）：全本地、可查看、可导出、可清空 ----
+  memoryGet: () => ipcRenderer.invoke('memory:get'),
+  memoryRecord: (payload) => ipcRenderer.invoke('memory:record', payload),
+  memoryExport: () => ipcRenderer.invoke('memory:export'),
+  memoryClear: () => ipcRenderer.invoke('memory:clear'),
+  onMemoryState: on('memory:state'),
 });

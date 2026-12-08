@@ -1,0 +1,165 @@
+/* ---------------------------------------------------------------
+   Lumi · night ambience (Phase 6)
+
+   23:00–04:59 only. Everything here is transform / opacity / colour —
+   no blur, no backdrop-filter, no expensive repaint. The controller
+   toggles `body.night-mode`; this file only describes the mood.
+
+   Visual goals
+     - soft violet / blue low-light temperature, easier on the eyes;
+     - breathing and micro-motion feel ~0.8x slower;
+     - the resting stance prefers daydream / drowsy (handled in pet.js).
+--------------------------------------------------------------- */
+
+body.night-mode {
+  --night-violet: rgba(154, 140, 255, 0.9);
+  --night-blue: rgba(108, 148, 236, 0.62);
+  --night-ink: #ddd8ff;
+  --night-tempo: 1.25;
+}
+
+/* A single fixed compositing layer gives the pet a soft violet halo at
+   night without touching the desktop or adding a filter chain. */
+body.night-mode::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(
+      ellipse at 50% 60%,
+      rgba(154, 140, 255, 0.24) 0%,
+      rgba(108, 148, 236, 0.13) 38%,
+      rgba(58, 54, 120, 0.05) 62%,
+      rgba(20, 20, 48, 0) 78%
+    );
+  opacity: 0.95;
+}
+
+body.night-mode .scene,
+body.night-mode .hud {
+  position: relative;
+  z-index: 2;
+}
+
+body.night-mode .pet-svg {
+  opacity: 0.92;
+}
+
+body.night-mode .pet-shadow {
+  opacity: 0.78;
+}
+
+/* Keep the robot looking lit by cool moonlight instead of a white room. */
+body.night-mode .pet-shadow {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(70, 76, 150, 0.42) 0%,
+    rgba(52, 58, 118, 0.2) 48%,
+    rgba(30, 32, 80, 0) 76%
+  );
+}
+
+body.night-mode .side-light,
+body.night-mode .base-core,
+body.night-mode .antenna-tip {
+  opacity: 0.86;
+}
+
+/* Slower breathing / dancing / sleeping rhythm (~0.8x speed). */
+body.night-mode.sleeping .dance-layer {
+  animation-duration: 5.75s; /* 4.6s / 0.8 */
+}
+
+body.night-mode.dancing .pet-svg {
+  animation-duration: 3.5s; /* 2.8s / 0.8 */
+}
+
+body.night-mode.dancing .pet-shadow {
+  animation-duration: 1.15s; /* 0.92s / 0.8 */
+}
+
+body.night-mode.sleeping .sleep-z {
+  animation-duration: 4.5s; /* 3.6s / 0.8 */
+}
+
+body.night-mode.sleeping .sleep-z-2 {
+  animation-delay: -1.5s;
+}
+
+body.night-mode.sleeping .sleep-z-3 {
+  animation-delay: -3s;
+}
+
+/* Visor micro-display also calms down; only the long, cheap loops. */
+body.night-mode .visor-wave-bar {
+  animation-duration: 1.3s;
+}
+
+body.night-mode .visor-radar-sweep {
+  animation-duration: 3.5s;
+}
+
+body.night-mode .visor-charge-ring {
+  animation-duration: 8.75s;
+}
+
+body.night-mode .visor-corner-bracket {
+  animation-duration: 1.4s;
+}
+
+body.night-mode .visor-glyph .glyph-star,
+body.night-mode .visor-glyph .glyph-moon {
+  animation-duration: 2.4s;
+}
+
+/* Bubble copy gets a muted violet paper at night so it does not glow white. */
+body.night-mode #hud.hud .bubble {
+  background: rgba(30, 28, 62, 0.94);
+  border-color: rgba(154, 140, 255, 0.26);
+  box-shadow: 0 3px 14px rgba(8, 8, 26, 0.5);
+}
+
+body.night-mode #hud.hud .bubble::after {
+  background: rgba(30, 28, 62, 0.94);
+}
+
+body.night-mode #hud.hud .bubble-text {
+  color: var(--night-ink);
+}
+
+body.night-mode #hud.hud .bubble-action {
+  color: #d9d3ff;
+  background: rgba(154, 140, 255, 0.18);
+}
+
+body.night-mode #hud.hud .bubble[data-mood='late_night'] {
+  border-color: rgba(154, 140, 255, 0.34);
+}
+
+/* Snapshot-only dusk backdrop: the real window stays transparent. */
+body.snap.night-mode {
+  background:
+    radial-gradient(circle at 50% 42%, #34305e 0%, #221f45 46%, #14122e 78%, #0d0c22 100%);
+}
+
+body.snap.night-mode::before {
+  opacity: 0.7;
+}
+
+/* Respect the OS reduced-motion preference: keep the tint, drop the delay. */
+@media (prefers-reduced-motion: reduce) {
+  body.night-mode.sleeping .dance-layer,
+  body.night-mode.dancing .pet-svg,
+  body.night-mode.dancing .pet-shadow,
+  body.night-mode.sleeping .sleep-z,
+  body.night-mode .visor-wave-bar,
+  body.night-mode .visor-radar-sweep,
+  body.night-mode .visor-charge-ring,
+  body.night-mode .visor-corner-bracket,
+  body.night-mode .visor-glyph .glyph-star,
+  body.night-mode .visor-glyph .glyph-moon {
+    animation-duration: 0.001s;
+  }
+}

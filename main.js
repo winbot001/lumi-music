@@ -27,6 +27,7 @@ const { repairText, repairTrack } = require('./lib/text-repair');
 const petPhysics = require('./lib/pet-physics');
 const online = require('./lib/online');
 const systemShell = require('./lib/system-shell');
+const { PetMemory } = require('./lib/pet-memory');
 
 const ROOT = __dirname;
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.aiff', '.aif']);
@@ -70,6 +71,9 @@ let windowResize = null;
 let windowDrag = null;
 let windowMorph = null;
 let lastWideBounds = null;
+// ---------------------------------------------------------------- Phase 6 memory
+let petMemory = null;
+let memoryOpen = null;
 
 function repairStoredTrackText() {
   const patch = {};
@@ -522,6 +526,7 @@ function createMainWindow() {
     // 首次加载后把常驻状态推给设置页，避免渲染进程轮询。
     broadcastSystemStatus();
     broadcastPetSettings();
+    broadcastMemoryState();
   });
   mainWindow.once('ready-to-show', () => {
     if (!IS_SNAPSHOT && !IS_PET_PREVIEW) {
@@ -617,6 +622,8 @@ function createPetWindow() {
   petWindow.webContents.on('did-finish-load', () => {
     syncPet();
     broadcastPetSettings();
+    // 记忆快照必须在桌宠脚本注册 onMemoryState 之后送达：load 完成事件满足该时序。
+    broadcastMemoryState();
     try {
       petWindow.setIgnoreMouseEvents(true, { forward: true });
     } catch {
@@ -809,6 +816,43 @@ function broadcastPetSettings() {
   } catch {
     /* 窗口可能正在加载 */
   }
+}
+
+// ---------------------------------------------------------------- Phase 6 · memory bridge
+
+// 记忆只在本地：主进程是唯一读写方，渲染进程只通过 IPC 拿快照。
+function memoryPayload() {
+  if (!petMemory) return { data: null, open: null };
+  return { data: petMemory.snapshot(), open: memoryOpen };
+}
+
+function broadcastMemoryState() {
+  const payload = memoryPayload();
+  for (const win of [mainWindow, petWindow]) {
+    if (!win || win.isDestroyed()) continue;
+    try {
+      win.webContents.send('memory:state', payload);
+    } catch {
+      /* 窗口可能尚未 load 完成 */
+    }
+  }
+}
+
+// 跨午夜时桌宠/设置页也会调用 memory:get，这里顺手把“新的一天”结算掉。
+// onAppOpen 是幂等的：同一天再次调用只刷新 Top5，不会重复增加 seenDays，
+// 但会返回 isNewDay=false。因此必须把当天已经发生过的跨日标记保留下来，
+// 否则桌宠的 memoryGet 兜底会把开机快照里的 next_day 上下文冲掉。
+function refreshMemoryOpen() {
+  if (!petMemory) return null;
+  try {
+    const previous = memoryOpen;
+    const next = petMemory.onAppOpen();
+    if (previous && previous.isNewDay && previous.today === next.today) next.isNewDay = true;
+    memoryOpen = next;
+  } catch (err) {
+    console.error('[memory] open failed', err);
+  }
+  return memoryOpen;
 }
 
 function systemStatus() {
@@ -1163,6 +1207,73 @@ function setupIpc() {
     });
   });
 
+  // -------------------------------------------------------------- Phase 6 · memory IPC
+  ipcMain.handle('memory:get', () => {
+    refreshMemoryOpen();
+    return memoryPayload();
+  });
+
+  ipcMain.handle('memory:record', (_e, payload) => {
+    if (!petMemory) return null;
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const kind = String(data.kind || '').trim().toLowerCase();
+    refreshMemoryOpen();
+    if (kind === 'listen') {
+      const before = petMemory.snapshot().totalListenSec;
+      petMemory.recordListen({
+        seconds: data.seconds,
+        title: data.title,
+        artist: data.artist,
+      });
+      const after = petMemory.snapshot().totalListenSec;
+      // 每累计 30 分钟听歌，关系度温和 +1；不会因为暂停/关机而扣分。
+      if (Math.floor(after / 1800) > Math.floor(before / 1800)) {
+        petMemory.recordInteraction({ kind: 'listen' });
+      }
+    } else {
+      petMemory.recordInteraction({ kind });
+    }
+    // 保留开机时的 isNewDay（跨午夜在 refreshMemoryOpen 里已结算），只刷新 Top5 等字段。
+    memoryOpen = petMemory.openResult(!!(memoryOpen && memoryOpen.isNewDay));
+    broadcastMemoryState();
+    const summary = petMemory.summary();
+    return {
+      ...memoryPayload(),
+      affinity: summary.affinity,
+      tier: summary.tier,
+      totalListenSec: summary.totalListenSec,
+    };
+  });
+
+  ipcMain.handle('memory:export', async () => {
+    if (!petMemory) return { saved: false, reason: 'unavailable' };
+    const exported = petMemory.exportJson();
+    const stamp = new Date().toISOString().slice(0, 10);
+    const options = {
+      title: '导出 Lumi 记忆',
+      defaultPath: path.join(app.getPath('documents'), `lumi-memory-${stamp}.json`),
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    };
+    const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return { saved: false, reason: 'canceled' };
+    try {
+      await fsp.writeFile(result.filePath, JSON.stringify(exported, null, 2), 'utf8');
+      return { saved: true, path: result.filePath, summary: exported.summary };
+    } catch (err) {
+      console.error('[memory] export failed', err);
+      return { saved: false, reason: 'write_failed' };
+    }
+  });
+
+  ipcMain.handle('memory:clear', () => {
+    if (!petMemory) return { data: null, open: null };
+    petMemory.clear();
+    memoryOpen = petMemory.onAppOpen();
+    broadcastMemoryState();
+    return memoryPayload();
+  });
+
   ipcMain.handle('library:pick-files', async () => {
     const res = await dialog.showOpenDialog(mainWindow, {
       title: '添加音乐',
@@ -1493,6 +1604,10 @@ if (!gotLock) {
     store = new Store(dir);
     repairStoredTrackText();
 
+    // Phase 6：本地记忆在启动时就完成初始化与跨日结算，随后广播给两个窗口。
+    petMemory = new PetMemory({ dir });
+    memoryOpen = petMemory.onAppOpen();
+
     // 常驻能力设置：首次启动补齐默认值，之后每次启动只做白名单收敛。
     settings = systemShell.normalizeSettings(store.get('settings'));
     if (!systemShell.settingsEqual(store.get('settings'), settings)) store.set('settings', settings);
@@ -1543,6 +1658,14 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     quiting = true;
+    // 记录本次收工小时，供第二天的 next_day 引语使用。
+    if (petMemory) {
+      try {
+        petMemory.onAppClose();
+      } catch (err) {
+        console.error('[memory] close failed', err);
+      }
+    }
     stopWindowResize();
     stopWindowDrag();
     stopCursorTracking();
