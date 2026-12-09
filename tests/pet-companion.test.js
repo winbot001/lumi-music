@@ -994,31 +994,19 @@ test('companion: SSE 多字节中文跨 chunk 不会被 TextDecoder 截断', asy
 
 // ---------------------------------------------------------------- DeepSeek UX 修复
 
-test('companion: 保存配置后自动启用判定 — 新 Key / Ollama 免 Key / 尊重手动关闭', () => {
-  // 1. 新填 Key 点保存且 config 完整：自动开启。
+test('companion: 自动启用判定 — 保存不自动开，测试连接通过才自动开', () => {
+  // 1. 只是保存配置（即使这次填了新 Key / 切了免 Key 预设）：绝不自动开启。
   assert.equal(
     shouldAutoEnableCompanion({
       configured: true,
       enabled: false,
       saveAction: true,
       newApiKey: true,
-      presetRequiresApiKey: true,
-    }),
-    true
-  );
-  // 2. 用户手动关掉之后，只改搜索配置（没重填 Key、没换预设）再保存：绝不强行重开。
-  assert.equal(
-    shouldAutoEnableCompanion({
-      configured: true,
-      enabled: false,
-      saveAction: true,
-      newApiKey: false,
       presetChanged: false,
       presetRequiresApiKey: true,
     }),
     false
   );
-  // 3. 刚切到 Ollama 这种免 Key 预设并点保存：自动开启。
   assert.equal(
     shouldAutoEnableCompanion({
       configured: true,
@@ -1028,25 +1016,19 @@ test('companion: 保存配置后自动启用判定 — 新 Key / Ollama 免 Key 
       presetChanged: true,
       presetRequiresApiKey: false,
     }),
-    true
-  );
-  // 4. 换了预设但仍需要 Key、却没填 Key：不强开。
-  assert.equal(
-    shouldAutoEnableCompanion({
-      configured: true,
-      enabled: false,
-      saveAction: true,
-      newApiKey: false,
-      presetChanged: true,
-      presetRequiresApiKey: true,
-    }),
     false
   );
-  // 5. 已开启 / 未配置 / 非保存动作都不重复自动开；「立即开启」可强制打开。
-  assert.equal(shouldAutoEnableCompanion({ configured: true, enabled: true, saveAction: true, newApiKey: true }), false);
-  assert.equal(shouldAutoEnableCompanion({ configured: false, enabled: false, saveAction: true, newApiKey: true }), false);
-  assert.equal(shouldAutoEnableCompanion({ configured: true, enabled: false, saveAction: false, newApiKey: true }), false);
+  // 2. 测试连接通过（testOk: true）且原本未开：自动开启。
+  assert.equal(shouldAutoEnableCompanion({ configured: true, enabled: false, testOk: true }), true);
+  // 3. 测试连接失败（testOk: false）：绝不自动开启。
+  assert.equal(shouldAutoEnableCompanion({ configured: true, enabled: false, testOk: false }), false);
+  // 4. 原本已经开启：不重复触发。
+  assert.equal(shouldAutoEnableCompanion({ configured: true, enabled: true, testOk: true }), false);
+  // 5. 配置不完整（缺 baseUrl / apiKey）：即使测试标记通过也不能擅自打开总开关。
+  assert.equal(shouldAutoEnableCompanion({ configured: false, enabled: false, testOk: true }), false);
+  // 6. 问答卡「立即开启」显式 force 仍然可强制打开；已开启时不重复触发。
   assert.equal(shouldAutoEnableCompanion({ configured: true, enabled: false, force: true }), true);
+  assert.equal(shouldAutoEnableCompanion({ configured: true, enabled: true, force: true }), false);
 });
 
 test('companion: formatRouteNotice 准确解释未开启 / 离线 / 401 / 402 / 429 / 超时 / 网络', () => {

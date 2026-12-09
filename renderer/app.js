@@ -2296,8 +2296,6 @@ const phase7 = {
   lastResult: null,
   lastQuestion: '',
   testRunning: false,
-  // 保存配置后自动启用：记住用户这次是否刚切过预设（Ollama 免 Key 需要它）。
-  presetChangedSinceSave: false,
   // 问答卡顶部的降级诊断（未开启 / 401 / 402 / 429 / 超时 / 网络）。
   cardNotice: null,
 };
@@ -3070,8 +3068,6 @@ async function selectCompanionPreset(id) {
   const preset = companionPresetCatalog().find((item) => item.id === id);
   if (!preset) return;
   applyCompanionPresetToForm(preset);
-  // 切到免 Key 预设（如 Ollama）后点保存，应该顺手把大模型对话打开。
-  phase7.presetChangedSinceSave = true;
   try {
     const next = await window.lumi.companionUpdateConfig({
       preset: preset.id,
@@ -3079,9 +3075,8 @@ async function selectCompanionPreset(id) {
       model: preset.model,
     });
     renderCompanionStatus(next);
-    toast(`已填入 ${preset.label} 预设${preset.requiresApiKey ? '，填好 apiKey 即可使用' : '（本地免 Key）'}`);
+    toast(`已填入 ${preset.label} 预设${preset.requiresApiKey ? '，填好 apiKey 后点「测试连接」' : '（本地免 Key），点「测试连接」即可启用'}`);
   } catch {
-    phase7.presetChangedSinceSave = false;
     toast('预设保存失败，请重试');
   }
 }
@@ -3111,12 +3106,9 @@ async function saveCompanionConfig() {
     baseUrl,
     model,
     webSearchEngine,
-    // 标记"用户主动保存"：主进程只在这个动作下判断是否要自动开启大模型对话。
-    saveAction: true,
   };
   // 只有拿到已加载的预设状态才回传 preset，避免启动竞态把用户预设重置成默认值。
   if (preset && phase7.companion && phase7.companion.preset) patch.preset = preset.id;
-  if (phase7.presetChangedSinceSave) patch.presetChanged = true;
   // 空输入不覆盖已保存密钥：只有用户真正输入了才把明文交给主进程加密。
   const apiKey = $('#companionApiKey')?.value.trim() || '';
   if (apiKey) patch.apiKey = apiKey;
@@ -3124,7 +3116,6 @@ async function saveCompanionConfig() {
   if (webSearchKey) patch.webSearchKey = webSearchKey;
   try {
     const next = await window.lumi.companionUpdateConfig(patch);
-    phase7.presetChangedSinceSave = false;
     $('#companionBaseUrl').dataset.dirty = '';
     $('#companionModel').dataset.dirty = '';
     const keyInput = $('#companionApiKey');
@@ -3138,8 +3129,11 @@ async function saveCompanionConfig() {
       syncSystemSettingsUI();
       await refreshSystemStatus();
       toast(`已保存并自动启用 ${companionModelLabel()} 对话`);
+    } else if (next && next.enabled) {
+      toast('对话与联网配置已保存');
     } else {
-      toast(next && next.configured ? '对话与联网配置已保存' : '已保存地址与模型，还差 apiKey');
+      // 保存只落盘，不再盲目打开总开关；让用户先测一次连接，通了才自动启用。
+      toast('配置已保存，点击「测试连接」验证通过后将自动启用大模型对话');
     }
   } catch {
     toast('对话配置保存失败，请重试');
@@ -3168,11 +3162,25 @@ async function testCompanionConnection() {
   if (apiKey) patch.apiKey = apiKey;
   try {
     const result = await window.lumi.companionTest(patch);
+    const ok = !!(result && result.ok);
     if (output) {
-      output.textContent = result && result.ok
-        ? `连接正常 · ${result.latencyMs}ms`
+      output.textContent = ok
+        ? result.message || `连接正常 · ${result.latencyMs}ms`
         : `连接失败：${(result && result.message) || '未知原因'}`;
-      output.classList.toggle('is-error', !(result && result.ok));
+      output.classList.toggle('is-error', !ok);
+    }
+    if (!ok) return;
+    // 测试通过：主进程可能已自动开启总开关，这里同步刷新设置页开关与配置展示。
+    if (result.config) renderCompanionStatus(result.config);
+    else await refreshCompanionConfig();
+    if (result.autoEnabled) state.systemSettings.companionAiEnabled = true;
+    syncSystemSettingsUI();
+    await refreshSystemStatus();
+    if (result.autoEnabled) {
+      // 测试通过已加密落盘，清掉刚填的密钥输入框，避免明文一直留在界面上。
+      const keyInput = $('#companionApiKey');
+      if (keyInput) keyInput.value = '';
+      toast(`测试通过，已自动启用 ${companionModelLabel()} 对话`);
     }
   } catch {
     if (output) {

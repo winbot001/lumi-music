@@ -2071,11 +2071,6 @@ function persistCompanionConfig() {
 
 function updateCompanionConfig(patch) {
   const input = patch && typeof patch === 'object' ? patch : {};
-  // 只有用户真正填了非空 apiKey 才算"这次保存带了新 Key"；清空 Key 不算。
-  const submittedApiKey =
-    Object.prototype.hasOwnProperty.call(input, 'apiKey') &&
-    typeof input.apiKey === 'string' &&
-    input.apiKey.trim().length > 0;
   if (Object.prototype.hasOwnProperty.call(input, 'preset')) {
     const preset = companion.findPreset(input.preset);
     if (preset) {
@@ -2120,17 +2115,12 @@ function updateCompanionConfig(patch) {
     }
   }
   persistCompanionConfig();
-  // 双开关陷阱：填好 Key 却忘了开「启用大模型对话」时，保存动作顺手替用户打开。
-  // 只在"这次保存真的填了新 Key / 刚切到免 Key 预设"时生效；用户手动关掉后
-  // 只改搜索配置的保存一律尊重原意图，不强行重开。
+  // 单点「保存配置」只落盘，不再自动开启大模型对话：填错 Key 时保存即开启会误导用户。
+  // 总开关交给「测试连接」通过后自动打开；forceEnable 仅留给问答卡「立即开启」。
   const info = companionEffectiveConfig();
   const autoEnabled = companion.shouldAutoEnableCompanion({
     configured: info.configured,
     enabled: !!settings.companionAiEnabled,
-    saveAction: input.saveAction === true,
-    newApiKey: submittedApiKey,
-    presetChanged: input.presetChanged === true,
-    presetRequiresApiKey: info.requiresApiKey,
     force: input.forceEnable === true,
   });
   if (autoEnabled) {
@@ -2402,7 +2392,7 @@ async function testCompanionConnection(patch) {
   const apiKey = typeof input.apiKey === 'string' && input.apiKey.trim() ? input.apiKey.trim() : companionConfig.apiKey;
   const started = Date.now();
   if (!companionRouter) {
-    return { ok: false, latencyMs: 0, reason: 'unavailable', message: '模型路由尚未初始化', model };
+    return { ok: false, status: 0, latencyMs: 0, reason: 'unavailable', autoEnabled: false, message: '模型路由尚未初始化', model };
   }
   const result = await companionRouter.complete(
     {
@@ -2435,12 +2425,57 @@ async function testCompanionConnection(patch) {
     aborted: '测试已取消',
     disabled: '模型陪聊未开启',
   };
+  const status = Number(result.status) > 0 ? Math.round(Number(result.status)) : 0;
+  if (!result.ok) {
+    // 失败时透传真实状态码（401 密钥无效 / 402 余额不足 / 429 限流等），
+    // 复用 formatRouteNotice 的可读诊断；这里绝不自动开启总开关。
+    const requiresKey = preset.requiresApiKey !== false && !companion.isLocalBaseUrl(baseUrl);
+    const notice = companion.formatRouteNotice({
+      source: 'local',
+      reason: result.reason,
+      status,
+      configured: !!(baseUrl && (apiKey || !requiresKey)),
+      enabled: true,
+      presetLabel: preset.label,
+    });
+    const detail = notice && notice.message
+      ? notice.message.replace(/[，,]?（?以下为本地兜底）?/g, '')
+      : '';
+    return {
+      ok: false,
+      latencyMs,
+      status,
+      reason: result.reason,
+      model,
+      autoEnabled: false,
+      message: detail || reasons[result.reason] || '连接失败',
+    };
+  }
+  // 测试通过：把这次新填的 baseUrl / model / apiKey 一并安全加密落盘，
+  // 免得用户先点测试、忘了再点保存，导致刚填的 Key 只存在于一次请求里。
+  const savePatch = {};
+  if (typeof input.baseUrl === 'string' && companion.validateBaseUrl(input.baseUrl)) savePatch.baseUrl = input.baseUrl.trim();
+  if (typeof input.model === 'string' && input.model.trim()) savePatch.model = input.model.trim();
+  if (typeof input.apiKey === 'string' && input.apiKey.trim()) savePatch.apiKey = input.apiKey.trim();
+  if (Object.keys(savePatch).length) updateCompanionConfig(savePatch);
+  // 只有测试通过才自动打开「启用大模型对话」；原本已开则不重复触发。
+  const info = companionEffectiveConfig();
+  const autoEnabled = companion.shouldAutoEnableCompanion({
+    configured: info.configured,
+    enabled: !!settings.companionAiEnabled,
+    testOk: true,
+  });
+  if (autoEnabled) updateSettings({ companionAiEnabled: true });
+  const verdict = `连接正常 · ${model} · ${latencyMs}ms`;
   return {
-    ok: !!result.ok,
+    ok: true,
     latencyMs,
-    reason: result.reason,
+    status: status || 200,
+    reason: result.reason || 'ok',
     model,
-    message: result.ok ? `连接正常 · ${model} · ${latencyMs}ms` : reasons[result.reason] || '连接失败',
+    autoEnabled,
+    message: autoEnabled ? verdict + ' · 已自动启用大模型对话' : verdict,
+    config: companionPublicConfig(),
   };
 }
 
