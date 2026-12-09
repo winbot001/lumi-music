@@ -3778,8 +3778,10 @@ async function runSnapshot() {
   ensurePet();
   petWindow.setSize(PET_SIZE.width, PET_SIZE.height);
   await wait(1200);
-  petWindow.showInactive();
   const petStates = store.get('petShots', ['sleep', 'wake', 'dance']);
+  // 没有桌宠快照任务时绝不把透明窗口弹到桌面上：快照是后台校验，
+  // 不能抢占用户正在使用的桌面焦点。
+  if (petStates.length) petWindow.showInactive();
   for (const name of petStates) {
     // Reload before every shot: the transparent window otherwise keeps stale
     // pixels from the previous pose, which shows up as ghosting in PNGs.
