@@ -209,6 +209,7 @@
                 </div>
 
                 <div class="stage-meta-panel">
+                  <div id="lyricsSourceBadge" class="lyrics-source-badge" hidden></div>
                   <div id="lyricsBox" class="lyrics-box" aria-live="polite"></div>
                   <div class="spectrum-card" aria-hidden="true">
                     <canvas id="specCanvas" class="spectrum-canvas" width="520" height="60"></canvas>
@@ -391,6 +392,16 @@
                       <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
                       <span><b>桌面宠物 Lumi 模式</b><small>隐藏主窗，让桌面机器人随音乐节拍陪伴听歌</small></span>
                       <span class="setting-value">进入</span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="lyricsAutoFetch" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
+                      <span><b>自动联网获取歌词</b><small>本地没有同名 .lrc 时，自动到 LRCLIB / lyrics.ovh 检索逐行同步歌词</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="lyricsAiGenerate" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
+                      <span><b>允许大模型生成歌词</b><small>仅在联网未找到时使用，内容可能不完全准确</small></span>
+                      <span class="switch" aria-hidden="true"></span>
                     </button>
                   </div>
                 </div>
@@ -854,6 +865,7 @@
           <div class="imm-info">
             <h1 id="immTitle" class="title">还没有在播放</h1>
             <p id="immArtist" class="artist">挑一首开始播放</p>
+            <div id="immLyricsSourceBadge" class="lyrics-source-badge" hidden></div>
             <div id="immLyrics" class="lyrics-box imm-lyrics"></div>
             <div class="spectrum-card imm-spectrum" aria-hidden="true">
               <canvas id="immSpecCanvas" class="spectrum-canvas" width="520" height="58"></canvas>

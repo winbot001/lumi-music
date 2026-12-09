@@ -40,6 +40,8 @@ const webSearch = require('./lib/web-search');
 // 包 B：屏幕巡航 / 贴边偷看与安全曲库整理的纯逻辑内核（都不 require electron，可单测）。
 const petPatrol = require('./lib/pet-patrol');
 const libraryTidy = require('./lib/library-tidy');
+// 自动歌词：LRCLIB / lyrics.ovh / 纯文本合成时间轴 / userData 磁盘缓存（纯 Node，可单测）。
+const lyricsSource = require('./lib/lyrics-source');
 
 const ROOT = __dirname;
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.aiff', '.aif']);
@@ -198,6 +200,9 @@ let companionRequestSeq = 0;
 let companionBusyRequest = 0;
 let listenMeter = null;
 let companionShortcutRegistered = false;
+// 自动歌词磁盘缓存：首次取词时惰性打开 userData/lyrics-cache.json，避免每次播放都联网。
+const LYRICS_CACHE_FILE = 'lyrics-cache.json';
+let lyricsDiskCache = null;
 
 function repairStoredTrackText() {
   const patch = {};
@@ -2263,6 +2268,118 @@ function companionModelConfig() {
   };
 }
 
+// ---------------------------------------------------------------- Phase 9 · 自动歌词
+// 链路：本地同名 .lrc（渲染层直接读）→ LRCLIB → lyrics.ovh → 大模型 → 歌名+歌手兜底。
+// 主进程是唯一出网方；缓存落 userData/lyrics-cache.json，命中就不再重复联网。
+
+function ensureLyricsDiskCache() {
+  if (lyricsDiskCache) return lyricsDiskCache;
+  try {
+    lyricsDiskCache = new lyricsSource.LyricsCache({
+      filePath: path.join(userDir(), LYRICS_CACHE_FILE),
+      maxEntries: lyricsSource.CACHE_MAX_ENTRIES,
+    });
+  } catch {
+    // 磁盘不可写时退化为纯内存缓存，取词链路仍然可用。
+    lyricsDiskCache = new lyricsSource.LyricsCache({});
+  }
+  return lyricsDiskCache;
+}
+
+function normalizeLyricsQuery(payload) {
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const title = typeof data.title === 'string' ? data.title.trim().slice(0, 200) : '';
+  const artist = typeof data.artist === 'string' ? data.artist.trim().slice(0, 200) : '';
+  const seconds = Number(data.duration);
+  const duration = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds) : 0;
+  if (!title) return null;
+  return { title, artist, duration };
+}
+
+function lyricsFailure(reason) {
+  return { ok: false, source: 'none', syncedLrc: '', reason };
+}
+
+/** `lyrics:fetch`：只走 LRCLIB / lyrics.ovh，全部失败也返回结构化结果。 */
+async function fetchLyricsForTrack(payload) {
+  const input = normalizeLyricsQuery(payload);
+  if (!input) return lyricsFailure('invalid');
+  // 用户关闭「自动联网获取歌词」时完全不出网。
+  if (!settings.lyricsAutoFetch) return lyricsFailure('disabled');
+
+  const cache = ensureLyricsDiskCache();
+  const cached = cache.get(input);
+  if (cached && cached.lrc) {
+    return { ok: true, source: cached.source, syncedLrc: cached.lrc, reason: 'cache' };
+  }
+  try {
+    const result = await lyricsSource.resolveLyrics({ ...input, fetchImpl: networkFetch });
+    if (result.ok && result.syncedLrc) {
+      cache.set(input, { source: result.source, lrc: result.syncedLrc });
+      return result;
+    }
+    return lyricsFailure(result.reason || 'not-found');
+  } catch {
+    return lyricsFailure('network');
+  }
+}
+
+function buildLyricsPrompt(input) {
+  const duration = input.duration || 240;
+  const lineCount = Math.max(8, Math.min(80, Math.round(duration / 6)));
+  return [
+    `请为歌曲《${input.title}》${input.artist ? `（${input.artist}）` : ''}生成逐行歌词。`,
+    `歌曲时长约 ${duration} 秒，请输出约 ${lineCount} 行，时间戳从 [00:00.00] 开始并覆盖全曲。`,
+    '只输出 LRC 格式逐行歌词，形如 [mm:ss.xx] 歌词，不要解释，不要 Markdown 代码块，不要输出任何额外说明。',
+    '如果不确定歌词内容，宁可少写几行，也不要编造与这首歌无关的内容。',
+  ].join('\n');
+}
+
+/** `lyrics:ai-generate`：仅在前两级未命中时由渲染层调用；无 Key 时安静返回 unconfigured。 */
+async function generateLyricsWithAi(payload) {
+  const input = normalizeLyricsQuery(payload);
+  if (!input) return lyricsFailure('unconfigured');
+  if (!settings.lyricsAutoFetch || !settings.lyricsAiGenerate) return lyricsFailure('disabled');
+  if (!settings.companionAiEnabled || !companionRouter) return lyricsFailure('unconfigured');
+  const info = companionEffectiveConfig();
+  if (!info.configured) return lyricsFailure('unconfigured');
+
+  const cache = ensureLyricsDiskCache();
+  const cached = cache.get(input);
+  if (cached && cached.lrc) {
+    return { ok: true, source: cached.source, syncedLrc: cached.lrc, reason: 'cache' };
+  }
+
+  try {
+    const result = await companionRouter.complete(companionModelConfig(), {
+      messages: [
+        { role: 'system', content: '你是严格的 LRC 歌词整理助手，只输出 LRC 文本。' },
+        { role: 'user', content: buildLyricsPrompt(input) },
+      ],
+      maxTokens: 1800,
+      temperature: 0.2,
+      stream: false,
+      timeoutMs: 20000,
+    });
+    if (!result || !result.ok) {
+      // 需求约定的失败原因只有 unconfigured / timeout / http，其余一律归入 http。
+      const raw = result && result.reason;
+      const reason = raw === 'timeout'
+        ? 'timeout'
+        : raw === 'unconfigured' || raw === 'bad-url' || raw === 'disabled'
+          ? 'unconfigured'
+          : 'http';
+      return lyricsFailure(reason);
+    }
+    const lrc = lyricsSource.extractLrc(result.text);
+    if (!lrc) return lyricsFailure('http');
+    cache.set(input, { source: 'ai', lrc });
+    return { ok: true, source: 'ai', syncedLrc: lrc, reason: 'ok' };
+  } catch {
+    return lyricsFailure('http');
+  }
+}
+
 async function askCompanion(text) {
   const input = companion.normalizeInput(text);
   if (!input) return { ok: false, error: 'empty', reply: '' };
@@ -3478,6 +3595,10 @@ function setupIpc() {
     }
   });
 
+  // 自动歌词：本地 .lrc 未命中时由渲染层按「联网 → 大模型」顺序调用。
+  ipcMain.handle('lyrics:fetch', (_e, payload) => fetchLyricsForTrack(payload));
+  ipcMain.handle('lyrics:ai-generate', (_e, payload) => generateLyricsWithAi(payload));
+
   ipcMain.handle('win:minimize', () => hideMainToTray());
   ipcMain.handle('win:close', () => mainWindow && mainWindow.close());
   ipcMain.handle('win:enter-mini', () => enterMini());
@@ -3853,6 +3974,23 @@ async function runSnapshot() {
   }
   await wait(300);
 
+  // 自动歌词离屏验证：state.json 里给一段固定 LRC，渲染层会 stub 联网桥接并按
+  // 真实「联网歌词」链路渲染；这样快照不触碰外网，也不弹出任何窗口。
+  const snapLyrics = store.get('snapLyrics', null);
+  const hasSnapLyrics = !!(snapLyrics && typeof snapLyrics === 'object'
+    && typeof snapLyrics.lrc === 'string' && snapLyrics.lrc.trim());
+  if (hasSnapLyrics) {
+    const payload = {
+      lrc: snapLyrics.lrc,
+      title: snapLyrics.title || '晴天',
+      artist: snapLyrics.artist || '周杰伦',
+      duration: Number(snapLyrics.duration) || 269,
+    };
+    await mainWindow.webContents
+      .executeJavaScript(`window.__snapshotLyrics && window.__snapshotLyrics(${JSON.stringify(payload)})`)
+      .catch(() => false);
+  }
+
   const shots = store.get('snapShots', ['home', 'nowplaying', 'search', 'library']);
 
   const capturePlayer = async (name, suffix) => {
@@ -3881,6 +4019,14 @@ async function runSnapshot() {
       await wait(600);
       for (const name of shots) await capturePlayer(name, `@${size.w}x${size.h}`);
     }
+  }
+
+  // 歌词验证结论直接落到控制台：同步状态、行数、来源角标、不同时间下的高亮行与位移。
+  if (hasSnapLyrics) {
+    const probe = await mainWindow.webContents
+      .executeJavaScript('window.__lyricsProbe ? window.__lyricsProbe() : null')
+      .catch((err) => ({ error: err && err.message ? err.message : String(err) }));
+    console.log('[snapshot] lyrics-probe ' + JSON.stringify(probe));
   }
 
   ensurePet();

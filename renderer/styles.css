@@ -397,6 +397,29 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 .lyric-line.muted-note { font-size: 13.5px; color: rgba(255, 255, 255, 0.28); }
 .imm-lyrics { min-height: 124px; }
 
+/* Phase 9 · 歌词来源角标：低调小字 + 半透明，无歌词时整体隐藏。 */
+.lyrics-source-badge {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 3px 8px 2px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.38);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lyrics-source-badge[data-source="ai"] { color: rgba(255, 255, 255, 0.32); }
+.imm-info .lyrics-source-badge { margin-top: 2px; }
+@media (max-width: 720px) {
+  .lyrics-source-badge { font-size: 10px; padding: 2px 7px; }
+}
+
 /* ---------------------------------------------------------------
    Phase 9 · 真实同步歌词的柔和向上滚动（图 4）
 

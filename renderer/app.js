@@ -56,6 +56,9 @@ const state = {
     companionAiEnabled: false,
     webSearchEnabled: true,
     companionNativeSearch: false,
+    // Phase 9：自动联网歌词与大模型兜底歌词默认开启，与默认设置保持一致。
+    lyricsAutoFetch: true,
+    lyricsAiGenerate: true,
   },
   shortcutStatuses: [],
   systemStatus: null,
@@ -763,6 +766,8 @@ const lyricsState = {
   synced: false,
   lines: [],
   activeIdx: 0,
+  // Phase 9：歌词来源（local / network / ai），驱动歌词区角标；空串表示无歌词。
+  source: '',
   // Phase 7：最近一次真正渲染出来的高亮行，供桌面歌词窗推送使用。
   lastActiveIdx: 0,
   // Phase 9：同步歌词轨道当前已经滚到的行；行不变时不重算位移。
@@ -770,6 +775,65 @@ const lyricsState = {
   renderKey: '',
 };
 let lyricsReqToken = 0;
+
+// 离屏快照验证钩子：为 null 时所有取词都走真实 IPC；仅 __snapshotLyrics 会注入替换实现。
+window.__lyricsSnapshotBridge = null;
+
+function fetchLyricsFromBridge(payload) {
+  const bridge = window.__lyricsSnapshotBridge;
+  if (bridge && typeof bridge.fetch === 'function') return bridge.fetch(payload);
+  return window.lumi.lyricsFetch(payload);
+}
+
+function generateLyricsFromBridge(payload) {
+  const bridge = window.__lyricsSnapshotBridge;
+  if (bridge && typeof bridge.aiGenerate === 'function') return bridge.aiGenerate(payload);
+  return window.lumi.lyricsAiGenerate(payload);
+}
+
+// 歌词来源角标：低调小字，只在真的拿到歌词时出现。
+const LYRICS_SOURCE_LABELS = Object.freeze({
+  local: '本地歌词',
+  network: '联网歌词',
+  ai: 'AI 生成（可能不完全准确）',
+});
+
+function setLyricsSource(kind) {
+  lyricsState.source = kind || '';
+  const label = LYRICS_SOURCE_LABELS[kind] || '';
+  $$('.lyrics-source-badge').forEach((badge) => {
+    if (label) {
+      badge.textContent = label;
+      badge.dataset.source = kind;
+      badge.hidden = false;
+    } else {
+      badge.textContent = '';
+      badge.hidden = true;
+      delete badge.dataset.source;
+    }
+  });
+}
+
+function cacheLyricsEntry(trackId, entry) {
+  if (!trackId) return;
+  if (lyricsCache.size >= 64) lyricsCache.delete(lyricsCache.keys().next().value);
+  lyricsCache.set(trackId, entry);
+}
+
+// 联网取词期间先给「歌名 + 歌手 + 正在寻找歌词…」，保证歌词区永远不空白。
+function buildPendingLyrics(t) {
+  return [...buildFallbackLyrics(t), { time: null, text: '正在寻找歌词…', muted: true }];
+}
+
+function applySyncedLyrics(trackId, lines, source, token) {
+  if (token !== lyricsReqToken) return;
+  cacheLyricsEntry(trackId, { synced: true, lines, source });
+  lyricsState.synced = true;
+  lyricsState.lines = lines;
+  lyricsState.activeIdx = 0;
+  setLyricsSource(source);
+  renderLyrics(audio.currentTime || 0, true);
+}
 
 // --------------------------------------------------------------- Phase 7 · 桌面歌词推送
 // 歌词窗 / 桌宠只做展示：播放器在「行变化」与「播放态变化」时把归一化载荷推给主进程，
@@ -986,6 +1050,7 @@ async function loadTrackLyrics(t) {
   const tid = t ? t.id : null;
   lyricsState.trackId = tid;
   lyricsState.renderKey = '';
+  setLyricsSource('');
 
   if (!t) {
     lyricsState.synced = false;
@@ -1008,38 +1073,84 @@ async function loadTrackLyrics(t) {
     lyricsState.synced = cached.synced;
     lyricsState.lines = cached.lines;
     lyricsState.activeIdx = 0;
+    setLyricsSource(cached.source || '');
     renderLyrics(audio.currentTime || 0, true);
     return;
   }
 
-  // Paint clean fallback immediately so track switch feels instant
+  const canNetwork = state.systemSettings.lyricsAutoFetch !== false
+    && ((window.__lyricsSnapshotBridge && typeof window.__lyricsSnapshotBridge.fetch === 'function')
+      || (window.lumi && typeof window.lumi.lyricsFetch === 'function'));
+  const canAi = canNetwork
+    && state.systemSettings.lyricsAiGenerate !== false
+    && ((window.__lyricsSnapshotBridge && typeof window.__lyricsSnapshotBridge.aiGenerate === 'function')
+      || (window.lumi && typeof window.lumi.lyricsAiGenerate === 'function'));
+
+  // 先画占位，避免切歌的瞬间歌词区空白；联网取词期间多一行「正在寻找歌词…」。
   lyricsState.synced = false;
-  lyricsState.lines = buildFallbackLyrics(t);
+  lyricsState.lines = canNetwork ? buildPendingLyrics(t) : buildFallbackLyrics(t);
   lyricsState.activeIdx = 0;
   renderLyrics(audio.currentTime || 0, true);
 
+  // 1) 本地同名 .lrc：命中立即显示并打上「本地歌词」角标。
   if (t.kind === 'local' && t.path && window.lumi && typeof window.lumi.readLyrics === 'function') {
     try {
       const raw = await window.lumi.readLyrics(t.path);
       if (token !== lyricsReqToken) return;
       const parsed = parseLrc(raw);
       if (parsed.length) {
-        const entry = { synced: true, lines: parsed };
-        if (lyricsCache.size >= 64) lyricsCache.delete(lyricsCache.keys().next().value);
-        lyricsCache.set(tid, entry);
-        lyricsState.synced = true;
-        lyricsState.lines = parsed;
-        lyricsState.activeIdx = 0;
-        renderLyrics(audio.currentTime || 0, true);
+        applySyncedLyrics(tid, parsed, 'local', token);
         return;
       }
     } catch {}
   }
 
+  // 2) 联网检索（LRCLIB 优先，lyrics.ovh 兜底），主进程负责缓存与出网开关。
+  if (canNetwork) {
+    try {
+      const result = await fetchLyricsFromBridge({
+        title: t.title || '',
+        artist: t.artist || '',
+        duration: Number(t.duration) || 0,
+      });
+      if (token !== lyricsReqToken) return;
+      if (result && result.ok && result.syncedLrc) {
+        const parsed = parseLrc(result.syncedLrc);
+        if (parsed.length) {
+          applySyncedLyrics(tid, parsed, result.source === 'ai' ? 'ai' : 'network', token);
+          return;
+        }
+      }
+    } catch {}
+  }
+
+  // 3) 大模型生成：仅在前两级都未命中、且用户开启「允许大模型生成歌词」时调用。
+  if (canAi && token === lyricsReqToken) {
+    try {
+      const result = await generateLyricsFromBridge({
+        title: t.title || '',
+        artist: t.artist || '',
+        duration: Number(t.duration) || 0,
+      });
+      if (token !== lyricsReqToken) return;
+      if (result && result.ok && result.syncedLrc) {
+        const parsed = parseLrc(result.syncedLrc);
+        if (parsed.length) {
+          applySyncedLyrics(tid, parsed, 'ai', token);
+          return;
+        }
+      }
+    } catch {}
+  }
+
+  // 4) 全部未命中：回到「歌名 + 歌手」，无角标、无报错。
   if (token === lyricsReqToken) {
-    const fallbackEntry = { synced: false, lines: buildFallbackLyrics(t) };
-    if (lyricsCache.size >= 64) lyricsCache.delete(lyricsCache.keys().next().value);
-    lyricsCache.set(tid, fallbackEntry);
+    lyricsState.synced = false;
+    lyricsState.lines = buildFallbackLyrics(t);
+    lyricsState.activeIdx = 0;
+    setLyricsSource('');
+    cacheLyricsEntry(tid, { synced: false, lines: lyricsState.lines, source: '' });
+    renderLyrics(audio.currentTime || 0, true);
   }
 }
 
@@ -2456,6 +2567,8 @@ async function toggleSystemSetting(key) {
     companionAiEnabled: state.systemSettings.companionAiEnabled ? '已开启模型陪聊' : '已回到本地大脑',
     patrolEnabled: state.systemSettings.patrolEnabled ? '已开启桌面漫步' : '已关闭桌面漫步',
     sfxEnabled: state.systemSettings.sfxEnabled ? '已开启轻拟声音效' : '已关闭轻拟声音效',
+    lyricsAutoFetch: state.systemSettings.lyricsAutoFetch ? '已开启自动联网歌词' : '已关闭自动联网歌词',
+    lyricsAiGenerate: state.systemSettings.lyricsAiGenerate ? '已允许大模型生成歌词' : '已关闭大模型生成歌词',
   };
   toast(messages[key] || '设置已更新');
 }
@@ -4591,6 +4704,75 @@ function publish() {
 
 setInterval(() => { if (state.current && !audio.paused) publish(); }, 1400);
 
+// 离屏快照验证专用：注入固定 LRC 并 stub 联网桥接，让 nowplaying 快照走完整的
+// 「联网歌词 → parseLrc → 同步滚动 → 来源角标」链路，不产生任何真实外网请求。
+window.__lyricsSnapshot = null;
+
+window.__snapshotLyrics = (payload) => {
+  const data = payload && typeof payload === 'object' ? payload : {};
+  window.__lyricsSnapshot = {
+    lrc: typeof data.lrc === 'string' ? data.lrc : '',
+    title: data.title || '晴天',
+    artist: data.artist || '周杰伦',
+    duration: Number(data.duration) || 269,
+  };
+  // contextBridge 暴露的 window.lumi 是只读的，覆盖方法会静默失败；
+  // 这里用页面侧桥接钩子替换取词实现，快照因此完全不出网。
+  window.__lyricsSnapshotBridge = {
+    fetch: async (query) => ({
+      ok: true,
+      source: 'lrclib',
+      syncedLrc: window.__lyricsSnapshot.lrc,
+      reason: 'snapshot',
+      query,
+    }),
+    aiGenerate: async () => ({
+      ok: false,
+      source: 'none',
+      syncedLrc: '',
+      reason: 'unconfigured',
+    }),
+  };
+  state.systemSettings.lyricsAutoFetch = true;
+  state.systemSettings.lyricsAiGenerate = false;
+  return true;
+};
+
+// 快照探针：报告同步状态、行数、角标与「不同播放时间下的高亮行 / 轨道位移」。
+window.__lyricsProbe = () => {
+  const box = $('#lyricsBox');
+  if (!box) return null;
+  const readState = () => {
+    const nodes = Array.from(box.querySelectorAll('.lyric-line'));
+    const track = box.querySelector('.lyrics-track');
+    const activeIdx = nodes.findIndex((node) => node.classList.contains('active'));
+    return {
+      activeIdx,
+      activeText: activeIdx >= 0 ? nodes[activeIdx].textContent : '',
+      transform: track ? track.style.transform : '',
+      lineCount: nodes.length,
+    };
+  };
+  renderLyrics(0, true);
+  const atStart = readState();
+  renderLyrics(90, true);
+  const atNinety = readState();
+  const badge = $('.lyrics-source-badge');
+  return {
+    synced: lyricsState.synced,
+    source: lyricsState.source,
+    lineCount: atStart.lineCount,
+    activeAtStart: atStart.activeIdx,
+    activeAtNinety: atNinety.activeIdx,
+    activeTextAtNinety: atNinety.activeText,
+    transformAtStart: atStart.transform,
+    transformAtNinety: atNinety.transform,
+    scrolled: atStart.transform !== atNinety.transform,
+    badgeVisible: !!(badge && !badge.hidden),
+    badgeText: badge ? badge.textContent : '',
+  };
+};
+
 window.__snapshot = async (name) => {
   const style = document.createElement('style');
   style.textContent = `*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important; }`;
@@ -4607,7 +4789,17 @@ window.__snapshot = async (name) => {
     state.library = lib;
     state.queue = lib.slice();
     state.liked = { d1: true, d2: true, d4: true, d6: true };
-    state.current = lib[3];
+    const injected = window.__lyricsSnapshot;
+    state.current = injected && injected.lrc
+      ? {
+          ...lib[3],
+          id: 'snap-lyrics',
+          title: injected.title,
+          artist: injected.artist,
+          duration: injected.duration,
+          demoLyrics: undefined,
+        }
+      : lib[3];
     state.index = 3;
     state.playing = true;
     state.visualMode = 'vinyl';

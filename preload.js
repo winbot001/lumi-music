@@ -33,6 +33,9 @@ contextBridge.exposeInMainWorld('lumi', {
   openExternal: (url) => ipcRenderer.invoke('shell:open', url),
   revealFile: (p) => ipcRenderer.invoke('shell:reveal', p),
   readLyrics: (p) => ipcRenderer.invoke('lyrics:read', p),
+  // 自动歌词：联网取词（LRCLIB / lyrics.ovh）与大模型生成，主进程统一出网。
+  lyricsFetch: (payload) => ipcRenderer.invoke('lyrics:fetch', payload),
+  lyricsAiGenerate: (payload) => ipcRenderer.invoke('lyrics:ai-generate', payload),
 
   minimize: () => ipcRenderer.invoke('win:minimize'),
   close: () => ipcRenderer.invoke('win:close'),
