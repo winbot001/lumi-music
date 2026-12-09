@@ -2634,3 +2634,54 @@ body.freeze #propLayer * {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ------------------------------------------------------------- Phase 8 · 对话阶段演出 */
+
+/* searching：面罩 radar 扫描线提速，胸口核心轻微凝亮，表达“正在全网查资料”。 */
+body.companion-searching .visor-radar-sweep {
+  animation-duration: 1.5s;
+}
+
+body.companion-searching .core-halo {
+  opacity: 0.82;
+}
+
+/* thinking：胸口核心轻脉动，不改变桌宠尺寸与气泡锚点。 */
+body.companion-thinking .core-ring {
+  animation: lumi-companion-core-pulse 1.7s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+body.companion-thinking .core-halo {
+  animation: lumi-companion-halo-pulse 1.7s ease-in-out infinite;
+}
+
+@keyframes lumi-companion-core-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes lumi-companion-halo-pulse {
+  0%,
+  100% {
+    opacity: 0.34;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.companion-thinking .core-ring,
+  body.companion-thinking .core-halo {
+    animation: none;
+  }
+}

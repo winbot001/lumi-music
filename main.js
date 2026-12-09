@@ -16,6 +16,7 @@ const {
   Notification,
   powerMonitor,
   safeStorage,
+  clipboard,
 } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -34,12 +35,25 @@ const focus = require('./lib/focus');
 const presenceGuard = require('./lib/presence-guard');
 const overlay = require('./lib/overlay');
 const companion = require('./lib/pet-companion');
+// Phase 8：免 Key 公开搜索 / Bocha / Tavily，纯 Node 模块，主进程是唯一出网方。
+const webSearch = require('./lib/web-search');
 // 包 B：屏幕巡航 / 贴边偷看与安全曲库整理的纯逻辑内核（都不 require electron，可单测）。
 const petPatrol = require('./lib/pet-patrol');
 const libraryTidy = require('./lib/library-tidy');
 
 const ROOT = __dirname;
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.aiff', '.aif']);
+
+// 主进程统一出口：优先 Electron net.fetch（跟随系统代理、可访问 localhost），
+// 退化时再用 Node 内置 fetch。搜索与模型都走同一条路径。
+function networkFetch(url, init) {
+  try {
+    if (net && typeof net.fetch === 'function') return net.fetch(url, init);
+  } catch {
+    /* 继续尝试 Node fetch */
+  }
+  return typeof fetch === 'function' ? fetch(url, init) : Promise.reject(new Error('fetch unavailable'));
+}
 // lumi:// 允许对外暴露的扩展名：仅媒体与图片，避免变成任意本地文件读取通道。
 const SERVED_EXT = new Set([...AUDIO_EXT, '.mp4', '.jpg', '.jpeg', '.png', '.webp', '.gif']);
 const SERVED_IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
@@ -162,9 +176,20 @@ let fullscreenSample = null;
 let fullscreenUserOverrideUntil = 0;
 // 可选模型对话 + 语音：全部本地优先，模型默认关闭。
 let companionRouter = null;
-let companionConfig = { baseUrl: '', model: '', apiKey: '', apiKeyEnc: '' };
+let companionConfig = {
+  baseUrl: '',
+  model: '',
+  apiKey: '',
+  apiKeyEnc: '',
+  preset: companion.DEFAULT_MODEL_PRESET,
+  webSearchEngine: webSearch.ENGINES.FREE,
+  webSearchKey: '',
+  webSearchKeyEnc: '',
+};
 let companionHistory = [];
 let companionLastRoute = '';
+let companionRequestSeq = 0;
+let companionBusyRequest = 0;
 let listenMeter = null;
 let companionShortcutRegistered = false;
 
@@ -1942,21 +1967,38 @@ function companionContext() {
 }
 
 function companionPublicConfig() {
+  const preset = companion.resolvePreset(companionConfig.preset);
+  const baseUrl = companionConfig.baseUrl || preset.baseUrl;
+  const model = companionConfig.model || preset.model;
   const info = companionRouter
     ? companionRouter.describe({
         enabled: !!settings.companionAiEnabled,
-        baseUrl: companionConfig.baseUrl,
-        model: companionConfig.model,
+        baseUrl,
+        model,
         apiKey: companionConfig.apiKey,
+        preset: preset.id,
+        requiresApiKey: preset.requiresApiKey,
       })
-    : { enabled: false, configured: false, baseUrl: '', model: '', hasApiKey: false };
+    : { enabled: false, configured: false, baseUrl: '', model: '', hasApiKey: false, requiresApiKey: true };
   return {
     ...info,
+    displayName: companionDisplayName(),
     enabled: !!settings.companionAiEnabled,
     voiceEnabled: !!settings.voiceEnabled,
     encryptionAvailable: encryptionAvailable(),
     lastRoute: companionLastRoute,
     defaultModel: companion.MODEL_DEFAULTS.model,
+    // 模型预设目录：设置页一键填充 baseUrl / model，渲染层不再硬编码地址。
+    preset: preset.id,
+    presets: companion.MODEL_PRESETS.map((entry) => companion.resolvePreset(entry.id)),
+    defaultPreset: companion.DEFAULT_MODEL_PRESET,
+    // 联网搜索：开关走 system settings，引擎与 Key 走加密 companion 配置。
+    webSearchEnabled: !!settings.webSearchEnabled,
+    webSearchEngine: companionConfig.webSearchEngine,
+    webSearchEngines: webSearch.ENGINE_LIST.map((entry) => ({ ...entry })),
+    hasWebSearchKey: !!companionConfig.webSearchKey,
+    nativeSearch: !!settings.companionNativeSearch,
+    streaming: true,
   };
 }
 
@@ -1999,26 +2041,46 @@ function decryptSecret(encoded) {
 function loadCompanionConfig() {
   const saved = store ? store.get('companion') : null;
   const raw = saved && typeof saved === 'object' ? saved : {};
+  const preset = companion.findPreset(raw.preset) ? companion.resolvePreset(raw.preset) : companion.resolvePreset(companion.DEFAULT_MODEL_PRESET);
   companionConfig = {
-    baseUrl: companion.validateBaseUrl(raw.baseUrl),
-    model: typeof raw.model === 'string' ? raw.model.slice(0, 80) : '',
+    preset: preset.id,
+    baseUrl: companion.validateBaseUrl(raw.baseUrl) || preset.baseUrl,
+    model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim().slice(0, 80) : preset.model,
     apiKeyEnc: typeof raw.apiKeyEnc === 'string' ? raw.apiKeyEnc : '',
     apiKey: '',
+    webSearchEngine: webSearch.normalizeEngine(raw.webSearchEngine),
+    webSearchKeyEnc: typeof raw.webSearchKeyEnc === 'string' ? raw.webSearchKeyEnc : '',
+    webSearchKey: '',
   };
   if (companionConfig.apiKeyEnc) companionConfig.apiKey = decryptSecret(companionConfig.apiKeyEnc);
+  if (companionConfig.webSearchKeyEnc) companionConfig.webSearchKey = decryptSecret(companionConfig.webSearchKeyEnc);
 }
 
 function persistCompanionConfig() {
   if (!store) return;
+  // 只落密文：apiKeyEnc / webSearchKeyEnc 之外的任何明文字段都不写入。
   store.set('companion', {
+    preset: companionConfig.preset,
     baseUrl: companionConfig.baseUrl,
     model: companionConfig.model,
     apiKeyEnc: companionConfig.apiKeyEnc,
+    webSearchEngine: companionConfig.webSearchEngine,
+    webSearchKeyEnc: companionConfig.webSearchKeyEnc,
   });
 }
 
 function updateCompanionConfig(patch) {
   const input = patch && typeof patch === 'object' ? patch : {};
+  if (Object.prototype.hasOwnProperty.call(input, 'preset')) {
+    const preset = companion.findPreset(input.preset);
+    if (preset) {
+      const resolved = companion.resolvePreset(preset.id);
+      companionConfig.preset = resolved.id;
+      // 切换预设时，只有用户没有同时传 baseUrl / model 才自动填默认值。
+      if (!Object.prototype.hasOwnProperty.call(input, 'baseUrl')) companionConfig.baseUrl = resolved.baseUrl;
+      if (!Object.prototype.hasOwnProperty.call(input, 'model')) companionConfig.model = resolved.model;
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(input, 'baseUrl')) {
     companionConfig.baseUrl = companion.validateBaseUrl(input.baseUrl);
   }
@@ -2034,6 +2096,22 @@ function updateCompanionConfig(patch) {
     } else {
       companionConfig.apiKey = '';
       companionConfig.apiKeyEnc = '';
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'webSearchEngine')) {
+    companionConfig.webSearchEngine = webSearch.normalizeEngine(input.webSearchEngine);
+  }
+  if (input.clearWebSearchKey === true) {
+    companionConfig.webSearchKey = '';
+    companionConfig.webSearchKeyEnc = '';
+  } else if (Object.prototype.hasOwnProperty.call(input, 'webSearchKey')) {
+    const key = typeof input.webSearchKey === 'string' ? input.webSearchKey.trim() : '';
+    if (key) {
+      companionConfig.webSearchKey = key;
+      companionConfig.webSearchKeyEnc = encryptSecret(key);
+    } else {
+      companionConfig.webSearchKey = '';
+      companionConfig.webSearchKeyEnc = '';
     }
   }
   persistCompanionConfig();
@@ -2069,14 +2147,12 @@ function sendVolumeStep(delta) {
 
 /** 伙伴动作只走白名单：main 是最终的执行闸门。 */
 function performCompanionAction(action) {
-  const rawName = typeof (action && action.action) === 'string' ? action.action.trim().toLowerCase() : '';
-  // 包 B：生活化活动与曲库整理属于新增白名单，先于旧白名单校验执行。
-  if (rawName && runPackBCompanionAction(rawName)) {
-    return { action: rawName, args: {} };
-  }
+  // 任何来源（本地 / 模型标记 / IPC）先过同一个白名单与参数钳制。
   const safe = companion.sanitizeAction(action && action.action, action && action.args);
   const name = safe.action;
   if (name === companion.ACTIONS.NONE) return safe;
+  // 包 B：生活化活动与曲库整理属于白名单里的桌宠动作，交给渲染层执行。
+  if (runPackBCompanionAction(name)) return safe;
   if (companion.PLAYER_ACTIONS.has(name)) {
     runPlayerCommand(name);
     return safe;
@@ -2112,40 +2188,196 @@ function performCompanionAction(action) {
   return safe;
 }
 
+/** 桌宠阶段广播：searching / thinking / done，渲染层据此切换姿态与面罩。 */
+function sendCompanionPhase(phase, extra = {}) {
+  const payload = {
+    phase: typeof phase === 'string' ? phase : '',
+    at: Date.now(),
+    ...(extra && typeof extra === 'object' ? extra : {}),
+  };
+  sendToPet('pet:companion-phase', payload);
+  // 播放器问答卡也收到同一份阶段，用于显示“正在联网搜索… / 思考中…”。
+  sendToMain('companion:phase', payload);
+  return payload;
+}
+
+function companionModelConfig() {
+  const preset = companion.resolvePreset(companionConfig.preset);
+  return {
+    enabled: !!settings.companionAiEnabled,
+    baseUrl: companionConfig.baseUrl || preset.baseUrl,
+    model: companionConfig.model || preset.model,
+    apiKey: companionConfig.apiKey,
+    preset: preset.id,
+    requiresApiKey: preset.requiresApiKey,
+  };
+}
+
 async function askCompanion(text) {
   const input = companion.normalizeInput(text);
   if (!input) return { ok: false, error: 'empty', reply: '' };
   const context = companionContext();
+  const requestId = ++companionRequestSeq;
+  companionBusyRequest = requestId;
   let result = null;
   try {
     result = await companion.converse(input, context, {
       router: settings.companionAiEnabled ? companionRouter : null,
-      modelConfig: {
-        enabled: !!settings.companionAiEnabled,
-        baseUrl: companionConfig.baseUrl,
-        model: companionConfig.model,
-        apiKey: companionConfig.apiKey,
+      modelConfig: companionModelConfig(),
+      // 最近 8 轮：扁平 role/content 最多 16 条。
+      history: companionHistory.slice(-companion.HISTORY_LIMIT * 2),
+      search: {
+        enabled: !!settings.webSearchEnabled,
+        engine: companionConfig.webSearchEngine,
+        apiKey: companionConfig.webSearchKey,
+        fetchImpl: networkFetch,
       },
-      history: companionHistory.slice(-4),
+      nativeSearch: !!settings.companionNativeSearch,
+      onPhase: (phase, payload) => sendCompanionPhase(phase, { ...(payload || {}), requestId }),
+      onDelta: (delta) => {
+        const data = delta && typeof delta === 'object' ? delta : {};
+        sendToMain('companion:delta', {
+          requestId,
+          content: typeof data.content === 'string' ? data.content : '',
+          reasoning: typeof data.reasoning === 'string' ? data.reasoning : '',
+          done: !!data.done,
+        });
+      },
     });
   } catch {
     // 本地大脑理论上不会抛错；真抛了也退回一句安全回复，绝不把异常抛给界面。
-    result = { reply: '刚才走神了一下，再说一遍？', mood: 'idle', action: 'none', args: {}, source: 'local', reason: 'error' };
+    result = {
+      reply: '刚才走神了一下，再说一遍？',
+      summary: '刚才走神了一下，再说一遍？',
+      mood: 'idle',
+      action: 'none',
+      args: {},
+      actions: [],
+      source: 'local',
+      reason: 'error',
+      sources: [],
+      reasoning: '',
+    };
+  } finally {
+    if (companionBusyRequest === requestId) companionBusyRequest = 0;
   }
   companionLastRoute = result.reason || '';
-  const applied = performCompanionAction(result);
+  // 用户主动停止：保留渲染层已经收到的流式正文，不写历史、不弹气泡、不执行任何动作。
+  if (result.reason === companion.MODEL_REASONS.ABORTED) {
+    sendCompanionPhase('done', { summary: '', sources: 0, aborted: true });
+    return {
+      ok: true,
+      requestId,
+      reply: '',
+      summary: '',
+      mood: 'idle',
+      action: companion.ACTIONS.NONE,
+      args: {},
+      actions: [],
+      sources: [],
+      reasoning: result.reasoning || '',
+      streamed: true,
+      aborted: true,
+      source: 'model',
+      route: 'aborted',
+      name: companionDisplayName(),
+    };
+  }
+  // 所有动作（包括模型标记提取出来的多条）都再过一遍主进程白名单闸门。
+  const rawActions = Array.isArray(result.actions) && result.actions.length
+    ? result.actions
+    : result.action && result.action !== companion.ACTIONS.NONE
+      ? [{ action: result.action, args: result.args }]
+      : [];
+  const applied = rawActions.map((action) => performCompanionAction(action)).filter((item) => item.action !== companion.ACTIONS.NONE);
+  const summary = result.summary || companion.summarizeForBubble(result.reply, 34);
   companionHistory.push({ role: 'user', content: input }, { role: 'assistant', content: result.reply });
-  if (companionHistory.length > 8) companionHistory = companionHistory.slice(companionHistory.length - 8);
-  petSay(result.reply, result.mood);
+  if (companionHistory.length > companion.HISTORY_LIMIT * 2) {
+    companionHistory = companionHistory.slice(companionHistory.length - companion.HISTORY_LIMIT * 2);
+  }
+  const sources = Array.isArray(result.sources) ? result.sources.slice(0, 5) : [];
+  // done 阶段恢复桌宠默认态；气泡只说说一句摘要，完整答案留在播放器问答卡。
+  sendCompanionPhase('done', { summary, sources: sources.length });
+  petSay(summary || result.reply, result.mood);
   return {
     ok: true,
+    requestId,
     reply: result.reply,
+    summary,
     mood: result.mood,
-    action: applied.action,
-    args: applied.args,
+    action: applied.length ? applied[0].action : companion.ACTIONS.NONE,
+    args: applied.length ? applied[0].args : {},
+    actions: applied,
+    sources,
+    reasoning: result.reasoning || '',
+    streamed: !!result.streamed,
+    aborted: result.reason === companion.MODEL_REASONS.ABORTED,
     source: result.source,
     route: companionLastRoute,
     name: companionDisplayName(),
+  };
+}
+
+/** 随时取消正在生成的回答（IPC companion:abort）。 */
+function abortCompanion() {
+  if (!companionBusyRequest) return { ok: false, reason: 'idle' };
+  const aborted = companionRouter ? companionRouter.abort() : false;
+  return { ok: aborted, reason: aborted ? 'ok' : 'idle', requestId: companionBusyRequest };
+}
+
+function clearCompanionHistory() {
+  companionHistory = [];
+  return { ok: true, count: 0 };
+}
+
+/** 测试连接：不带任何密钥回显，只返回延迟与归类原因。 */
+async function testCompanionConnection(patch) {
+  const input = patch && typeof patch === 'object' ? patch : {};
+  const preset = companion.resolvePreset(input.preset || companionConfig.preset);
+  const baseUrl = companion.validateBaseUrl(input.baseUrl) || companionConfig.baseUrl || preset.baseUrl;
+  const model = (typeof input.model === 'string' && input.model.trim()) || companionConfig.model || preset.model;
+  const apiKey = typeof input.apiKey === 'string' && input.apiKey.trim() ? input.apiKey.trim() : companionConfig.apiKey;
+  const started = Date.now();
+  if (!companionRouter) {
+    return { ok: false, latencyMs: 0, reason: 'unavailable', message: '模型路由尚未初始化', model };
+  }
+  const result = await companionRouter.complete(
+    {
+      enabled: true,
+      baseUrl,
+      model,
+      apiKey,
+      preset: preset.id,
+      requiresApiKey: preset.requiresApiKey,
+    },
+    {
+      messages: [
+        { role: 'system', content: '你是连接测试助手，只回复「ok」。' },
+        { role: 'user', content: '连接测试，请回复 ok' },
+      ],
+      maxTokens: 24,
+      temperature: 0,
+      stream: false,
+      timeoutMs: 20000,
+    }
+  );
+  const latencyMs = Date.now() - started;
+  const reasons = {
+    unconfigured: '还没填 API Key',
+    'bad-url': 'baseUrl 格式不正确',
+    timeout: '连接超时，检查网络或中转地址',
+    network: '网络不可达，已保持本地大脑可用',
+    http: '服务端返回错误状态码',
+    parse: '服务端返回内容无法解析',
+    aborted: '测试已取消',
+    disabled: '模型陪聊未开启',
+  };
+  return {
+    ok: !!result.ok,
+    latencyMs,
+    reason: result.reason,
+    model,
+    message: result.ok ? `连接正常 · ${model} · ${latencyMs}ms` : reasons[result.reason] || '连接失败',
   };
 }
 
@@ -3273,9 +3505,21 @@ function setupIpc() {
 
   // ---- Phase 7：本地对话伙伴（可选模型 / 可选语音）----
   ipcMain.handle('companion:ask', (_e, text) => askCompanion(text));
+  ipcMain.handle('companion:abort', () => abortCompanion());
+  ipcMain.handle('companion:clear-history', () => clearCompanionHistory());
+  ipcMain.handle('companion:test', (_e, patch) => testCompanionConnection(patch));
   ipcMain.handle('companion:get-config', () => companionPublicConfig());
   ipcMain.handle('companion:update-config', (_e, patch) => updateCompanionConfig(patch));
   ipcMain.handle('companion:open-input', () => openCompanionInput());
+  // 复制完整回答：走主进程 clipboard，渲染层不需要额外权限。
+  ipcMain.handle('companion:copy', (_e, text) => {
+    try {
+      clipboard.writeText(String(text || '').slice(0, 20000));
+      return { ok: true };
+    } catch {
+      return { ok: false, reason: 'clipboard' };
+    }
+  });
 
   ipcMain.on('pet:open-player', () => exitMini());
   ipcMain.on('pet:quit', () => {
@@ -3496,7 +3740,7 @@ if (!gotLock) {
     });
     listenMeter = companion.createListenMeter();
     companionRouter = companion.createModelRouter({
-      fetchImpl: typeof fetch === 'function' ? fetch : null,
+      fetchImpl: typeof fetch === 'function' || (net && typeof net.fetch === 'function') ? networkFetch : null,
       logger: console,
     });
     loadCompanionConfig();

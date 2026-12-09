@@ -126,9 +126,17 @@ contextBridge.exposeInMainWorld('lumi', {
 
   // ---- Phase 7 · 本地对话伙伴（可选模型 / 可选语音）----
   companionAsk: (text) => ipcRenderer.invoke('companion:ask', text),
+  companionAbort: () => ipcRenderer.invoke('companion:abort'),
+  companionClearHistory: () => ipcRenderer.invoke('companion:clear-history'),
+  companionTest: (patch) => ipcRenderer.invoke('companion:test', patch),
+  companionCopy: (text) => ipcRenderer.invoke('companion:copy', text),
   companionGetConfig: () => ipcRenderer.invoke('companion:get-config'),
   companionUpdateConfig: (patch) => ipcRenderer.invoke('companion:update-config', patch),
   companionOpenInput: () => ipcRenderer.invoke('companion:open-input'),
   onCompanionOpenInput: on('companion:open-input'),
+  // Phase 8：SSE 增量正文 / 桌宠 searching-thinking-done 阶段。
+  onCompanionDelta: on('companion:delta'),
+  onCompanionPhase: on('companion:phase'),
+  onPetCompanionPhase: on('pet:companion-phase'),
   onPetSay: on('pet:say'),
 });

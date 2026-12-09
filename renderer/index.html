@@ -679,14 +679,28 @@
                   <p class="settings-note">检测器跑不动或 PowerShell 被策略禁用时会静默降级，只保留手动开关；托盘里的「恢复桌宠显示」永远是一键兜底。</p>
                 </div>
 
-                <!-- Phase 7 · 对话与语音（可选，默认全关，100% 离线可用） -->
+                <!-- Phase 8 · 对话与联网搜索（DeepSeek 默认首选，断网 / 未填 Key 自动离线） -->
                 <div id="settingsCompanionGroup" class="settings-group settings-companion-group">
                   <div class="settings-group-head">
                     <div>
-                      <h3>对话与语音（可选）</h3>
-                      <p class="settings-group-sub">默认全本地离线：零 Key、零网络也能问答与执行指令；模型与语音都是可选增强。</p>
+                      <h3>对话与联网搜索</h3>
+                      <p class="settings-group-sub">DeepSeek 为默认首选；填好 Key 后可一键切换预设。断网 / 未填 Key 时自动回到零报错的本地大脑。</p>
                     </div>
                     <span id="companionRouteChip" class="count-chip">本地大脑</span>
+                  </div>
+
+                  <div id="companionPresets" class="companion-preset-bar" role="group" aria-label="模型预设">
+                    <button class="companion-preset is-active" data-companion-preset="deepseek" type="button">DeepSeek</button>
+                    <button class="companion-preset" data-companion-preset="qwen" type="button">通义千问</button>
+                    <button class="companion-preset" data-companion-preset="kimi" type="button">Kimi</button>
+                    <button class="companion-preset" data-companion-preset="openai" type="button">OpenAI</button>
+                    <button class="companion-preset" data-companion-preset="ollama" type="button">Ollama</button>
+                    <button class="companion-preset" data-companion-preset="custom" type="button">自定义</button>
+                  </div>
+                  <div id="companionModelChips" class="companion-model-chips" aria-label="DeepSeek 模型快捷切换">
+                    <span class="companion-model-chips-label">DeepSeek 快捷切换</span>
+                    <button class="companion-model-chip is-active" data-companion-model="deepseek-chat" type="button">deepseek-chat</button>
+                    <button class="companion-model-chip" data-companion-model="deepseek-reasoner" type="button">deepseek-reasoner</button>
                   </div>
 
                   <div class="settings-list">
@@ -697,22 +711,22 @@
                     </button>
                     <button class="setting-row" data-system-toggle="companionAiEnabled" type="button" aria-pressed="false">
                       <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
-                      <span><b>用兼容模型陪聊（可选）</b><small>只接管闲聊语气；指令永远本地解析，未配置 / 超时 / 断网自动退回本地大脑</small></span>
+                      <span><b>启用大模型对话（DeepSeek 优先）</b><small>复合自然语言与闲聊交给模型；极明确的单指令仍本地秒回，模型超时 / 断网自动降级</small></span>
                       <span class="switch" aria-hidden="true"></span>
                     </button>
                   </div>
 
                   <div class="settings-field-grid">
                     <label class="settings-field">
-                      <span>baseUrl</span>
-                      <input id="companionBaseUrl" type="url" spellcheck="false" placeholder="https://api.openai.com/v1" autocomplete="off" />
+                      <span>baseUrl（OpenAI 兼容）</span>
+                      <input id="companionBaseUrl" type="url" spellcheck="false" placeholder="https://api.deepseek.com/v1" autocomplete="off" />
                     </label>
                     <label class="settings-field">
                       <span>model</span>
-                      <input id="companionModel" type="text" spellcheck="false" placeholder="gpt-4o-mini" autocomplete="off" />
+                      <input id="companionModel" type="text" spellcheck="false" placeholder="deepseek-chat" autocomplete="off" />
                     </label>
                     <label class="settings-field settings-field-wide">
-                      <span>apiKey（用系统 safeStorage 加密后落盘，不进日志 / 不进导出）</span>
+                      <span>apiKey（系统 safeStorage 加密落盘，不进日志 / 不进导出 / 不回传渲染层）</span>
                       <input id="companionApiKey" type="password" spellcheck="false" placeholder="留空表示不修改；填写后保存即加密" autocomplete="off" />
                     </label>
                   </div>
@@ -721,14 +735,45 @@
                     <div class="settings-inline-meta">
                       <b>连接状态</b>
                       <small id="companionConfigHint">尚未填写；未开启时一律走本地大脑</small>
+                      <small id="companionTestResult" class="settings-test-result" aria-live="polite"></small>
                     </div>
                     <div class="memory-actions">
+                      <button id="btnCompanionTest" class="skin-auto-btn" type="button">测试连接</button>
                       <button id="btnCompanionSave" class="skin-auto-btn" type="button">保存配置</button>
                       <button id="btnCompanionClearKey" class="skin-auto-btn memory-danger-btn" type="button">清空密钥</button>
                       <button id="btnCompanionAsk" class="skin-auto-btn" type="button">跟 Lumi 说一句</button>
                     </div>
                   </div>
-                  <p id="companionVoiceHint" class="settings-note">语音与模型都可以随时关掉；关掉之后所有回答仍在本地生成，不会报错也不会断线。</p>
+
+                  <div class="settings-list companion-search-list">
+                    <button class="setting-row" data-system-toggle="webSearchEnabled" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-globe" /></svg></span>
+                      <span><b>联网搜索</b><small>默认开启：免 Key 公开检索（DuckDuckGo + Wikipedia），关闭后只用模型记忆或本地大脑</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="companionNativeSearch" type="button" aria-pressed="false">
+                      <span class="setting-icon"><svg><use href="#i-search" /></svg></span>
+                      <span><b>透传模型原生联网参数</b><small>通义千问等支持 enable_search 的兼容端点会带上原生联网参数；DeepSeek 不支持则保持关闭</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                  </div>
+
+                  <div class="settings-field-grid">
+                    <label class="settings-field">
+                      <span>联网搜索引擎</span>
+                      <select id="companionWebEngine">
+                        <option value="free">免 Key 公开搜索（默认）</option>
+                        <option value="bocha">博查 Bocha</option>
+                        <option value="tavily">Tavily</option>
+                      </select>
+                    </label>
+                    <label class="settings-field">
+                      <span>搜索 Key（Bocha / Tavily 可选）</span>
+                      <input id="companionWebKey" type="password" spellcheck="false" placeholder="免 Key 公开搜索可留空" autocomplete="off" />
+                    </label>
+                  </div>
+
+                  <p id="companionVoiceHint" class="settings-note">语音与模型都可以随时关掉；关掉之后所有回答仍在本地生成，不会报错也不会断线。搜索与模型密钥都只以系统密文保存。</p>
                 </div>
               </div>
             </section>
@@ -861,8 +906,23 @@
       <div class="resize-handle resize-sw" data-resize="sw"></div>
     </div>
 
-    <!-- Phase 7 · 极简对话入口：紧凑毛玻璃单行输入框（固定在 body 上，不受 .app 裁切影响） -->
+    <!-- Phase 8 · 可展开流式问答卡 + 极简输入条（固定 body，不受 .app 裁切影响） -->
     <div id="companionBar" class="companion-bar" role="dialog" aria-label="跟 Lumi 说一句" hidden>
+      <div id="companionCard" class="companion-card" hidden>
+        <div class="companion-card-head">
+          <div class="companion-card-title">
+            <span id="companionCardBadge" class="companion-card-badge">离线本地大脑</span>
+            <span id="companionCardPhase" class="companion-card-phase"></span>
+          </div>
+          <div class="companion-card-actions">
+            <button id="companionCopy" class="companion-card-action" type="button">复制</button>
+            <button id="companionNewChat" class="companion-card-action" type="button">新对话</button>
+            <button id="companionCollapse" class="companion-card-action" type="button">收起</button>
+          </div>
+        </div>
+        <div id="companionCardBody" class="companion-card-body" aria-live="polite"></div>
+        <div id="companionSources" class="companion-sources" hidden></div>
+      </div>
       <div class="companion-bar-card">
         <span class="companion-bar-face" aria-hidden="true">
           <svg><use href="#i-robot" /></svg>
@@ -872,11 +932,12 @@
           id="companionInput"
           class="companion-bar-input"
           type="text"
-          maxlength="120"
-          placeholder="跟 Lumi 说一句：现在放什么歌 / 下一首 / 开始专注 25 分钟"
+          maxlength="220"
+          placeholder="随手问：今晚有雨吗 / 这首歌的背景 / 帮我放首安静的歌"
           autocomplete="off"
           spellcheck="false"
         />
+        <button id="companionWebToggle" class="companion-bar-web is-on" type="button" aria-pressed="true" title="联网搜索开关（同步设置项）">🌐 联网</button>
         <button id="companionSend" class="companion-bar-send" type="button" title="发送（Enter）">发送</button>
         <button id="companionClose" class="companion-bar-close" type="button" title="关闭（Esc）" aria-label="关闭对话输入">
           <svg><use href="#i-close" /></svg>

@@ -1899,6 +1899,46 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
     return true;
   }
 
+  // ------------------------------------------------------------- Phase 8 · 对话阶段演出
+  //
+  // 主进程在联网搜索 / 思考 / 完成时推 pet:companion-phase：
+  //  - searching：curious_scan + 面罩 radar 扫描线，直观看到“正在全网查资料”
+  //  - thinking ：mood-thinking + 胸口核心轻脉动（CSS 负责脉动）
+  //  - done     ：恢复当前模式默认姿态与面罩，交回导演
+  let companionPhase = '';
+
+  function setCompanionPhase(phase) {
+    const id = typeof phase === 'string' ? phase.trim().toLowerCase() : '';
+    body.classList.remove('companion-searching', 'companion-thinking');
+    if (id === 'searching') {
+      if (state.mode === 'sleep') state.mode = 'awake';
+      state.visorMode = 'radar';
+      body.classList.add('companion-searching');
+      applyStance('curious_scan', { force: true, keepMood: true });
+      setMood('curious');
+      setVisorMode('radar');
+      companionPhase = 'searching';
+      return true;
+    }
+    if (id === 'thinking') {
+      if (state.mode === 'sleep') state.mode = 'awake';
+      body.classList.add('companion-thinking');
+      applyStance('focus_quiet', { force: true, keepMood: true });
+      setMood('thinking');
+      setVisorMode('auto');
+      companionPhase = 'thinking';
+      return true;
+    }
+    // done / 其他未知阶段：回到默认态，不打断正在进行的活动或剧场。
+    companionPhase = '';
+    setVisorMode('auto');
+    if (!state.activity && !state.sequence && state.mode !== 'sleep') {
+      applyStance(defaultRestStance(), { keepMood: true });
+      setMood(defaultMood());
+    }
+    return true;
+  }
+
   window.lumiMotion = {
     // legacy API
     sleep,
@@ -1936,6 +1976,11 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
     dizzy,
     // Phase 7：桌面歌词逐行跟唱
     singAlong,
+    // Phase 8：对话 searching / thinking / done 阶段演出
+    setCompanionPhase,
+    getCompanionPhase() {
+      return { phase: companionPhase, stance: state.stance, visor: visorDisplay ? visorDisplay.dataset.mode : 'off' };
+    },
     // Pack A：生活化活动与手敲木鱼
     setActivity,
     stopActivity,

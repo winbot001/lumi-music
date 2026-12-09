@@ -1258,3 +1258,36 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
     opacity: 1;
   }
 }
+
+/* ------------------------------------------------------------- Phase 8 · 对话与联网搜索设置 */
+
+.settings-companion-group .settings-field select {
+  width: 100%;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid rgba(140, 232, 240, 0.16);
+  border-radius: 9px;
+  background: rgba(9, 12, 17, 0.55);
+  color: #eef9fc;
+  font-size: 12px;
+  outline: none;
+  color-scheme: dark;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.settings-companion-group .settings-field select:focus {
+  border-color: rgba(140, 232, 240, 0.44);
+  background: rgba(9, 12, 17, 0.78);
+}
+
+.settings-companion-group .companion-search-list {
+  margin-top: 10px;
+}
+
+.settings-companion-group .settings-inline-meta small {
+  display: block;
+}
+
+.settings-companion-group .companion-preset-bar {
+  margin-top: 12px;
+}

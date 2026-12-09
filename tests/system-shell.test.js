@@ -62,6 +62,11 @@ test('default settings keep global shortcuts on and track notifications off', ()
   assert.equal(DEFAULT_SETTINGS.notifyTrack, false);
   assert.equal(DEFAULT_SETTINGS.notifyFocus, true);
   assert.equal(DEFAULT_SETTINGS.notifyLateNight, true);
+  // Phase 8：联网搜索默认开启，模型原生联网参数默认关闭。
+  assert.equal(DEFAULT_SETTINGS.webSearchEnabled, true);
+  assert.equal(DEFAULT_SETTINGS.companionNativeSearch, false);
+  assert.equal(normalizeSettings({ webSearchEnabled: 'yes' }).webSearchEnabled, true);
+  assert.equal(normalizeSettings({ companionNativeSearch: true }).companionNativeSearch, true);
 });
 
 test('settings normalization rejects wrong types and unknown keys', () => {

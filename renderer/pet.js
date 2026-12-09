@@ -1155,6 +1155,24 @@
     });
   }
 
+  // Phase 8：主进程推送 searching / thinking / done 三阶段，桌宠同步演出。
+  // 气泡摘要仍走 pet:say（主进程已经截成 ≤34 字），这里只负责姿态、面罩与状态文字。
+  if (typeof window.lumi.onPetCompanionPhase === 'function') {
+    window.lumi.onPetCompanionPhase((payload) => {
+      if (!payload || typeof payload !== 'object' || state.snapLock) return;
+      const phase = String(payload.phase || '');
+      if (phase !== 'searching' && phase !== 'thinking' && phase !== 'done') return;
+      if (phase !== 'done' && !state.awake) wakeUp(true);
+      if (window.lumiMotion && typeof window.lumiMotion.setCompanionPhase === 'function') {
+        window.lumiMotion.setCompanionPhase(phase);
+      }
+      if (phase === 'searching') setStatus('正在全网查资料…');
+      else if (phase === 'thinking') setStatus('思考中…');
+      else setStatus(state.playing ? '在听歌' : '待机中');
+      broadcastPetEvent({ type: 'companion_phase', part: 'body', phase });
+    });
+  }
+
   // ------------------------------------------------------------- interactions
 
   petWrap.addEventListener('pointerdown', (e) => {
@@ -2499,6 +2517,14 @@
     },
     speak(text) {
       return speakCompanionLine(text, { speak: true, text });
+    },
+    companionPhase(phase) {
+      if (!state.awake) wakeUp(true);
+      const applied = window.lumiMotion?.setCompanionPhase?.(phase) || false;
+      if (phase === 'searching') setStatus('正在全网查资料…');
+      else if (phase === 'thinking') setStatus('思考中…');
+      else if (phase === 'done') setStatus(state.playing ? '在听歌' : '待机中');
+      return applied;
     },
     presenceSleep: () => forcePresenceSleep(),
     presenceWake: () => resumeFromPresence(),

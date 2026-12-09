@@ -49,6 +49,11 @@ const state = {
     // 包 B：桌面漫步与轻拟声音效默认开启，与 lib/system-shell.js 的 DEFAULT_SETTINGS 一致。
     patrolEnabled: true,
     sfxEnabled: true,
+    // Phase 8：联网搜索默认开启，模型原生联网参数默认关闭。
+    voiceEnabled: false,
+    companionAiEnabled: false,
+    webSearchEnabled: true,
+    companionNativeSearch: false,
   },
   shortcutStatuses: [],
   systemStatus: null,
@@ -2282,8 +2287,15 @@ const phase7 = {
   presence: null,
   companion: null,
   barOpen: false,
+  cardOpen: false,
   sending: false,
   replyTimer: 0,
+  streamRaw: '',
+  streamReasoning: '',
+  streamRenderPending: false,
+  lastResult: null,
+  lastQuestion: '',
+  testRunning: false,
 };
 
 function applyLyricsState(snapshot) {
@@ -2341,6 +2353,69 @@ function renderPresenceStatus(snapshot) {
   hint.textContent = `正在抑制：${reasons.map((r) => labels[r] || r).join(' / ')} · ${detector}`;
 }
 
+const COMPANION_FALLBACK_PRESETS = [
+  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', altModels: ['deepseek-chat', 'deepseek-reasoner'], requiresApiKey: true },
+  { id: 'qwen', label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', altModels: ['qwen-plus', 'qwen-turbo', 'qwen-max'], requiresApiKey: true },
+  { id: 'kimi', label: 'Kimi', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k', altModels: ['moonshot-v1-8k', 'moonshot-v1-32k'], requiresApiKey: true },
+  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', altModels: ['gpt-4o-mini', 'gpt-4o'], requiresApiKey: true },
+  { id: 'ollama', label: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', altModels: ['qwen2.5:7b', 'llama3.1:8b'], requiresApiKey: false },
+  { id: 'custom', label: '自定义', baseUrl: '', model: '', altModels: [], requiresApiKey: true },
+];
+
+function companionPresetCatalog() {
+  const list = phase7.companion && Array.isArray(phase7.companion.presets) && phase7.companion.presets.length
+    ? phase7.companion.presets
+    : COMPANION_FALLBACK_PRESETS;
+  return list;
+}
+
+function activeCompanionPreset() {
+  const state = phase7.companion || {};
+  const list = companionPresetCatalog();
+  return list.find((item) => item.id === state.preset)
+    || list.find((item) => state.baseUrl && item.baseUrl && state.baseUrl.replace(/\/+$/, '') === item.baseUrl.replace(/\/+$/, ''))
+    || list[0];
+}
+
+function companionModelLabel() {
+  const preset = activeCompanionPreset();
+  const configured = phase7.companion && phase7.companion.model;
+  if (preset && preset.id !== 'custom') return preset.label;
+  if (configured) return configured;
+  return preset ? preset.label : 'DeepSeek';
+}
+
+function renderCompanionPresetUI(state) {
+  const current = activeCompanionPreset();
+  $$('[data-companion-preset]').forEach((btn) => {
+    const on = !!current && btn.dataset.companionPreset === current.id;
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  });
+  const modelChips = $('#companionModelChips');
+  const preset = current || companionPresetCatalog()[0];
+  const altModels = preset && Array.isArray(preset.altModels) ? preset.altModels : [];
+  if (modelChips) {
+    modelChips.hidden = !altModels.length;
+    const label = modelChips.querySelector('.companion-model-chips-label');
+    if (label) label.textContent = preset ? preset.label + ' 快捷切换' : '模型快捷切换';
+    $$('[data-companion-model]').forEach((chip) => {
+      const on = !!state && state.model === chip.dataset.companionModel;
+      chip.classList.toggle('is-active', on);
+    });
+  }
+  const engine = $('#companionWebEngine');
+  if (engine && state && state.webSearchEnabled !== undefined) {
+    const value = state.webSearchEngine || 'free';
+    if (Array.from(engine.options).some((option) => option.value === value)) engine.value = value;
+  }
+  const webKeyInput = $('#companionWebKey');
+  if (webKeyInput && state) {
+    webKeyInput.placeholder = state.hasWebSearchKey ? '已保存搜索 Key；留空表示不修改' : '免 Key 公开搜索可留空';
+  }
+  updateCompanionWebPill();
+}
+
 function renderCompanionStatus(config) {
   if (config && typeof config === 'object') phase7.companion = config;
   const chip = $('#companionRouteChip');
@@ -2360,7 +2435,7 @@ function renderCompanionStatus(config) {
   if (voiceHint) {
     voiceHint.textContent = state.voiceEnabled
       ? '语音已开启：仅在桌宠说话时朗读短句，免打扰 / 专注 / 深夜自动静默。'
-      : '语音与模型都可以随时关掉；关掉之后所有回答仍在本地生成，不会报错也不会断线。';
+      : '语音与模型都可以随时关掉；关掉之后所有回答仍在本地生成，不会报错也不会断线；搜索与模型密钥都只以系统密文保存。';
   }
   const baseInput = $('#companionBaseUrl');
   const modelInput = $('#companionModel');
@@ -2373,6 +2448,7 @@ function renderCompanionStatus(config) {
       ? `已保存密钥${encryption}；留空表示不修改`
       : `未保存密钥${encryption}；填写后点保存即加密落盘`;
   }
+  renderCompanionPresetUI(state);
 }
 
 async function refreshLyricsState() {
@@ -2428,7 +2504,7 @@ if (typeof window.lumi.onLyricsState === 'function') {
   window.lumi.onLyricsState((snapshot) => applyLyricsState(snapshot));
 }
 
-// --------------------------------------------------------------- Phase 7 · 极简对话入口
+// --------------------------------------------------------------- Phase 8 · 可展开流式问答卡
 
 function setCompanionReply(text, mood) {
   const node = $('#companionReply');
@@ -2447,6 +2523,284 @@ function setCompanionReply(text, mood) {
   phase7.replyTimer = window.setTimeout(() => node.classList.remove('is-visible'), 6000);
 }
 
+function companionSafeUrl(raw) {
+  try {
+    const url = new URL(String(raw || ''));
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    return url.href;
+  } catch {
+    return '';
+  }
+}
+
+function companionDomain(raw) {
+  const safe = companionSafeUrl(raw);
+  if (!safe) return '';
+  try {
+    return new URL(safe).hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
+}
+
+/** 流式渲染时实时剥离 [[ACTION:...]] 标记，未闭合的半个标记也不露出原始括号。 */
+function stripCompanionMarkers(raw) {
+  let text = String(raw || '');
+  text = text.replace(/\[\[ACTION:[\s\S]*?\]\]/g, '');
+  const partial = text.lastIndexOf('[[ACTION:');
+  if (partial >= 0 && !text.slice(partial).includes(']]')) text = text.slice(0, partial);
+  return text.replace(/\n{3,}/g, '\n\n');
+}
+
+/**
+ * 纯 DOM 安全 Markdown 渲染：段落 / 加粗 / 行内代码 / 代码块 / 列表 / 安全外链。
+ * 全程 textContent，绝不拼 innerHTML，也不会把 http(s) 之外的链接变成可点击元素。
+ */
+function appendCompanionInline(parent, raw) {
+  const source = String(raw || '');
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>()]+)/g;
+  let last = 0;
+  let match;
+  while ((match = tokenRe.exec(source))) {
+    if (match.index > last) parent.appendChild(document.createTextNode(source.slice(last, match.index)));
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+      const strong = document.createElement('strong');
+      strong.textContent = token.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
+      const code = document.createElement('code');
+      code.textContent = token.slice(1, -1);
+      parent.appendChild(code);
+    } else if (token.startsWith('[')) {
+      const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(token);
+      const href = linkMatch ? companionSafeUrl(linkMatch[2]) : '';
+      if (linkMatch && href) {
+        const link = document.createElement('a');
+        link.href = href;
+        link.textContent = linkMatch[1];
+        link.dataset.external = href;
+        parent.appendChild(link);
+      } else {
+        parent.appendChild(document.createTextNode(token));
+      }
+    } else {
+      const href = companionSafeUrl(token);
+      if (href) {
+        const link = document.createElement('a');
+        link.href = href;
+        link.textContent = token;
+        link.dataset.external = href;
+        parent.appendChild(link);
+      } else {
+        parent.appendChild(document.createTextNode(token));
+      }
+    }
+    last = tokenRe.lastIndex;
+  }
+  if (last < source.length) parent.appendChild(document.createTextNode(source.slice(last)));
+}
+
+function buildCompanionMarkdown(raw) {
+  const fragment = document.createDocumentFragment();
+  const lines = String(raw || '').split(/\r?\n/);
+  let paragraph = [];
+  let index = 0;
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    const node = document.createElement('p');
+    appendCompanionInline(node, paragraph.join(' '));
+    fragment.appendChild(node);
+    paragraph = [];
+  };
+  while (index < lines.length) {
+    const line = lines[index];
+    const fence = /^\s*```([\w+-]*)\s*$/.exec(line);
+    if (fence) {
+      flushParagraph();
+      const codeLines = [];
+      index += 1;
+      while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) {
+        codeLines.push(lines[index]);
+        index += 1;
+      }
+      index += 1;
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.textContent = codeLines.join('\n');
+      pre.appendChild(code);
+      fragment.appendChild(pre);
+      continue;
+    }
+    if (!line.trim()) {
+      flushParagraph();
+      index += 1;
+      continue;
+    }
+    const heading = /^\s*#{1,6}\s+(.*)$/.exec(line);
+    if (heading) {
+      flushParagraph();
+      const node = document.createElement('h4');
+      appendCompanionInline(node, heading[1]);
+      fragment.appendChild(node);
+      index += 1;
+      continue;
+    }
+    const bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
+    if (bullet) {
+      flushParagraph();
+      const list = document.createElement('ul');
+      while (index < lines.length) {
+        const item = /^\s*[-*+]\s+(.*)$/.exec(lines[index]);
+        if (!item) break;
+        const li = document.createElement('li');
+        appendCompanionInline(li, item[1]);
+        list.appendChild(li);
+        index += 1;
+      }
+      fragment.appendChild(list);
+      continue;
+    }
+    const ordered = /^\s*\d+[.、)]\s+(.*)$/.exec(line);
+    if (ordered) {
+      flushParagraph();
+      const list = document.createElement('ol');
+      while (index < lines.length) {
+        const item = /^\s*\d+[.、)]\s+(.*)$/.exec(lines[index]);
+        if (!item) break;
+        const li = document.createElement('li');
+        appendCompanionInline(li, item[1]);
+        list.appendChild(li);
+        index += 1;
+      }
+      fragment.appendChild(list);
+      continue;
+    }
+    paragraph.push(line.trim());
+    index += 1;
+  }
+  flushParagraph();
+  return fragment;
+}
+
+function renderCompanionBody(raw) {
+  const body = $('#companionCardBody');
+  if (!body) return;
+  const clean = stripCompanionMarkers(raw);
+  body.textContent = '';
+  if (!clean.trim()) {
+    const empty = document.createElement('p');
+    empty.className = 'companion-empty';
+    empty.textContent = phase7.sending ? '正在组织答案…' : '还没有内容，问点什么吧。';
+    body.appendChild(empty);
+    return;
+  }
+  body.appendChild(buildCompanionMarkdown(clean));
+  body.scrollTop = body.scrollHeight;
+}
+
+function renderCompanionSources(sources) {
+  const wrap = $('#companionSources');
+  if (!wrap) return;
+  const list = Array.isArray(sources) ? sources.filter((item) => item && companionSafeUrl(item.url)) : [];
+  wrap.textContent = '';
+  if (!list.length) {
+    wrap.hidden = true;
+    return;
+  }
+  const title = document.createElement('span');
+  title.className = 'companion-sources-title';
+  title.textContent = `参考来源 · ${list.length} 条（点击在系统浏览器打开）`;
+  const chips = document.createElement('div');
+  chips.className = 'companion-source-chips';
+  for (const item of list) {
+    const href = companionSafeUrl(item.url);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'companion-source-chip';
+    button.title = String(item.title || href).slice(0, 120);
+    const name = document.createElement('b');
+    name.textContent = String(item.title || companionDomain(href) || '网页').slice(0, 60);
+    const domain = document.createElement('small');
+    domain.textContent = companionDomain(href);
+    button.appendChild(name);
+    button.appendChild(domain);
+    button.addEventListener('click', () => {
+      try {
+        window.lumi?.openExternal?.(href);
+      } catch {
+        toast('打开链接失败，请重试');
+      }
+    });
+    chips.appendChild(button);
+  }
+  wrap.appendChild(title);
+  wrap.appendChild(chips);
+  wrap.hidden = false;
+}
+
+function setCompanionCardState(options) {
+  const config = options && typeof options === 'object' ? options : {};
+  const badge = $('#companionCardBadge');
+  const phase = $('#companionCardPhase');
+  if (badge && typeof config.badge === 'string') badge.textContent = config.badge;
+  if (phase) {
+    phase.textContent = typeof config.phase === 'string' ? config.phase : '';
+    phase.classList.toggle('is-live', !!config.phaseLive);
+  }
+}
+
+function openCompanionCard() {
+  const card = $('#companionCard');
+  if (!card) return;
+  card.hidden = false;
+  phase7.cardOpen = true;
+}
+
+function collapseCompanionCard() {
+  const card = $('#companionCard');
+  if (!card) return;
+  card.hidden = true;
+  phase7.cardOpen = false;
+}
+
+function setCompanionSending(sending) {
+  phase7.sending = !!sending;
+  const bar = $('#companionBar');
+  if (bar) bar.classList.toggle('is-thinking', !!sending);
+  const button = $('#companionSend');
+  if (button) {
+    button.textContent = sending ? '停止' : '发送';
+    button.classList.toggle('is-stop', !!sending);
+    button.title = sending ? '停止生成（Esc 收起）' : '发送（Enter）';
+    button.setAttribute('aria-label', sending ? '停止生成' : '发送');
+  }
+}
+
+function updateCompanionWebPill() {
+  const button = $('#companionWebToggle');
+  if (!button) return;
+  const on = !!(phase7.companion && phase7.companion.webSearchEnabled);
+  button.classList.toggle('is-on', on);
+  button.setAttribute('aria-pressed', String(on));
+  button.title = on ? '联网搜索已开启：知识问答会自动查资料' : '联网搜索已关闭：只用模型记忆或本地大脑';
+}
+
+function companionBadgeFor(result) {
+  if (!result || result.source !== 'model') return '离线本地大脑';
+  const count = Array.isArray(result.sources) ? result.sources.length : 0;
+  return companionModelLabel() + (count ? ` · 已联网 (${count} 条来源)` : ' · 模型直答');
+}
+
+function scheduleCompanionRender() {
+  if (phase7.streamRenderPending) return;
+  phase7.streamRenderPending = true;
+  window.requestAnimationFrame(() => {
+    phase7.streamRenderPending = false;
+    renderCompanionBody(phase7.streamRaw);
+  });
+}
+
 function openCompanionBar(prefill) {
   const bar = $('#companionBar');
   const input = $('#companionInput');
@@ -2459,60 +2813,315 @@ function openCompanionBar(prefill) {
   if (typeof prefill === 'string') input.value = prefill;
   input.focus();
   input.select();
+  updateCompanionWebPill();
   refreshCompanionConfig();
 }
 
 function closeCompanionBar() {
   const bar = $('#companionBar');
   if (!bar) return;
+  if (phase7.sending) {
+    try {
+      window.lumi?.companionAbort?.();
+    } catch {
+      /* ignore */
+    }
+  }
   bar.hidden = true;
   bar.classList.remove('is-entering', 'is-thinking');
   phase7.barOpen = false;
   phase7.sending = false;
+  phase7.streamRaw = '';
+  collapseCompanionCard();
+  setCompanionSending(false);
   setCompanionReply('');
+}
+
+async function abortCompanionGeneration() {
+  if (!phase7.sending) return;
+  setCompanionCardState({ phase: '正在停止…', phaseLive: true });
+  try {
+    await window.lumi?.companionAbort?.();
+  } catch {
+    /* ignore */
+  }
 }
 
 async function sendCompanionMessage() {
   const input = $('#companionInput');
-  if (!input || phase7.sending) return;
+  if (!input) return;
+  if (phase7.sending) {
+    abortCompanionGeneration();
+    return;
+  }
   const text = input.value.trim();
   if (!text) return;
-  phase7.sending = true;
-  const bar = $('#companionBar');
-  if (bar) bar.classList.add('is-thinking');
-  setCompanionReply('正在想…', 'idle');
+  phase7.lastQuestion = text;
+  phase7.streamRaw = '';
+  phase7.streamReasoning = '';
+  phase7.lastResult = null;
+  input.value = '';
+  openCompanionCard();
+  setCompanionSending(true);
+  renderCompanionBody('');
+  renderCompanionSources([]);
+  const ready = !!(phase7.companion && phase7.companion.enabled && phase7.companion.configured);
+  setCompanionCardState({
+    badge: ready ? companionModelLabel() + ' · 准备中' : '离线本地大脑',
+    phase: ready ? '正在理解…' : '本地大脑已接手',
+    phaseLive: true,
+  });
+  setCompanionReply('');
   try {
     const result = await window.lumi.companionAsk(text);
+    if (!phase7.barOpen) return;
     if (result && result.ok) {
-      input.value = '';
-      setCompanionReply(result.reply, result.mood);
+      phase7.lastResult = result;
+      if (result.aborted) {
+        // 停止生成时保留已经收到的流式正文，不被本地兜底话术覆盖。
+        const partial = stripCompanionMarkers(phase7.streamRaw).trim();
+        renderCompanionBody(partial ? partial + '\n\n（已停止生成）' : '已停止生成。');
+        renderCompanionSources(result.sources || []);
+        setCompanionCardState({
+          badge: companionModelLabel() + ' · 已停止',
+          phase: '已停止生成',
+          phaseLive: false,
+        });
+        setCompanionReply('');
+        return;
+      }
+      phase7.streamRaw = result.reply || phase7.streamRaw;
+      renderCompanionBody(phase7.streamRaw);
+      renderCompanionSources(result.sources || []);
+      setCompanionCardState({
+        badge: companionBadgeFor(result),
+        phase: '',
+        phaseLive: false,
+      });
+      setCompanionReply(result.summary || '', result.mood);
     } else {
-      setCompanionReply('没听清，再说一遍？', 'idle');
+      setCompanionCardState({ badge: '离线本地大脑', phase: '', phaseLive: false });
+      renderCompanionBody('没听清，再说一遍？');
     }
   } catch {
-    setCompanionReply('我这边有点卡住了，稍后再试？', 'idle');
+    setCompanionCardState({ badge: '离线本地大脑', phase: '', phaseLive: false });
+    renderCompanionBody('我这边有点卡住了，稍后再试？');
   } finally {
-    phase7.sending = false;
-    if (bar) bar.classList.remove('is-thinking');
+    setCompanionSending(false);
     input.focus();
   }
 }
+
+function newCompanionChat() {
+  phase7.streamRaw = '';
+  phase7.streamReasoning = '';
+  phase7.lastResult = null;
+  renderCompanionBody('');
+  renderCompanionSources([]);
+  setCompanionCardState({ badge: '新对话 · 想说点什么？', phase: '', phaseLive: false });
+  try {
+    window.lumi?.companionClearHistory?.();
+  } catch {
+    /* ignore */
+  }
+  $('#companionInput')?.focus();
+}
+
+async function copyCompanionAnswer() {
+  const result = phase7.lastResult;
+  const text = (result && result.reply) || stripCompanionMarkers(phase7.streamRaw);
+  if (!text.trim()) {
+    toast('还没有可以复制的内容');
+    return;
+  }
+  try {
+    const copied = await window.lumi?.companionCopy?.(text);
+    toast(copied && copied.ok ? '完整回答已复制' : '复制失败，请重试');
+  } catch {
+    toast('复制失败，请重试');
+  }
+}
+
+async function toggleCompanionWeb() {
+  const current = !!(phase7.companion && phase7.companion.webSearchEnabled);
+  if (!window.lumi || typeof window.lumi.updateSystemSettings !== 'function') return;
+  try {
+    await window.lumi.updateSystemSettings({ webSearchEnabled: !current });
+    if (phase7.companion) phase7.companion.webSearchEnabled = !current;
+    updateCompanionWebPill();
+    toast(!current ? '联网搜索已开启' : '联网搜索已关闭');
+  } catch {
+    toast('联网开关切换失败，请重试');
+  }
+}
+
+// --------------------------------------------------------------- Phase 8 · 设置页预设 / 测试连接
+
+function applyCompanionPresetToForm(preset) {
+  const baseInput = $('#companionBaseUrl');
+  const modelInput = $('#companionModel');
+  if (baseInput) {
+    baseInput.value = preset.baseUrl || '';
+    baseInput.dataset.dirty = '';
+  }
+  if (modelInput) {
+    modelInput.value = preset.model || '';
+    modelInput.dataset.dirty = '';
+  }
+}
+
+async function selectCompanionPreset(id) {
+  if (!window.lumi || typeof window.lumi.companionUpdateConfig !== 'function') return;
+  const preset = companionPresetCatalog().find((item) => item.id === id);
+  if (!preset) return;
+  applyCompanionPresetToForm(preset);
+  try {
+    const next = await window.lumi.companionUpdateConfig({
+      preset: preset.id,
+      baseUrl: preset.baseUrl,
+      model: preset.model,
+    });
+    renderCompanionStatus(next);
+    toast(`已填入 ${preset.label} 预设${preset.requiresApiKey ? '，填好 apiKey 即可使用' : '（本地免 Key）'}`);
+  } catch {
+    toast('预设保存失败，请重试');
+  }
+}
+
+async function selectCompanionModel(model) {
+  if (!model) return;
+  const modelInput = $('#companionModel');
+  if (modelInput) {
+    modelInput.value = model;
+    modelInput.dataset.dirty = '';
+  }
+  try {
+    const next = await window.lumi.companionUpdateConfig({ model });
+    renderCompanionStatus(next);
+  } catch {
+    toast('模型切换失败，请重试');
+  }
+}
+
+async function saveCompanionConfig() {
+  if (!window.lumi || typeof window.lumi.companionUpdateConfig !== 'function') return;
+  const baseUrl = $('#companionBaseUrl')?.value.trim() || '';
+  const model = $('#companionModel')?.value.trim() || '';
+  const webSearchEngine = $('#companionWebEngine')?.value || 'free';
+  const patch = { baseUrl, model, webSearchEngine };
+  // 空输入不覆盖已保存密钥：只有用户真正输入了才把明文交给主进程加密。
+  const apiKey = $('#companionApiKey')?.value.trim() || '';
+  if (apiKey) patch.apiKey = apiKey;
+  const webSearchKey = $('#companionWebKey')?.value.trim() || '';
+  if (webSearchKey) patch.webSearchKey = webSearchKey;
+  try {
+    const next = await window.lumi.companionUpdateConfig(patch);
+    $('#companionBaseUrl').dataset.dirty = '';
+    $('#companionModel').dataset.dirty = '';
+    const keyInput = $('#companionApiKey');
+    if (keyInput) keyInput.value = '';
+    const webKeyInput = $('#companionWebKey');
+    if (webKeyInput) webKeyInput.value = '';
+    renderCompanionStatus(next);
+    toast(next.configured ? '对话与联网配置已保存' : '已保存地址与模型，还差 apiKey');
+  } catch {
+    toast('对话配置保存失败，请重试');
+  }
+}
+
+async function testCompanionConnection() {
+  if (phase7.testRunning) return;
+  if (!window.lumi || typeof window.lumi.companionTest !== 'function') return;
+  const output = $('#companionTestResult');
+  const button = $('#btnCompanionTest');
+  phase7.testRunning = true;
+  if (button) {
+    button.disabled = true;
+    button.textContent = '测试中…';
+  }
+  if (output) {
+    output.textContent = '正在连接，最多等 20 秒…';
+    output.classList.remove('is-error');
+  }
+  const patch = {
+    baseUrl: $('#companionBaseUrl')?.value.trim() || '',
+    model: $('#companionModel')?.value.trim() || '',
+  };
+  const apiKey = $('#companionApiKey')?.value.trim() || '';
+  if (apiKey) patch.apiKey = apiKey;
+  try {
+    const result = await window.lumi.companionTest(patch);
+    if (output) {
+      output.textContent = result && result.ok
+        ? `连接正常 · ${result.latencyMs}ms`
+        : `连接失败：${(result && result.message) || '未知原因'}`;
+      output.classList.toggle('is-error', !(result && result.ok));
+    }
+  } catch {
+    if (output) {
+      output.textContent = '连接测试失败，请检查地址与网络';
+      output.classList.add('is-error');
+    }
+  } finally {
+    phase7.testRunning = false;
+    if (button) {
+      button.disabled = false;
+      button.textContent = '测试连接';
+    }
+  }
+}
+
+// --------------------------------------------------------------- Phase 8 · 事件接线
 
 $('#btnCompanionOpen')?.addEventListener('click', () => openCompanionBar());
 $('#btnCompanionAsk')?.addEventListener('click', () => openCompanionBar());
 $('#companionSend')?.addEventListener('click', sendCompanionMessage);
 $('#companionClose')?.addEventListener('click', closeCompanionBar);
+$('#companionWebToggle')?.addEventListener('click', toggleCompanionWeb);
+$('#companionCopy')?.addEventListener('click', copyCompanionAnswer);
+$('#companionNewChat')?.addEventListener('click', newCompanionChat);
+$('#companionCollapse')?.addEventListener('click', collapseCompanionCard);
+$('#companionCardBody')?.addEventListener('click', (event) => {
+  const link = event.target && event.target.closest ? event.target.closest('a[data-external]') : null;
+  if (!link) return;
+  event.preventDefault();
+  const href = companionSafeUrl(link.dataset.external);
+  if (href) window.lumi?.openExternal?.(href);
+});
 $('#companionInput')?.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.isComposing) {
     event.preventDefault();
     sendCompanionMessage();
   } else if (event.key === 'Escape') {
     event.preventDefault();
-    closeCompanionBar();
+    if (phase7.cardOpen) collapseCompanionCard();
+    else closeCompanionBar();
   }
 });
 if (typeof window.lumi.onCompanionOpenInput === 'function') {
   window.lumi.onCompanionOpenInput(() => openCompanionBar());
+}
+if (typeof window.lumi.onCompanionDelta === 'function') {
+  window.lumi.onCompanionDelta((payload) => {
+    if (!phase7.sending || !payload || typeof payload !== 'object') return;
+    if (payload.content) {
+      phase7.streamRaw += String(payload.content);
+      scheduleCompanionRender();
+    }
+    if (payload.reasoning) {
+      phase7.streamReasoning += String(payload.reasoning);
+      setCompanionCardState({ phase: '深度思考中…', phaseLive: true });
+    }
+  });
+}
+if (typeof window.lumi.onCompanionPhase === 'function') {
+  window.lumi.onCompanionPhase((payload) => {
+    if (!phase7.sending || !payload || typeof payload !== 'object') return;
+    if (payload.phase === 'searching') setCompanionCardState({ phase: '正在联网搜索…', phaseLive: true });
+    else if (payload.phase === 'thinking') {
+      setCompanionCardState({ phase: phase7.streamReasoning ? '深度思考中…' : '思考中…', phaseLive: true });
+    } else if (payload.phase === 'done') setCompanionCardState({ phase: '', phaseLive: false });
+  });
 }
 
 // 配置文件只带 baseUrl / model / 密钥（密钥由主进程用 safeStorage 加密落盘）。
@@ -2522,35 +3131,81 @@ $('#companionBaseUrl')?.addEventListener('input', (event) => {
 $('#companionModel')?.addEventListener('input', (event) => {
   event.target.dataset.dirty = '1';
 });
-
-async function saveCompanionConfig() {
-  if (!window.lumi || typeof window.lumi.companionUpdateConfig !== 'function') return;
-  const baseUrl = $('#companionBaseUrl')?.value.trim() || '';
-  const model = $('#companionModel')?.value.trim() || '';
-  const apiKey = $('#companionApiKey')?.value.trim() || '';
+$$('[data-companion-preset]').forEach((button) => {
+  button.addEventListener('click', () => selectCompanionPreset(button.dataset.companionPreset));
+});
+$$('[data-companion-model]').forEach((button) => {
+  button.addEventListener('click', () => selectCompanionModel(button.dataset.companionModel));
+});
+$('#companionWebEngine')?.addEventListener('change', async (event) => {
   try {
-    const next = await window.lumi.companionUpdateConfig({ baseUrl, model, apiKey });
-    $('#companionBaseUrl').dataset.dirty = '';
-    $('#companionModel').dataset.dirty = '';
-    const keyInput = $('#companionApiKey');
-    if (keyInput) keyInput.value = '';
+    const next = await window.lumi.companionUpdateConfig({ webSearchEngine: event.target.value });
     renderCompanionStatus(next);
-    toast(next.configured ? '对话配置已保存' : '已保存地址与模型，还差 apiKey');
+    toast('联网搜索引擎已更新');
   } catch {
-    toast('对话配置保存失败，请重试');
+    toast('搜索引擎保存失败，请重试');
   }
-}
-
+});
+$('#companionWebKey')?.addEventListener('change', async (event) => {
+  const value = event.target.value.trim();
+  if (!value) return;
+  try {
+    const next = await window.lumi.companionUpdateConfig({ webSearchKey: value });
+    event.target.value = '';
+    renderCompanionStatus(next);
+    toast('搜索 Key 已加密保存');
+  } catch {
+    toast('搜索 Key 保存失败，请重试');
+  }
+});
 $('#btnCompanionSave')?.addEventListener('click', saveCompanionConfig);
+$('#btnCompanionTest')?.addEventListener('click', testCompanionConnection);
 $('#btnCompanionClearKey')?.addEventListener('click', async () => {
   try {
     const next = await window.lumi.companionUpdateConfig({ apiKey: '' });
     renderCompanionStatus(next);
-    toast('已清空密钥，回答全部回到本地生成');
+    toast('已清空模型密钥，回答全部回到本地生成');
   } catch {
     toast('清空密钥失败，请重试');
   }
 });
+
+// --------------------------------------------------------------- Phase 8 · 验收预览扶手（不产出常驻 UI）
+
+window.__companionPreview = (mode) => {
+  const demoAnswer = [
+    '**今晚杭州有阵雨**，20:00 前后雨势最明显，出门记得带伞。',
+    '',
+    '- 降水概率：约 **70%**',
+    '- 体感温度：19℃，湿度 86%',
+    '- 风力：东南风 3 级，夜里转弱',
+    '',
+    '```js',
+    "const tip = '把折叠伞放进包里';",
+    '```',
+    '',
+    '想要更细的分钟级预报，可以看 [中国天气网](https://www.weather.com.cn/) 的实时雷达。',
+  ].join('\n');
+  const demoSources = [
+    { title: '杭州天气预报 - 中国天气网', url: 'https://www.weather.com.cn/weather/101210101.shtml', source: '中国天气网' },
+    { title: '杭州 - 维基百科', url: 'https://zh.wikipedia.org/wiki/%E6%9D%AD%E5%B7%9E', source: 'Wikipedia' },
+    { title: 'Weather radar - Wikipedia', url: 'https://en.wikipedia.org/wiki/Weather_radar', source: 'Wikipedia' },
+  ];
+  phase7.streamRaw = demoAnswer;
+  phase7.lastResult = { ok: true, reply: demoAnswer, sources: demoSources, source: 'model' };
+  openCompanionBar('今晚杭州会下雨吗？');
+  openCompanionCard();
+  renderCompanionBody(demoAnswer);
+  renderCompanionSources(demoSources);
+  setCompanionCardState({
+    badge: 'DeepSeek · 已联网 (3 条来源)',
+    phase: mode === 'done' ? '' : '思考中…',
+    phaseLive: mode !== 'done',
+  });
+  const phase = $('#companionCardPhase');
+  if (phase) phase.classList.toggle('is-live', mode !== 'done');
+  return true;
+};
 
 // --------------------------------------------------------------- Phase 5 · 专注 / 番茄钟
 
