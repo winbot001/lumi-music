@@ -209,8 +209,15 @@
                 </div>
 
                 <div class="stage-meta-panel">
-                  <div id="lyricsSourceBadge" class="lyrics-source-badge" hidden></div>
-                  <div id="lyricsBox" class="lyrics-box" aria-live="polite"></div>
+                  <div class="stage-meta-top">
+                    <!-- 常驻「歌名 + 歌手」：有没有同步歌词都固定在歌词区上方。 -->
+                    <div class="stage-track-meta">
+                      <h1 id="npTitle" class="stage-track-title">还没有在播放</h1>
+                      <p id="npArtist" class="stage-track-artist">从资料库挑一首，或去在线音乐找找</p>
+                      <div id="lyricsSourceBadge" class="lyrics-source-badge" hidden></div>
+                    </div>
+                    <div id="lyricsBox" class="lyrics-box" aria-live="polite"></div>
+                  </div>
                   <div class="spectrum-card" aria-hidden="true">
                     <canvas id="specCanvas" class="spectrum-canvas" width="520" height="60"></canvas>
                   </div>

@@ -50,17 +50,23 @@
     ];
   }
 
-  // 没有 LRC 时只保留两行：歌名（高亮）+ 歌手（弱化）。
+  // 右列常驻「歌名 + 歌手」块已经承担标题信息，歌词区不再重复歌名 / 歌手；
+  // 没有 LRC 时只给两行低调解说占位，避免右列同一行信息出现两次、也不留空白大块。
+  function fallbackPlaceholderLines() {
+    return [
+      { time: null, text: '暂时没有同步歌词', muted: true },
+      { time: null, text: '可换一首歌，或稍后重放再试', muted: true },
+    ];
+  }
+
+  // 没有 LRC 时只保留两行占位（歌名 / 歌手由右列常驻块负责）。
   // demoLyrics 是皮肤演示用的手写行，保持原有语义。
   function buildFallbackLyrics(track) {
-    if (!track || typeof track !== 'object') return fallbackIdleLines();
+    if (!track || typeof track !== 'object' || Array.isArray(track)) return fallbackIdleLines();
     if (Array.isArray(track.demoLyrics) && track.demoLyrics.length) {
       return track.demoLyrics.map((text) => ({ time: null, text: String(text), muted: false }));
     }
-    return [
-      { time: null, text: track.title || '未知歌曲', muted: false },
-      { time: null, text: track.artist || '未知歌手', muted: true },
-    ];
+    return fallbackPlaceholderLines();
   }
 
   /*

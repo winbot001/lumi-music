@@ -291,6 +291,58 @@ test('宽屏舞台: 右列歌词置顶、频谱贴底并与左侧切换胶囊行
   assert.match(spectrum, /margin-top:\s*auto/, '最后一项频谱卡贴住右列底部');
 });
 
+test('宽屏舞台: 右列常驻「歌名 + 歌手」信息块位于歌词之前，角标挂在歌名右侧', () => {
+  const panelStart = HTML.indexOf('<div class="stage-meta-panel">');
+  const panelEnd = HTML.indexOf('</section>', panelStart);
+  assert.ok(panelStart > 0 && panelEnd > panelStart);
+  const panel = HTML.slice(panelStart, panelEnd);
+
+  const trackMeta = panel.indexOf('<div class="stage-track-meta">');
+  const titleIndex = panel.indexOf('id="npTitle"');
+  const artistIndex = panel.indexOf('id="npArtist"');
+  const lyricsIndex = panel.indexOf('id="lyricsBox"');
+  assert.ok(trackMeta > 0, '右列必须有 .stage-track-meta 常驻信息块');
+  assert.ok(titleIndex > trackMeta && artistIndex > titleIndex, '#npTitle 后接 #npArtist');
+  assert.ok(lyricsIndex > artistIndex, '#lyricsBox 仍排在歌名信息块下方');
+  assert.match(panel, /<h1 id="npTitle" class="stage-track-title">/);
+  assert.match(panel, /<p id="npArtist" class="stage-track-artist">/);
+
+  // 来源角标不再是独立一整行：它挂在 .stage-track-meta 内部。
+  const badgeIndex = panel.indexOf('id="lyricsSourceBadge"');
+  assert.ok(badgeIndex > trackMeta && badgeIndex < lyricsIndex, '角标在歌名块内、歌词之前');
+
+  const trackMetaCss = ruleBody(CSS, '.stage-track-meta');
+  assert.ok(trackMetaCss !== null);
+  assert.match(trackMetaCss, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/, '歌名与角标同一行');
+  assert.match(trackMetaCss, /margin:\s*0/, '与右列顶部间距为 0');
+
+  const title = ruleBody(CSS, '.stage-track-title');
+  assert.ok(title !== null);
+  assert.match(title, /font-size:\s*2[234]px/);
+  assert.match(title, /font-weight:\s*700/);
+  assert.match(title, /color:\s*#fff/);
+  assert.match(title, /text-overflow:\s*ellipsis/);
+  assert.match(title, /white-space:\s*nowrap/, '歌名单行省略');
+
+  const artist = ruleBody(CSS, '.stage-track-artist');
+  assert.ok(artist !== null);
+  assert.match(artist, /font-size:\s*1[34](\.5)?px/);
+  assert.match(artist, /color:\s*var\(--text-secondary\)/);
+
+  const top = ruleBody(CSS, '.stage-meta-top');
+  assert.ok(top !== null, '歌名块 + 歌词区必须收进上组以控制 8~10px 间距');
+  assert.match(top, /gap:\s*(8|9|10)px/);
+  assert.match(top, /flex-direction:\s*column/);
+
+  const badge = ruleBody(CSS, '.stage-track-meta .lyrics-source-badge');
+  assert.ok(badge !== null, '角标必须有歌名右侧的位置覆盖');
+  assert.match(badge, /grid-area:\s*1\s*\/\s*2/);
+
+  // app.js 里的写入必须落在真实节点上。
+  assert.match(APP_JS, /\$\('#npTitle'\)\.textContent = t\.title/);
+  assert.match(APP_JS, /\$\('#npArtist'\)\.textContent = stageArtist/);
+});
+
 test('宽屏舞台: .view-now 只做居中偏移，绝不声明 display（否则会覆盖 .view 的隐藏）', () => {
   const raw = ruleBody(CSS, '.view-now');
   assert.ok(raw !== null);
@@ -346,6 +398,23 @@ test('窄屏舞台: 单列不套用 space-between，频谱仍靠列底贴住', (
   assert.match(narrow, /margin-bottom:\s*0/);
   assert.match(narrow, /padding-bottom:\s*0/);
   assert.doesNotMatch(NARROW_CSS, /\.now-stage-tools\s*\{/, '工具行样式连窄屏覆盖也要删掉');
+
+  // 窄屏常驻歌名：单列居中、字号减小，仍在歌词上方；角标缩到信息块右下角。
+  const trackMeta = ruleBody(NARROW_CSS, '.stage-track-meta');
+  assert.ok(trackMeta !== null, '窄屏必须有 .stage-track-meta 覆盖');
+  assert.match(trackMeta, /grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(trackMeta, /text-align:\s*center/);
+  const narrowTitle = ruleBody(NARROW_CSS, '.stage-track-title');
+  assert.ok(narrowTitle !== null);
+  assert.match(narrowTitle, /text-align:\s*center/, '窄屏歌名居中');
+  assert.match(narrowTitle, /font-size:\s*20px/, '窄屏歌名字号减小');
+  const narrowArtist = ruleBody(NARROW_CSS, '.stage-track-artist');
+  assert.ok(narrowArtist !== null);
+  assert.match(narrowArtist, /text-align:\s*center/);
+  const narrowBadge = ruleBody(NARROW_CSS, '.stage-track-meta .lyrics-source-badge');
+  assert.ok(narrowBadge !== null);
+  assert.match(narrowBadge, /grid-area:\s*3\s*\/\s*1/, '窄屏角标落在信息块最后一行右侧');
+  assert.match(narrowBadge, /justify-self:\s*end/);
 });
 
 // ---------------------------------------------------------------- 8. 窄屏频谱贴底

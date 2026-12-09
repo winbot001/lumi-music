@@ -4,7 +4,7 @@
    Phase 9 · 窄屏 / 播放页 UI 纯逻辑单测
 
    覆盖三块可测契约（不启动 Electron、不建 DOM）：
-   1. buildFallbackLyrics：没有 LRC 时严格只有「歌名 + 歌手」两行；
+   1. buildFallbackLyrics：没有 LRC 时只给两行低调解说占位（歌名 / 歌手由右列常驻块负责）；
    2. computeLyricsShift：同步歌词向上滚动的位移只算不画，永远 <= 0 且夹在首尾内；
    3. matchFrequentTracks：常听 Top 列表按歌名/歌手匹配本地曲库、去重、保留红心。
 --------------------------------------------------------------- */
@@ -25,7 +25,7 @@ test('fallback lyrics: 未播放时只给两条引导行', () => {
   assert.equal(lines[1].muted, true);
 });
 
-test('fallback lyrics: 无 LRC 时严格只有歌名与歌手两行', () => {
+test('fallback lyrics: 无 LRC 时只给两行占位，不再重复歌名 / 歌手', () => {
   const track = {
     id: 't1',
     title: '夜航星',
@@ -36,22 +36,25 @@ test('fallback lyrics: 无 LRC 时严格只有歌名与歌手两行', () => {
     path: 'D:/music/yehangxing.mp3',
   };
   const lines = ui.buildFallbackLyrics(track);
-  assert.equal(lines.length, 2, '只能有歌名 + 歌手两行');
-  assert.deepEqual(lines[0], { time: null, text: '夜航星', muted: false });
-  assert.deepEqual(lines[1], { time: null, text: '不才', muted: true });
+  assert.equal(lines.length, 2, '歌词区给两行低调解说占位');
+  assert.deepEqual(lines, [
+    { time: null, text: '暂时没有同步歌词', muted: true },
+    { time: null, text: '可换一首歌，或稍后重放再试', muted: true },
+  ]);
 
   const joined = lines.map((line) => line.text).join(' | ');
+  // 歌名 / 歌手由右列常驻信息块负责，歌词区不能再出现同一行。
+  assert.doesNotMatch(joined, /夜航星|不才/, '歌词区不再重复歌名与歌手');
   assert.doesNotMatch(joined, /MP3|本地音频|AAC|FLAC/i, '不能再出现音频格式胶囊');
   assert.doesNotMatch(joined, /夜航星专辑/, '不能再出现专辑名');
-  assert.doesNotMatch(joined, /暂无同步歌词/, '不能再出现「暂无同步歌词」');
   assert.doesNotMatch(joined, /\d+:\d{2}/, '不能再出现时长');
 });
 
-test('fallback lyrics: 缺歌名 / 歌手时回退到占位文案', () => {
+test('fallback lyrics: 缺歌名 / 歌手时同样只给占位', () => {
   const lines = ui.buildFallbackLyrics({ id: 'x' });
   assert.deepEqual(lines, [
-    { time: null, text: '未知歌曲', muted: false },
-    { time: null, text: '未知歌手', muted: true },
+    { time: null, text: '暂时没有同步歌词', muted: true },
+    { time: null, text: '可换一首歌，或稍后重放再试', muted: true },
   ]);
 });
 

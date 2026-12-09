@@ -701,7 +701,7 @@ function setAmbientCover(url) {
 }
 
 function triggerMetaSwap() {
-  const meta = $('.meta');
+  const meta = $('.stage-track-meta');
   if (!meta) return;
   meta.classList.remove('swapping');
   void meta.offsetWidth;
@@ -820,9 +820,13 @@ function cacheLyricsEntry(trackId, entry) {
   lyricsCache.set(trackId, entry);
 }
 
-// 联网取词期间先给「歌名 + 歌手 + 正在寻找歌词…」，保证歌词区永远不空白。
+// 联网取词期间给两行低调解说：歌名 / 歌手已经由右列常驻块显示，歌词区不再重复。
 function buildPendingLyrics(t) {
-  return [...buildFallbackLyrics(t), { time: null, text: '正在寻找歌词…', muted: true }];
+  if (!t) return buildFallbackLyrics(null);
+  return [
+    { time: null, text: '正在寻找歌词…', muted: true },
+    { time: null, text: '联网检索中，找到后逐行滚动', muted: true },
+  ];
 }
 
 function applySyncedLyrics(trackId, lines, source, token) {
@@ -844,8 +848,10 @@ let lastLyricsPayloadKey = '';
 function currentLyricsFrame() {
   const lines = Array.isArray(lyricsState.lines) ? lyricsState.lines : [];
   const index = Number.isFinite(lyricsState.lastActiveIdx) ? lyricsState.lastActiveIdx : 0;
-  const item = lines[index] || null;
-  const nextItem = lines[index + 1] || null;
+  // 只有真实同步歌词才把「行」推给桌面歌词窗 / 桌宠；无 LRC 时歌词区只是占位，
+  // 歌词窗自己会用 title / artist 走「无歌词优雅排版」，桌宠也不该跟唱占位句。
+  const item = lyricsState.synced ? lines[index] || null : null;
+  const nextItem = lyricsState.synced ? lines[index + 1] || null : null;
   const playing = !!state.playing && !audio.paused;
   return {
     line: item ? item.text || '' : '',
@@ -914,7 +920,7 @@ function buildFallbackLyrics(t) {
   if (playerUi && typeof playerUi.buildFallbackLyrics === 'function') {
     return playerUi.buildFallbackLyrics(t);
   }
-  // 模块未加载时的最小兜底：无 LRC 时严格只有「歌名 + 歌手」两行。
+  // 模块未加载时的最小兜底：歌名 / 歌手归右列常驻块，歌词区只给两行占位。
   if (!t) {
     return [
       { time: null, text: '选择一首歌曲开始聆听', muted: false },
@@ -925,8 +931,8 @@ function buildFallbackLyrics(t) {
     return t.demoLyrics.map((text) => ({ time: null, text, muted: false }));
   }
   return [
-    { time: null, text: t.title || '未知歌曲', muted: false },
-    { time: null, text: t.artist || '未知歌手', muted: true },
+    { time: null, text: '暂时没有同步歌词', muted: true },
+    { time: null, text: '可换一首歌，或稍后重放再试', muted: true },
   ];
 }
 
@@ -1190,8 +1196,10 @@ function renderNowPlaying() {
 
   if (trackChanged) triggerMetaSwap();
   const sub = trackSubtitle(t) || '未知专辑';
+  // 右列常驻信息块：歌名 + 歌手（专辑 / 来源仍在左侧播放栏与沉浸舞台展示）。
+  const stageArtist = t.artist || '未知歌手';
   if ($('#npTitle')) { $('#npTitle').textContent = t.title; $('#npTitle').title = t.title; }
-  if ($('#npArtist')) { $('#npArtist').textContent = sub; $('#npArtist').title = sub; }
+  if ($('#npArtist')) { $('#npArtist').textContent = stageArtist; $('#npArtist').title = stageArtist; }
 
   $('#dockTitle').textContent = t.title;
   $('#dockTitle').title = t.title;
@@ -4758,6 +4766,13 @@ window.__lyricsProbe = () => {
   renderLyrics(90, true);
   const atNinety = readState();
   const badge = $('.lyrics-source-badge');
+  // 右列常驻歌名 / 歌手 + 三段几何顺序：验证「歌名 → 歌词 → 频谱」不会因歌词出现而塌掉。
+  const rect = (el) => {
+    const box = el && el.getBoundingClientRect();
+    return box ? { top: Math.round(box.top), height: Math.round(box.height) } : null;
+  };
+  const stageTitle = $('#npTitle');
+  const stageArtist = $('#npArtist');
   return {
     synced: lyricsState.synced,
     source: lyricsState.source,
@@ -4770,6 +4785,16 @@ window.__lyricsProbe = () => {
     scrolled: atStart.transform !== atNinety.transform,
     badgeVisible: !!(badge && !badge.hidden),
     badgeText: badge ? badge.textContent : '',
+    stageTitleText: stageTitle ? stageTitle.textContent : '',
+    stageArtistText: stageArtist ? stageArtist.textContent : '',
+    stageTitleVisible: !!(stageTitle && stageTitle.offsetHeight > 0 && stageTitle.textContent.trim()),
+    stageTitleAlign: stageTitle ? getComputedStyle(stageTitle).textAlign : '',
+    layout: {
+      title: rect(stageTitle),
+      artist: rect(stageArtist),
+      lyrics: rect(box),
+      spectrum: rect($('.stage-meta-panel .spectrum-card')),
+    },
   };
 };
 
