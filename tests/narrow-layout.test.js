@@ -95,7 +95,6 @@ test('层叠修复: 窄屏抽屉与遮罩的 DOM 关系可安全命中', () => {
 
 test('窄屏正在播放: 改为从顶部排布，黑胶辐射画布缩到 268px', () => {
   assert.match(NARROW_CSS, /\.view-now\s*\{\s*justify-content:\s*flex-start;/);
-  assert.match(NARROW_CSS, /\.now-stage-tools\s*\{[^}]*margin-bottom:\s*10px;/s);
   const canvasBody = ruleBody(NARROW_CSS, '.vinyl-radial-canvas');
   assert.ok(canvasBody !== null, '窄屏必须有 .vinyl-radial-canvas 覆盖');
   assert.match(canvasBody, /width:\s*268px;/);
@@ -157,17 +156,21 @@ test('图 2: 沉浸舞台仍保留自己的 Lumi Audio 胶囊', () => {
   assert.match(APP_JS, /immBadge'\)\.textContent = formatAudioQuality\(t\)/);
 });
 
-// ---------------------------------------------------------------- 4. 歌词按钮居中
+// ---------------------------------------------------------------- 4. 正在播放页胶囊清理
 
-test('图 3: 桌面歌词 / 锁定按钮在宽屏与窄屏都居中', () => {
-  const base = ruleBody(CSS, '.stage-lyrics-actions');
-  assert.ok(base !== null);
-  assert.match(base, /justify-content:\s*center/);
-  assert.match(base, /width:\s*100%/);
-  const narrow = ruleBody(NARROW_CSS, '.stage-lyrics-actions');
-  assert.ok(narrow !== null, '窄屏必须显式声明 .stage-lyrics-actions 居中');
-  assert.match(narrow, /justify-content:\s*center/);
-  assert.match(narrow, /width:\s*100%/);
+test('图 3: 桌面歌词 / 锁定胶囊已从正在播放页移除，功能入口保留在设置页', () => {
+  assert.doesNotMatch(HTML, /stage-lyrics-actions/, '正在播放页不再有这两个胶囊的容器');
+  assert.doesNotMatch(HTML, /btnDesktopLyrics|btnLyricsLock|btnDesktopLyricsLabel|btnLyricsLockLabel/);
+  assert.doesNotMatch(CSS, /\.stage-lyrics-actions/, '只服务已删元素的样式必须清掉');
+  assert.doesNotMatch(CSS, /\.lyrics-mini-btn/, '只服务已删元素的样式必须清掉');
+  assert.doesNotMatch(APP_JS, /btnDesktopLyrics|btnLyricsLock|toggleDesktopLyrics|toggleLyricsLock/);
+  // 功能本身仍在设置页（data-system-toggle）与托盘可用，主进程 IPC 不改。
+  assert.match(HTML, /data-system-toggle="desktopLyrics"/);
+  assert.match(HTML, /data-system-toggle="lyricsClickThrough"/);
+  assert.match(APP_JS, /data-system-toggle/);
+  assert.match(APP_JS, /applyLyricsState/);
+  assert.match(MAIN_JS, /ipcMain\.handle\('lyrics:toggle'/);
+  assert.match(MAIN_JS, /ipcMain\.handle\('lyrics:set-lock'/);
 });
 
 // ---------------------------------------------------------------- 5. 同步歌词滚动
@@ -243,29 +246,49 @@ test('图 5: app.js 用纯逻辑匹配常听曲目并渲染次数 + 红心', () 
 
 // ---------------------------------------------------------------- 7. 宽屏舞台布局
 
-test('宽屏舞台: 「沉浸舞台」工具行回到文档流并与 .stage-grid 同宽', () => {
-  const tools = ruleBody(CSS, '.now-stage-tools');
-  assert.ok(tools !== null, 'styles.css 必须还有 .now-stage-tools 基础规则');
-  assert.doesNotMatch(tools, /position:\s*absolute/, '不能再绝对定位到 .view-now 右上角');
-  assert.match(tools, /position:\s*static/, '工具行应作为普通行参与 .view-now 的列布局');
-  assert.match(tools, /width:\s*100%/);
-  assert.match(tools, /max-width:\s*900px/, '必须与 .stage-grid 共享 900px 内容宽度');
-  assert.match(tools, /margin:\s*0 auto/, '必须以 auto 外边距与 .stage-grid 同轴居中');
-  assert.match(tools, /justify-content:\s*flex-end/, '胶囊按钮右缘对齐舞台内容右边界');
+test('顶栏: 沉浸舞台入口移入 .title-actions 并排在待播队列按钮左侧', () => {
+  assert.doesNotMatch(HTML, /now-stage-tools/, '页面内不能再留浮层工具行容器');
+  assert.doesNotMatch(CSS, /\.now-stage-tools/, '工具行样式必须删除，避免空行占位');
+  assert.doesNotMatch(CSS, /\.stage-immersive-btn/, '旧胶囊样式已不再使用');
 
+  const actionsIndex = HTML.indexOf('<div class="title-actions">');
+  const immersiveIndex = HTML.indexOf('id="btnImmersive"');
+  const queueIndex = HTML.indexOf('id="btnQueue"');
+  assert.ok(actionsIndex >= 0, '顶栏必须有 .title-actions');
+  assert.ok(immersiveIndex > actionsIndex, '#btnImmersive 必须在 .title-actions 内');
+  assert.ok(immersiveIndex < queueIndex, '#btnImmersive 放在待播队列按钮左侧');
+  assert.match(HTML, /id="btnImmersive" class="icon-btn" title="沉浸舞台" aria-label="沉浸舞台"/);
+  assert.match(APP_JS, /classList\.toggle\('active', open\)/, '激活态仍用 .active');
+  assert.match(APP_JS, /btn\.title = open \? '退出沉浸舞台' : '沉浸舞台'/);
+});
+
+test('宽屏舞台: .stage-grid 两列等高、左侧从顶部起排', () => {
   const grid = ruleBody(CSS, '.stage-grid');
   assert.ok(grid !== null);
   assert.match(grid, /max-width:\s*900px/);
   assert.match(grid, /width:\s*100%/);
   assert.match(grid, /margin:\s*0 auto/);
-  assert.match(grid, /align-items:\s*center/, '右列与左侧黑胶 / 封面保持垂直居中');
+  // 两列等高：右列撑满左侧「封面 / 黑胶 + 切换胶囊」决定的行高。
+  assert.match(grid, /align-items:\s*stretch/, '两列必须等高才能让频谱与左侧胶囊行同底边');
 
-  // 结构上工具行是 .view-now 的普通子项，且排在 .stage-grid 之前。
-  const toolsIndex = HTML.indexOf('class="now-stage-tools"');
-  const gridIndex = HTML.indexOf('class="stage-grid"');
-  const viewNowIndex = HTML.indexOf('class="view view-now active"');
-  assert.ok(viewNowIndex >= 0 && toolsIndex > viewNowIndex, '.now-stage-tools 必须在 .view-now 内');
-  assert.ok(gridIndex > toolsIndex, '.stage-grid 紧跟工具行');
+  const visual = ruleBody(CSS, '.stage-visual');
+  assert.ok(visual !== null);
+  assert.match(visual, /justify-content:\s*flex-start/, '左侧内容从顶部起排，保持原有高度');
+});
+
+test('宽屏舞台: 右列歌词置顶、频谱贴底并与左侧切换胶囊行同一底边', () => {
+  const panel = ruleBody(CSS, '.stage-meta-panel');
+  assert.ok(panel !== null);
+  assert.match(panel, /display:\s*flex/);
+  assert.match(panel, /flex-direction:\s*column/);
+  assert.match(panel, /gap:\s*16px/);
+  assert.match(panel, /justify-content:\s*space-between/, '歌名 / 歌词置顶，频谱贴底');
+  assert.match(panel, /height:\s*100%/, '右列高度必须撑满 .stage-grid 的行高');
+
+  const spectrum = ruleBody(CSS, '.spectrum-card');
+  assert.ok(spectrum !== null);
+  assert.match(spectrum, /flex:\s*0\s+0\s+auto/, '歌词变长时频谱不被压缩');
+  assert.match(spectrum, /margin-top:\s*auto/, '最后一项频谱卡贴住右列底部');
 });
 
 test('宽屏舞台: .view-now 只做居中偏移，绝不声明 display（否则会覆盖 .view 的隐藏）', () => {
@@ -280,7 +303,6 @@ test('宽屏舞台: .view-now 只做居中偏移，绝不声明 display（否则
   assert.doesNotMatch(body, /(^|[;{]\s*)flex-direction\s*:/, '列方向由 .view.active 提供');
   // safe center 在内容略高时回退顶部对齐，避免 justify-content:center 的上下双向溢出抖动。
   assert.match(body, /justify-content:\s*(safe\s+)?center/);
-  assert.match(body, /gap:\s*14px/);
   assert.match(body, /position:\s*relative/);
 
   // 视图切换依赖 .view 隐藏 + .view.active 显示这一组规则，必须保持完整。
@@ -294,7 +316,7 @@ test('宽屏舞台: .view-now 只做居中偏移，绝不声明 display（否则
 
   const content = ruleBody(CSS, '.content');
   assert.ok(content !== null);
-  assert.match(content, /padding:\s*22px 26px 96px/, '宽屏底部 96px 是给 .player-dock 留位，必须保留');
+  assert.match(content, /padding:\s*22px\s+26px\s+96px/, '宽屏底部 96px 是给 .player-dock 留位，必须保留');
 });
 
 test('宽屏舞台: 无同步歌词时 .lyrics-box 不再强制 116px 空高', () => {
@@ -314,22 +336,16 @@ test('宽屏舞台: 无同步歌词时 .lyrics-box 不再强制 116px 空高', (
   assert.match(narrow, /min-height:\s*0/);
 });
 
-test('窄屏舞台: 工具行保持 static + 居中，不回退绝对定位', () => {
-  const narrow = ruleBody(NARROW_CSS, '.now-stage-tools');
-  assert.ok(narrow !== null, '窄屏必须有 .now-stage-tools 覆盖');
-  assert.doesNotMatch(narrow, /position:\s*absolute/);
-  assert.match(narrow, /position:\s*static/);
-  assert.match(narrow, /justify-content:\s*center/);
-  assert.match(narrow, /margin-bottom:\s*10px/);
-});
-
-test('宽屏舞台: 右列保持弹性列布局，不写死高度以自然收缩', () => {
-  const panel = ruleBody(CSS, '.stage-meta-panel');
-  assert.ok(panel !== null);
-  assert.match(panel, /display:\s*flex/);
-  assert.match(panel, /flex-direction:\s*column/);
-  assert.match(panel, /gap:\s*16px/);
-  assert.doesNotMatch(panel, /(^|[;{]\s*)(min-|max-)?height\s*:/, '右列不能写死高度');
+test('窄屏舞台: 单列不套用 space-between，频谱仍靠列底贴住', () => {
+  const narrow = ruleBody(NARROW_CSS, '.stage-meta-panel');
+  assert.ok(narrow !== null, '窄屏必须有 .stage-meta-panel 覆盖');
+  // 单列里 space-between 会把歌词与频谱拉到两端，窄屏改回顶部起排；
+  // 频谱贴底靠第二行 auto + .spectrum-card 的 margin-top:auto。
+  assert.match(narrow, /justify-content:\s*flex-start/);
+  assert.match(narrow, /height:\s*auto/);
+  assert.match(narrow, /margin-bottom:\s*0/);
+  assert.match(narrow, /padding-bottom:\s*0/);
+  assert.doesNotMatch(NARROW_CSS, /\.now-stage-tools\s*\{/, '工具行样式连窄屏覆盖也要删掉');
 });
 
 // ---------------------------------------------------------------- 8. 窄屏频谱贴底

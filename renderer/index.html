@@ -158,6 +158,7 @@
             <div class="title-actions">
               <button id="btnPin" class="icon-btn" data-act="pin" title="窗口置顶" aria-label="窗口置顶" aria-pressed="false" type="button"><svg><use href="#i-pin" /></svg></button>
               <button id="btnCompact" class="icon-btn" data-act="compact" title="切换宽屏 / 紧凑迷你窗" aria-label="切换宽屏或紧凑迷你窗" type="button"><svg><use href="#i-sidebar" /></svg></button>
+              <button id="btnImmersive" class="icon-btn" title="沉浸舞台" aria-label="沉浸舞台" aria-expanded="false" type="button"><svg><use href="#i-expand" /></svg></button>
               <button id="btnQueue" class="icon-btn" title="待播队列" aria-label="待播队列" aria-expanded="false" type="button"><svg><use href="#i-queue" /></svg></button>
               <button id="btnSettings" class="icon-btn" data-act="settings" title="打开设置页" aria-label="打开设置页" aria-expanded="false" type="button"><svg><use href="#i-settings" /></svg></button>
             </div>
@@ -165,12 +166,6 @@
 
           <main class="content">
             <section class="view view-now active" data-view="now">
-              <div class="now-stage-tools">
-                <button id="btnImmersive" class="stage-immersive-btn" type="button" title="展开沉浸式播放舞台" aria-label="展开沉浸式播放舞台" aria-expanded="false">
-                  <svg><use href="#i-expand" /></svg>
-                  <span>沉浸舞台</span>
-                </button>
-              </div>
               <div class="stage-grid">
                 <div class="stage-visual">
                   <div id="coverStage" class="cover-3d-wrap">
@@ -214,17 +209,6 @@
                 </div>
 
                 <div class="stage-meta-panel">
-                  <!-- Phase 7 · 播放器内一键开关桌面歌词与穿透锁定 -->
-                  <div class="stage-lyrics-actions">
-                    <button id="btnDesktopLyrics" class="lyrics-mini-btn" type="button" aria-pressed="false" title="桌面歌词独立窗：一键开关">
-                      <svg><use href="#i-note" /></svg>
-                      <span id="btnDesktopLyricsLabel">桌面歌词</span>
-                    </button>
-                    <button id="btnLyricsLock" class="lyrics-mini-btn" type="button" aria-pressed="true" title="歌词窗点击穿透：锁定时不挡任何桌面操作">
-                      <svg><use href="#i-pin" /></svg>
-                      <span id="btnLyricsLockLabel">锁定</span>
-                    </button>
-                  </div>
                   <div id="lyricsBox" class="lyrics-box" aria-live="polite"></div>
                   <div class="spectrum-card" aria-hidden="true">
                     <canvas id="specCanvas" class="spectrum-canvas" width="520" height="60"></canvas>

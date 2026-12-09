@@ -233,50 +233,22 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 .view.active { display: flex; flex-direction: column; }
 @keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 /* Now Playing Stage */
-/* 工具行与舞台网格共同组成一列并整体垂直居中；safe center 在内容略高于可视区时
-   回退成顶部对齐，避免 justify-content:center 造成的顶底双向溢出抖动。 */
+/* 「沉浸舞台」入口已移到顶栏的 .title-actions，页面内只剩 .stage-grid 一列；
+   safe center 在内容略高于可视区时回退成顶部对齐，避免 center 的上下双向溢出抖动。 */
 .view-now {
   /* 这里绝不能声明 display 属性：它和 .view 同特异性且写在后面，
      一旦写了 flex 就会覆盖 .view 的隐藏规则，切到资料库或设置页时「正在播放」
      舞台仍会显示、与当前页面叠在一起。列方向统一由 .view.active 提供。 */
   justify-content: center; justify-content: safe center;
-  gap: 14px; position: relative;
-}
-/* 沉浸舞台入口只属于「正在播放」页：胶囊按钮 + 文案，避免和窗口最大化混淆。 */
-/* 工具行是 .view-now 的普通子项：与 .stage-grid 同宽（max-width:900px）同居中，
-   右对齐后胶囊右缘严格贴合舞台内容右边界，不再绝对定位到窗口最右缘被裁切。 */
-.now-stage-tools {
-  position: static; width: 100%; max-width: 900px; margin: 0 auto;
-  display: flex; justify-content: flex-end;
-}
-.stage-immersive-btn {
-  height: 30px; padding: 0 12px 0 10px; border-radius: 999px;
-  display: inline-flex; align-items: center; gap: 6px;
-  font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.9);
-  background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(12px) saturate(1.2);
-  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
-}
-.stage-immersive-btn svg {
-  width: 14px; height: 14px; fill: none; stroke: currentColor;
-  stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0;
-}
-.stage-immersive-btn:hover {
-  background: color-mix(in srgb, var(--accent-bright) 26%, rgba(255, 255, 255, 0.12));
-  border-color: color-mix(in srgb, var(--accent-bright) 52%, transparent);
-  color: #fff;
-}
-.stage-immersive-btn:active { transform: scale(0.96); }
-.stage-immersive-btn.active {
-  color: #fff;
-  background: color-mix(in srgb, var(--accent-bright) 34%, rgba(255, 255, 255, 0.12));
-  border-color: color-mix(in srgb, var(--accent-bright) 66%, transparent);
+  position: relative;
 }
 .stage-grid {
   display: grid; grid-template-columns: minmax(250px, 316px) minmax(0, 1fr);
-  gap: 36px; align-items: center; max-width: 900px; width: 100%; margin: 0 auto;
+  /* 两列等高：右列撑满左侧「黑胶 / 3D 封面 + 切换胶囊」决定的行高，
+     频谱卡才能与左侧胶囊行同一底边对齐。 */
+  gap: 36px; align-items: stretch; max-width: 900px; width: 100%; margin: 0 auto;
 }
-.stage-visual { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.stage-visual { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 16px; }
 
 .seg-pill {
   display: inline-flex; padding: 3px; border-radius: 999px;
@@ -366,35 +338,18 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 .tonearm-headshell { display: block; width: 14px; height: 24px; margin: -4px auto 0; border-radius: 3px 3px 5px 5px; background: linear-gradient(180deg, #32363f, #181a1f); border: 1px solid rgba(255, 255, 255, 0.22); transform: rotate(14deg); }
 
 /* Right Stage Info + Spectrum */
-.stage-meta-panel { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 100%; min-width: 0; }
+/* 歌词块置顶、频谱卡贴底：右列高度由 .stage-grid 的 stretch 撑满左侧黑胶列，
+   space-between 把第一段（歌名 / 歌词）顶到上沿、最后一项频谱卡压到下沿。 */
+.stage-meta-panel {
+  display: flex; flex-direction: column; justify-content: space-between;
+  gap: 16px; width: 100%; max-width: 100%; min-width: 0; height: 100%;
+}
 .meta-badge {
   font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 6px;
   background: rgba(255, 255, 255, 0.09);
   border: 1px solid rgba(255, 255, 255, 0.12); color: var(--text-secondary);
   max-width: min(210px, 60%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1;
 }
-
-/* Phase 7：播放器内一键开关桌面歌词 / 穿透锁定（和设置页、托盘共用主进程状态） */
-/* 图 3：两个胶囊按钮整体居中，宽屏与窄屏都保持同一视觉重心。 */
-.stage-lyrics-actions {
-  display: flex; align-items: center; justify-content: center;
-  gap: 6px; flex-wrap: wrap; min-width: 0; width: 100%;
-}
-.lyrics-mini-btn {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 25px; padding: 0 9px; border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-secondary);
-  font-size: 10.5px; font-weight: 600; letter-spacing: 0.01em;
-  cursor: pointer;
-  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.16s ease;
-}
-.lyrics-mini-btn svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.lyrics-mini-btn:hover { color: #fff; border-color: rgba(140, 232, 240, 0.36); background: rgba(110, 244, 246, 0.1); }
-.lyrics-mini-btn:active { transform: scale(0.97); }
-.lyrics-mini-btn.is-on { color: #9ffcfd; border-color: rgba(140, 232, 240, 0.42); background: rgba(110, 244, 246, 0.14); }
-.lyrics-mini-btn.is-disabled { opacity: 0.42; }
 
 .meta { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 100%; min-width: 0; }
 .meta.swapping { animation: metaSwap 0.28s var(--ease-spring); }
@@ -469,6 +424,7 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 }
 
 .spectrum-card {
+  flex: 0 0 auto; margin-top: auto;
   height: 58px; width: 100%; border-radius: 12px;
   background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08);
   padding: 8px 12px; display: flex; align-items: center;
@@ -1146,7 +1102,7 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
   /* 图 1：内容略高时只向下延伸，避免 justify-content:center 造成的顶底双向溢出。
      内容不足一屏时由 min-height 撑满，交给 .stage-grid 把多余高度给黑胶区，
      频谱卡因此紧贴 .content 的底部留白（.player-dock 上沿），不再悬空。 */
-  .view-now { justify-content: flex-start; min-height: 100%; gap: 0; }
+  .view-now { justify-content: flex-start; min-height: 100%; }
   /* 第一行（黑胶 / 3D 封面）吃掉多余高度，第二行（信息 + 频谱卡）按内容高度贴底；
      minmax(auto, 1fr) 保证窗口极矮时第一行不被压到 0，黑胶不被裁切，改由 .content 滚动。 */
   .stage-grid {
@@ -1156,9 +1112,12 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
     align-content: stretch;
     gap: 12px; justify-items: center; text-align: center;
   }
-  .now-stage-tools { position: static; justify-content: center; margin-bottom: 10px; }
-  /* 右列（含频谱卡）不留底部外边距 / 内边距，频谱卡贴住列底。 */
-  .stage-meta-panel { gap: 10px; margin-bottom: 0; padding-bottom: 0; }
+  /* 单列里 space-between 会把歌词与频谱拉开到极端高度差，窄屏改回顶部起排；
+     频谱卡仍靠第二行 auto + margin-top:auto 贴在列底。 */
+  .stage-meta-panel {
+    justify-content: flex-start; height: auto;
+    gap: 10px; margin-bottom: 0; padding-bottom: 0;
+  }
   /* 上内边距 + 行距都大于辐射条的溢出量（268 - 214 = 54 → 上下各 27px）。
      放进被拉高的第一行后垂直居中，避免多余高度全堆到顶部形成空隙。 */
   .stage-visual { justify-content: center; gap: 28px; padding-top: 14px; }
@@ -1166,13 +1125,12 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
   .disc-wrap { width: 214px; height: 214px; }
   .art-frame { width: 194px; height: 194px; }
   /* 黑胶辐射条窄屏缩到 268px（.disc-wrap 214 + 左右各 27），
-     配合 .stage-visual 的上内边距与行距，绝不压到「沉浸舞台」按钮。 */
+     配合 .stage-visual 的上内边距与行距，绝不压到顶栏的沉浸舞台按钮。 */
   .vinyl-radial-canvas {
     inset: auto; left: 50%; top: 50%;
     width: 268px; height: 268px;
     transform: translate(-50%, -50%);
   }
-  .stage-lyrics-actions { justify-content: center; width: 100%; }
   .stage-quick-actions { justify-content: center; }
   .meta-badge { max-width: 170px; }
   .title { font-size: 22px; }

@@ -2286,8 +2286,8 @@ function syncImmersiveButton() {
   const open = !!state.immersiveOpen;
   btn.classList.toggle('active', open);
   btn.setAttribute('aria-expanded', String(open));
-  btn.title = open ? '退出沉浸式播放舞台' : '展开沉浸式播放舞台';
-  btn.setAttribute('aria-label', open ? '退出沉浸式播放舞台' : '展开沉浸式播放舞台');
+  btn.title = open ? '退出沉浸舞台' : '沉浸舞台';
+  btn.setAttribute('aria-label', btn.title);
 }
 
 function setImmersiveOpen(open) {
@@ -2519,25 +2519,8 @@ function applyLyricsState(snapshot) {
     fontScale: Number.isFinite(snapshot.fontScale) ? snapshot.fontScale : 1,
     supported: snapshot.supported !== false,
   };
-  const toggle = $('#btnDesktopLyrics');
-  if (toggle) {
-    toggle.classList.toggle('is-on', phase7.lyrics.open);
-    toggle.setAttribute('aria-pressed', String(phase7.lyrics.open));
-    toggle.title = phase7.lyrics.open ? '关闭桌面歌词独立窗' : '打开桌面歌词独立窗（屏幕下方居中、透明置顶）';
-    const label = $('#btnDesktopLyricsLabel');
-    if (label) label.textContent = phase7.lyrics.open ? '歌词窗已开' : '桌面歌词';
-  }
-  const lock = $('#btnLyricsLock');
-  if (lock) {
-    lock.classList.toggle('is-on', phase7.lyrics.locked);
-    lock.classList.toggle('is-disabled', !phase7.lyrics.open);
-    lock.setAttribute('aria-pressed', String(phase7.lyrics.locked));
-    lock.title = phase7.lyrics.locked
-      ? '当前已锁定：歌词窗点击穿透，不挡桌面操作'
-      : '当前未锁定：可拖动歌词窗定位，并显示浮动工具条';
-    const label = $('#btnLyricsLockLabel');
-    if (label) label.textContent = phase7.lyrics.locked ? '已锁定' : '可拖动';
-  }
+  // 「桌面歌词 / 锁定」胶囊已从正在播放页移除，功能入口统一在设置页与托盘；
+  // 这里只刷新设置页的可见状态，缺元素时静默跳过。
   const chip = $('#lyricsEnvChip');
   if (chip) {
     chip.textContent = !phase7.lyrics.supported ? '不可用' : phase7.lyrics.open ? '已开启' : '已关闭';
@@ -2681,28 +2664,6 @@ async function refreshCompanionConfig() {
   }
 }
 
-async function toggleDesktopLyrics(force) {
-  if (!window.lumi || typeof window.lumi.lyricsToggle !== 'function') return;
-  try {
-    applyLyricsState(await window.lumi.lyricsToggle(force));
-    toast(phase7.lyrics.open ? '桌面歌词已打开' : '桌面歌词已关闭');
-  } catch {
-    toast('桌面歌词切换失败，请重试');
-  }
-}
-
-async function toggleLyricsLock() {
-  if (!window.lumi || typeof window.lumi.lyricsSetLock !== 'function') return;
-  try {
-    applyLyricsState(await window.lumi.lyricsSetLock(!phase7.lyrics.locked));
-    toast(phase7.lyrics.locked ? '歌词窗已锁定：点击穿透' : '歌词窗已解锁：可拖动定位');
-  } catch {
-    toast('穿透锁定切换失败，请重试');
-  }
-}
-
-$('#btnDesktopLyrics')?.addEventListener('click', () => toggleDesktopLyrics());
-$('#btnLyricsLock')?.addEventListener('click', toggleLyricsLock);
 $('#btnForceRestorePet')?.addEventListener('click', async () => {
   try {
     await window.lumi.presenceForceRestore?.();
