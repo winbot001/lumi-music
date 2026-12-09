@@ -233,9 +233,19 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 .view.active { display: flex; flex-direction: column; }
 @keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 /* Now Playing Stage */
-.view-now { justify-content: center; position: relative; }
+/* 工具行与舞台网格共同组成一列并整体垂直居中；safe center 在内容略高于可视区时
+   回退成顶部对齐，避免 justify-content:center 造成的顶底双向溢出抖动。 */
+.view-now {
+  display: flex; flex-direction: column; justify-content: center; justify-content: safe center;
+  gap: 14px; position: relative;
+}
 /* 沉浸舞台入口只属于「正在播放」页：胶囊按钮 + 文案，避免和窗口最大化混淆。 */
-.now-stage-tools { position: absolute; top: 0; right: 2px; display: flex; justify-content: flex-end; z-index: 3; }
+/* 工具行是 .view-now 的普通子项：与 .stage-grid 同宽（max-width:900px）同居中，
+   右对齐后胶囊右缘严格贴合舞台内容右边界，不再绝对定位到窗口最右缘被裁切。 */
+.now-stage-tools {
+  position: static; width: 100%; max-width: 900px; margin: 0 auto;
+  display: flex; justify-content: flex-end;
+}
 .stage-immersive-btn {
   height: 30px; padding: 0 12px 0 10px; border-radius: 999px;
   display: inline-flex; align-items: center; gap: 6px;
@@ -408,7 +418,9 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 
 .lyrics-box {
   display: flex; flex-direction: column; gap: 8px;
-  padding: 6px 0 2px; min-height: 116px; width: 100%; max-width: 100%; min-width: 0;
+  /* 无同步歌词时只有「歌名 + 歌手」两行，min-height:0 让右列随内容自然收缩；
+     同步歌词模式由 .lyrics-box.is-synced 接管固定 148px 取景框高度。 */
+  padding: 6px 0 2px; min-height: 0; width: 100%; max-width: 100%; min-width: 0;
 }
 .lyric-line {
   font-size: 15px; line-height: 1.45; color: rgba(255, 255, 255, 0.34);
@@ -1129,7 +1141,7 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
 
   .content { padding: 14px 16px 112px; overflow-x: hidden; }
   /* 图 1：内容略高时只向下延伸，避免 justify-content:center 造成的顶底双向溢出。 */
-  .view-now { justify-content: flex-start; }
+  .view-now { justify-content: flex-start; gap: 0; }
   .stage-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; justify-items: center; text-align: center; }
   .now-stage-tools { position: static; justify-content: center; margin-bottom: 10px; }
   .stage-meta-panel { gap: 10px; }
@@ -1150,7 +1162,7 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
   .meta-badge { max-width: 170px; }
   .title { font-size: 22px; }
   .artist { font-size: 14px; }
-  .lyrics-box { min-height: 82px; gap: 6px; padding: 2px 0; }
+  .lyrics-box { min-height: 0; gap: 6px; padding: 2px 0; }
   .lyrics-box.is-synced { height: 132px; min-height: 132px; max-height: 132px; padding: 0; }
   .lyric-line.active { transform: none; }
   .immersive-body { grid-template-columns: minmax(0, 1fr); gap: 16px; justify-items: center; text-align: center; }

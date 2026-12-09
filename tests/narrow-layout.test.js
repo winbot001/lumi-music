@@ -9,7 +9,8 @@
    3. 图 2 的音频格式 / 专辑胶囊已彻底移除；
    4. 图 3 的「桌面歌词 / 锁定」按钮居中；
    5. 图 4 的同步歌词滚动轨道与 reduced-motion 降级；
-   6. 图 5 的「经常听的歌曲」分区落在「我喜欢的」页面。
+   6. 图 5 的「经常听的歌曲」分区落在「我喜欢的」页面；
+   7. 宽屏舞台：沉浸舞台按钮回到舞台网格内、无同步歌词不再占 116px 空高。
 --------------------------------------------------------------- */
 
 const test = require('node:test');
@@ -235,4 +236,81 @@ test('图 5: app.js 用纯逻辑匹配常听曲目并渲染次数 + 红心', () 
   assert.match(APP_JS, /items\.length === 0 && frequent\.length === 0/);
   // 记忆快照里直接取 topTracks
   assert.match(APP_JS, /syncFrequentTopTracks\(memoryPanel\.data\.topTracks\)/);
+});
+
+// ---------------------------------------------------------------- 7. 宽屏舞台布局
+
+test('宽屏舞台: 「沉浸舞台」工具行回到文档流并与 .stage-grid 同宽', () => {
+  const tools = ruleBody(CSS, '.now-stage-tools');
+  assert.ok(tools !== null, 'styles.css 必须还有 .now-stage-tools 基础规则');
+  assert.doesNotMatch(tools, /position:\s*absolute/, '不能再绝对定位到 .view-now 右上角');
+  assert.match(tools, /position:\s*static/, '工具行应作为普通行参与 .view-now 的列布局');
+  assert.match(tools, /width:\s*100%/);
+  assert.match(tools, /max-width:\s*900px/, '必须与 .stage-grid 共享 900px 内容宽度');
+  assert.match(tools, /margin:\s*0 auto/, '必须以 auto 外边距与 .stage-grid 同轴居中');
+  assert.match(tools, /justify-content:\s*flex-end/, '胶囊按钮右缘对齐舞台内容右边界');
+
+  const grid = ruleBody(CSS, '.stage-grid');
+  assert.ok(grid !== null);
+  assert.match(grid, /max-width:\s*900px/);
+  assert.match(grid, /width:\s*100%/);
+  assert.match(grid, /margin:\s*0 auto/);
+  assert.match(grid, /align-items:\s*center/, '右列与左侧黑胶 / 封面保持垂直居中');
+
+  // 结构上工具行是 .view-now 的普通子项，且排在 .stage-grid 之前。
+  const toolsIndex = HTML.indexOf('class="now-stage-tools"');
+  const gridIndex = HTML.indexOf('class="stage-grid"');
+  const viewNowIndex = HTML.indexOf('class="view view-now active"');
+  assert.ok(viewNowIndex >= 0 && toolsIndex > viewNowIndex, '.now-stage-tools 必须在 .view-now 内');
+  assert.ok(gridIndex > toolsIndex, '.stage-grid 紧跟工具行');
+});
+
+test('宽屏舞台: .view-now 为垂直居中列，且保留底栏 96px 留白', () => {
+  const body = ruleBody(CSS, '.view-now');
+  assert.ok(body !== null);
+  assert.match(body, /display:\s*flex/);
+  assert.match(body, /flex-direction:\s*column/);
+  // safe center 在内容略高时回退顶部对齐，避免 justify-content:center 的上下双向溢出抖动。
+  assert.match(body, /justify-content:\s*(safe\s+)?center/);
+  assert.match(body, /gap:\s*14px/);
+  assert.match(body, /position:\s*relative/);
+
+  const content = ruleBody(CSS, '.content');
+  assert.ok(content !== null);
+  assert.match(content, /padding:\s*22px 26px 96px/, '宽屏底部 96px 是给 .player-dock 留位，必须保留');
+});
+
+test('宽屏舞台: 无同步歌词时 .lyrics-box 不再强制 116px 空高', () => {
+  const base = ruleBody(CSS, '.lyrics-box');
+  assert.ok(base !== null);
+  assert.doesNotMatch(base, /min-height:\s*116px/, '静态两行模式不再写死 116px');
+  assert.match(base, /min-height:\s*0/, '右列高度应随歌名 + 歌手两行自然收缩');
+
+  const synced = ruleBody(CSS, '.lyrics-box.is-synced');
+  assert.ok(synced !== null, '同步歌词的固定取景框规则必须保留');
+  assert.match(synced, /height:\s*148px/);
+  assert.match(synced, /min-height:\s*148px/);
+
+  const narrow = ruleBody(NARROW_CSS, '.lyrics-box');
+  assert.ok(narrow !== null, '窄屏仍需调整 .lyrics-box 间距');
+  assert.doesNotMatch(narrow, /min-height:\s*(116|82)px/, '窄屏也不能再写死固定最小高度');
+  assert.match(narrow, /min-height:\s*0/);
+});
+
+test('窄屏舞台: 工具行保持 static + 居中，不回退绝对定位', () => {
+  const narrow = ruleBody(NARROW_CSS, '.now-stage-tools');
+  assert.ok(narrow !== null, '窄屏必须有 .now-stage-tools 覆盖');
+  assert.doesNotMatch(narrow, /position:\s*absolute/);
+  assert.match(narrow, /position:\s*static/);
+  assert.match(narrow, /justify-content:\s*center/);
+  assert.match(narrow, /margin-bottom:\s*10px/);
+});
+
+test('宽屏舞台: 右列保持弹性列布局，不写死高度以自然收缩', () => {
+  const panel = ruleBody(CSS, '.stage-meta-panel');
+  assert.ok(panel !== null);
+  assert.match(panel, /display:\s*flex/);
+  assert.match(panel, /flex-direction:\s*column/);
+  assert.match(panel, /gap:\s*16px/);
+  assert.doesNotMatch(panel, /(^|[;{]\s*)(min-|max-)?height\s*:/, '右列不能写死高度');
 });
