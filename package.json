@@ -1,7 +1,7 @@
 {
   "name": "lumi-music",
   "productName": "Lumi Music",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "macOS 风格的 Windows 音乐播放器，迷你模式是随音乐起舞的桌面宠物",
   "main": "main.js",
   "scripts": {
