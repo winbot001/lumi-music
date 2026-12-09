@@ -1143,13 +1143,25 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
   .focus-number-fields { justify-content: flex-start; }
 
   .content { padding: 14px 16px 112px; overflow-x: hidden; }
-  /* 图 1：内容略高时只向下延伸，避免 justify-content:center 造成的顶底双向溢出。 */
-  .view-now { justify-content: flex-start; gap: 0; }
-  .stage-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; justify-items: center; text-align: center; }
+  /* 图 1：内容略高时只向下延伸，避免 justify-content:center 造成的顶底双向溢出。
+     内容不足一屏时由 min-height 撑满，交给 .stage-grid 把多余高度给黑胶区，
+     频谱卡因此紧贴 .content 的底部留白（.player-dock 上沿），不再悬空。 */
+  .view-now { justify-content: flex-start; min-height: 100%; gap: 0; }
+  /* 第一行（黑胶 / 3D 封面）吃掉多余高度，第二行（信息 + 频谱卡）按内容高度贴底；
+     minmax(auto, 1fr) 保证窗口极矮时第一行不被压到 0，黑胶不被裁切，改由 .content 滚动。 */
+  .stage-grid {
+    flex: 1 1 auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(auto, 1fr) auto;
+    align-content: stretch;
+    gap: 12px; justify-items: center; text-align: center;
+  }
   .now-stage-tools { position: static; justify-content: center; margin-bottom: 10px; }
-  .stage-meta-panel { gap: 10px; }
-  /* 上内边距 + 行距都大于辐射条的溢出量（268 - 214 = 54 → 上下各 27px）。 */
-  .stage-visual { gap: 28px; padding-top: 14px; }
+  /* 右列（含频谱卡）不留底部外边距 / 内边距，频谱卡贴住列底。 */
+  .stage-meta-panel { gap: 10px; margin-bottom: 0; padding-bottom: 0; }
+  /* 上内边距 + 行距都大于辐射条的溢出量（268 - 214 = 54 → 上下各 27px）。
+     放进被拉高的第一行后垂直居中，避免多余高度全堆到顶部形成空隙。 */
+  .stage-visual { justify-content: center; gap: 28px; padding-top: 14px; }
   .cover-3d-wrap { width: 200px; height: 200px; }
   .disc-wrap { width: 214px; height: 214px; }
   .art-frame { width: 194px; height: 194px; }

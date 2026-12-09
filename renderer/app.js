@@ -5033,4 +5033,7 @@ startMemoryListenReporting();
   drawSpectrumFrame(false);
   publish();
   persistSoon();
+  // 离屏快照的就绪信标：boot 完成后主进程才调用 __snapshot，
+  // 否则 loadState 的异步回填会把示例数据覆盖回空状态。
+  window.__appReady = true;
 })();

@@ -151,6 +151,12 @@ let windowResize = null;
 let windowDrag = null;
 let windowMorph = null;
 let lastWideBounds = null;
+// 绿灯（最大化）用工作区 setBounds 精确铺满，而不是交给系统 maximize：
+// maxedBounds 记住铺满前的原始 bounds（只存内存，不写 windowBounds），
+// 非空同时表示「当前处于铺满态」，resize / move 落盘据此跳过。
+let maxedBounds = null;
+// 兜底锁：系统 unmaximize / 铺满切换瞬间的中间 bounds 也不落盘。
+let suppressBoundsPersist = false;
 // ---------------------------------------------------------------- Phase 6 memory
 let petMemory = null;
 let memoryOpen = null;
@@ -388,6 +394,9 @@ function startWindowResize(direction) {
   if (!RESIZE_DIRECTIONS.has(direction)) return;
   stopWindowMorph();
   stopWindowResize();
+  // 用户手动拉边即视为离开「铺满态」：别再拿旧的记忆尺寸覆盖这次调整。
+  maxedBounds = null;
+  suppressBoundsPersist = false;
 
   if (mainWindow.isMaximized()) mainWindow.unmaximize();
 
@@ -458,6 +467,9 @@ function startWindowDrag() {
   if (!mainWindow || mainWindow.isDestroyed() || isMini) return;
   stopWindowMorph();
   stopWindowDrag();
+  // 拖走铺满窗口后不再保留原来的记忆 bounds，避免下次绿灯还原到过时的位置。
+  maxedBounds = null;
+  suppressBoundsPersist = false;
   if (mainWindow.isMaximized()) return;
   const startCursor = screen.getCursorScreenPoint();
   const startBounds = mainWindow.getBounds();
@@ -668,11 +680,15 @@ function createMainWindow() {
   mainWindow.on('hide', () => refreshTrayMenu());
 
   mainWindow.on('resize', () => {
-    if (mainWindow && !isMini && !windowResize && !windowMorph) store.setDeferred('windowBounds', mainWindow.getBounds());
+    if (mainWindow && !isMini && !windowResize && !windowMorph && !maxedBounds && !suppressBoundsPersist) {
+      store.setDeferred('windowBounds', mainWindow.getBounds());
+    }
   });
   mainWindow.on('move', () => {
     // move 在高 DPI 拖动时会连续触发几十次，落盘必须防抖，否则每次都要同步写整份 JSON。
-    if (mainWindow && !isMini && !windowDrag && !windowMorph) store.setDeferred('windowBounds', mainWindow.getBounds());
+    if (mainWindow && !isMini && !windowDrag && !windowMorph && !maxedBounds && !suppressBoundsPersist) {
+      store.setDeferred('windowBounds', mainWindow.getBounds());
+    }
   });
 
   mainWindow.on('focus', () => {
@@ -3467,9 +3483,47 @@ function setupIpc() {
   ipcMain.handle('win:enter-mini', () => enterMini());
   ipcMain.handle('win:exit-mini', () => exitMini());
   ipcMain.handle('win:toggle-max', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMaximized()) mainWindow.unmaximize();
-    else mainWindow.maximize();
+    if (!mainWindow || mainWindow.isDestroyed() || isMini) return;
+    stopWindowMorph();
+    stopWindowResize();
+    stopWindowDrag();
+
+    // 1) 系统原生最大化（例如 Win+↑）：点击绿灯必须还原，不能自相矛盾。
+    //    交给系统 unmaximize 回到它记住的位置，期间跳过 windowBounds 落盘。
+    if (mainWindow.isMaximized()) {
+      maxedBounds = null;
+      suppressBoundsPersist = true;
+      mainWindow.unmaximize();
+      setTimeout(() => {
+        suppressBoundsPersist = false;
+      }, 250);
+      return;
+    }
+
+    // 2) 已是本函数的「铺满态」：还原到铺满前记忆的 bounds，并 clamp 防越界。
+    if (maxedBounds) {
+      const target = clampBoundsToWorkArea(maxedBounds);
+      maxedBounds = null;
+      suppressBoundsPersist = true;
+      mainWindow.setBounds(target);
+      store.setDeferred('windowBounds', target);
+      setTimeout(() => {
+        suppressBoundsPersist = false;
+      }, 250);
+      return;
+    }
+
+    // 3) 确定性地铺满当前显示器工作区：按窗口所在显示器取 workArea，
+    //    不覆盖任务栏，多屏 / 混合 DPI 下也不会跑到别的屏幕。
+    //    原始 bounds 只存内存，windowBounds 继续保留铺满前的尺寸。
+    const cur = mainWindow.getBounds();
+    maxedBounds = cur;
+    const area = screen.getDisplayMatching(cur).workArea;
+    suppressBoundsPersist = true;
+    mainWindow.setBounds({ x: area.x, y: area.y, width: area.width, height: area.height });
+    setTimeout(() => {
+      suppressBoundsPersist = false;
+    }, 250);
   });
   ipcMain.handle('win:get-pin', () => !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isAlwaysOnTop()));
   ipcMain.handle('win:toggle-pin', (_e, force) => {
@@ -3482,11 +3536,16 @@ function setupIpc() {
   });
   ipcMain.handle('win:toggle-compact', async () => {
     if (!mainWindow || mainWindow.isDestroyed() || isMini) return { compact: false };
+    // 切紧凑 / 还原宽屏时离开「绿灯铺满态」；从铺满态进紧凑时，
+    // lastWideBounds 要记铺满前的尺寸，否则退出紧凑会还原成一屏大小。
+    const filledFromBounds = maxedBounds;
+    maxedBounds = null;
+    suppressBoundsPersist = false;
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     const cur = mainWindow.getBounds();
     const wantCompact = windowMorph ? !windowMorph.toCompact : cur.width >= 720;
     if (wantCompact) {
-      if (!windowMorph && cur.width >= 720) lastWideBounds = cur;
+      if (!windowMorph && cur.width >= 720) lastWideBounds = filledFromBounds || cur;
       const next = clampBoundsToWorkArea({
         x: cur.x + Math.round((cur.width - COMPACT_SIZE.width) / 2),
         y: cur.y,
@@ -3764,15 +3823,64 @@ async function runSnapshot() {
   fs.mkdirSync(outDir, { recursive: true });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  mainWindow.setSize(PLAYER_SIZE.width, PLAYER_SIZE.height);
+  // snapSizes 默认 null：完全沿用旧行为（PLAYER_SIZE + player-<name>.png）。
+  // 传数组时逐项改窗口尺寸并重绘，输出 player-<name>@<w>x<h>.png，
+  // 用离屏渲染验证宽屏铺满 / 窄屏贴底等布局，全程不 show 主窗口。
+  const rawSizes = store.get('snapSizes', null);
+  const snapSizes = Array.isArray(rawSizes)
+    ? rawSizes
+        .map((s) => ({ w: Math.round(Number(s && s.w)), h: Math.round(Number(s && s.h)) }))
+        .filter((s) => Number.isFinite(s.w) && Number.isFinite(s.h) && s.w > 0 && s.h > 0)
+    : [];
+
+  const applySize = (w, h) => {
+    const cur = mainWindow.getBounds();
+    mainWindow.setBounds({ x: cur.x, y: cur.y, width: w, height: h });
+  };
+
+  if (snapSizes.length) applySize(snapSizes[0].w, snapSizes[0].h);
+  else mainWindow.setSize(PLAYER_SIZE.width, PLAYER_SIZE.height);
   await wait(1800);
+
+  // 快照入口在 window 创建后立刻触发，首张图必须等渲染进程真正挂上 __snapshot
+  // 且 app.js 的 boot（异步 loadState + 首次渲染）跑完，否则会抓到空状态。
+  for (let i = 0; i < 60; i++) {
+    const ready = await mainWindow.webContents
+      .executeJavaScript('window.__appReady === true && typeof window.__snapshot === "function"')
+      .catch(() => false);
+    if (ready) break;
+    await wait(150);
+  }
+  await wait(300);
+
   const shots = store.get('snapShots', ['home', 'nowplaying', 'search', 'library']);
-  for (const name of shots) {
+
+  const capturePlayer = async (name, suffix) => {
     await mainWindow.webContents.executeJavaScript(`window.__snapshot && window.__snapshot(${JSON.stringify(name)})`);
+    // 隐藏窗口在尺寸没变化时不会重新合成，会抓到 __snapshot 之前的旧帧；
+    // 用 1px 高度抖动强制一次 resize 重绘，再恢复目标尺寸后抓图。
+    const bounds = mainWindow.getBounds();
+    mainWindow.setBounds({ x: bounds.x, y: bounds.y, width: bounds.width, height: Math.max(RESIZE_MIN.height, bounds.height - 1) });
+    await wait(120);
+    mainWindow.setBounds({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
     await wait(900);
     const img = await mainWindow.webContents.capturePage();
-    fs.writeFileSync(path.join(outDir, `player-${name}.png`), img.toPNG());
-    console.log('[snapshot] player-' + name);
+    fs.writeFileSync(path.join(outDir, `player-${name}${suffix}.png`), img.toPNG());
+    console.log('[snapshot] player-' + name + suffix);
+  };
+
+  if (!snapSizes.length) {
+    for (const name of shots) await capturePlayer(name, '');
+  } else {
+    for (const size of snapSizes) {
+      applySize(size.w, size.h);
+      // 改尺寸后强制一次同步重排，让媒体查询与舞台网格立刻按新视口生效。
+      await mainWindow.webContents.executeJavaScript(
+        'window.dispatchEvent(new Event("resize")); void document.documentElement.offsetHeight;'
+      );
+      await wait(600);
+      for (const name of shots) await capturePlayer(name, `@${size.w}x${size.h}`);
+    }
   }
 
   ensurePet();

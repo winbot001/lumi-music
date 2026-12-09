@@ -10,7 +10,9 @@
    4. 图 3 的「桌面歌词 / 锁定」按钮居中；
    5. 图 4 的同步歌词滚动轨道与 reduced-motion 降级；
    6. 图 5 的「经常听的歌曲」分区落在「我喜欢的」页面；
-   7. 宽屏舞台：沉浸舞台按钮回到舞台网格内、无同步歌词不再占 116px 空高。
+   7. 宽屏舞台：沉浸舞台按钮回到舞台网格内、无同步歌词不再占 116px 空高；
+   8. 窄屏舞台：黑胶行吃掉多余高度，频谱卡紧贴底栏上方留白；
+   9. 绿灯（最大化）：按显示器工作区确定性铺满，再次点击还原，且不污染持久化尺寸。
 --------------------------------------------------------------- */
 
 const test = require('node:test');
@@ -24,6 +26,7 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const HTML = read('renderer/index.html');
 const CSS = read('renderer/styles.css');
 const APP_JS = read('renderer/app.js');
+const MAIN_JS = read('main.js');
 
 const NARROW_MARKER = '@media (max-width: 759px)';
 const NARROW_CSS = CSS.slice(CSS.indexOf(NARROW_MARKER));
@@ -327,4 +330,112 @@ test('宽屏舞台: 右列保持弹性列布局，不写死高度以自然收缩
   assert.match(panel, /flex-direction:\s*column/);
   assert.match(panel, /gap:\s*16px/);
   assert.doesNotMatch(panel, /(^|[;{]\s*)(min-|max-)?height\s*:/, '右列不能写死高度');
+});
+
+// ---------------------------------------------------------------- 8. 窄屏频谱贴底
+
+test('窄屏贴底: 黑胶行吃掉多余高度，信息 + 频谱卡紧贴底栏上方', () => {
+  const viewNow = ruleBody(NARROW_CSS, '.view-now');
+  assert.ok(viewNow !== null, '窄屏必须有 .view-now 覆盖');
+  assert.match(viewNow, /min-height:\s*100%/, '内容不足一屏时舞台要撑满可视区');
+  assert.match(viewNow, /justify-content:\s*flex-start/, '仍从顶部排布，只把多余高度交给 .stage-grid');
+
+  const grid = ruleBody(NARROW_CSS, '.stage-grid');
+  assert.ok(grid !== null);
+  assert.match(grid, /flex:\s*1/, '.stage-grid 必须吃掉 .view-now 的剩余高度');
+  assert.match(
+    grid,
+    /grid-template-rows:\s*minmax\(auto,\s*1fr\)\s+auto/,
+    '第一行（黑胶）弹性吃高，第二行（信息 + 频谱）按内容贴底；auto 下限保证矮窗口不裁切黑胶'
+  );
+  assert.match(grid, /align-content:\s*stretch/);
+
+  const visual = ruleBody(NARROW_CSS, '.stage-visual');
+  assert.ok(visual !== null, '窄屏必须有 .stage-visual 覆盖');
+  assert.match(visual, /justify-content:\s*center/, '黑胶在被拉高的第一行里垂直居中');
+
+  const meta = ruleBody(NARROW_CSS, '.stage-meta-panel');
+  assert.ok(meta !== null, '窄屏必须有 .stage-meta-panel 覆盖');
+  assert.match(meta, /margin-bottom:\s*0/);
+  assert.match(meta, /padding-bottom:\s*0/);
+});
+
+test('窄屏贴底: .spectrum-card 仍是右列最后一项，后面没有其它兄弟节点', () => {
+  const panelStart = HTML.indexOf('<div class="stage-meta-panel">');
+  const panelEnd = HTML.indexOf('</section>', panelStart);
+  assert.ok(panelStart > 0 && panelEnd > panelStart);
+  const panel = HTML.slice(panelStart, panelEnd);
+  const lyrics = panel.indexOf('id="lyricsBox"');
+  const spectrum = panel.indexOf('class="spectrum-card"');
+  assert.ok(lyrics > 0 && spectrum > lyrics, '频谱卡排在歌词框之后');
+
+  // 频谱卡（含 canvas）收尾后直接是右列 / 网格 / section 的闭合，
+  // 说明它是该列最后一项，不会再被其它元素把卡片顶离底部。
+  assert.match(
+    panel,
+    /<div class="spectrum-card"[^>]*>\s*<canvas[^>]*><\/canvas>\s*<\/div>\s*<\/div>\s*<\/div>\s*$/
+  );
+});
+
+// ---------------------------------------------------------------- 9. 绿灯铺满工作区
+
+test('最大化: 不再交给系统 maximize，改为按显示器工作区 setBounds 精确铺满', () => {
+  assert.doesNotMatch(MAIN_JS, /else\s+mainWindow\.maximize\(\)/, '禁止恢复裸的系统 maximize 分支');
+  assert.doesNotMatch(MAIN_JS, /mainWindow\.maximize\(\)/, '不要再调用系统 maximize');
+  // 按「窗口当前所在显示器」的工作区计算目标矩形，不覆盖任务栏、兼容多屏 / 混合 DPI。
+  assert.match(MAIN_JS, /const area = screen\.getDisplayMatching\(cur\)\.workArea;/);
+  assert.match(
+    MAIN_JS,
+    /mainWindow\.setBounds\(\{ x: area\.x, y: area\.y, width: area\.width, height: area\.height \}\)/
+  );
+});
+
+test('最大化: 铺满前记忆原始 bounds，再次点击走 clamp 还原路径', () => {
+  assert.match(MAIN_JS, /let maxedBounds = null;/, '记忆必须只存内存变量');
+  assert.match(MAIN_JS, /const cur = mainWindow\.getBounds\(\);\s*maxedBounds = cur;/);
+  assert.match(MAIN_JS, /const target = clampBoundsToWorkArea\(maxedBounds\);/);
+  assert.match(MAIN_JS, /mainWindow\.setBounds\(target\);/, '再次点击要还原到铺满前的位置');
+  // 系统原生最大化（Win+↑）时点击绿灯也必须还原，不能自相矛盾。
+  assert.match(
+    MAIN_JS,
+    /if \(mainWindow\.isMaximized\(\)\) \{\s*maxedBounds = null;\s*suppressBoundsPersist = true;\s*mainWindow\.unmaximize\(\);/
+  );
+  // compact / mini 下不做奇怪的铺满动作。
+  assert.match(
+    MAIN_JS,
+    /win:toggle-max'[\s\S]*?if \(!mainWindow \|\| mainWindow\.isDestroyed\(\) \|\| isMini\) return;/
+  );
+});
+
+test('最大化: 铺满尺寸不落盘，退出后仍按铺满前尺寸启动', () => {
+  assert.match(MAIN_JS, /let suppressBoundsPersist = false;/);
+  assert.match(
+    MAIN_JS,
+    /mainWindow\.on\('resize',[\s\S]*?!maxedBounds && !suppressBoundsPersist/,
+    'resize 防抖落盘必须跳过铺满过程中的中间尺寸'
+  );
+  assert.match(
+    MAIN_JS,
+    /mainWindow\.on\('move',[\s\S]*?!maxedBounds && !suppressBoundsPersist/,
+    'move 防抖落盘同样要跳过'
+  );
+  // 还原时显式把原始 bounds 写回 windowBounds。
+  assert.match(MAIN_JS, /store\.setDeferred\('windowBounds', target\);/);
+});
+
+// ---------------------------------------------------------------- 10. 离屏快照多尺寸
+
+test('快照: snapSizes 支持多尺寸输出，且仍然不 show 主窗口', () => {
+  assert.match(APP_JS, /window\.__appReady = true;/, 'renderer 必须提供 boot 完成信标');
+  assert.match(MAIN_JS, /window\.__appReady === true && typeof window\.__snapshot === "function"/);
+  assert.match(MAIN_JS, /const rawSizes = store\.get\('snapSizes', null\);/);
+  assert.match(MAIN_JS, /player-\$\{name\}\$\{suffix\}\.png/);
+  assert.match(MAIN_JS, /`@\$\{size\.w\}x\$\{size\.h\}`/);
+
+  const start = MAIN_JS.indexOf('async function runSnapshot()');
+  const end = MAIN_JS.indexOf('// ---------------------------------------------------------------- lifecycle', start);
+  assert.ok(start > 0 && end > start, 'runSnapshot 必须仍独立存在');
+  const body = MAIN_JS.slice(start, end);
+  assert.doesNotMatch(body, /mainWindow\.(show|showInactive)\(/, '快照绝不能 show 主窗口');
+  assert.match(body, /if \(petStates\.length\) petWindow\.showInactive\(\);/, 'petShots 为空时不能弹桌宠窗口');
 });
