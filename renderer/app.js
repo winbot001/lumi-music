@@ -2296,6 +2296,10 @@ const phase7 = {
   lastResult: null,
   lastQuestion: '',
   testRunning: false,
+  // 保存配置后自动启用：记住用户这次是否刚切过预设（Ollama 免 Key 需要它）。
+  presetChangedSinceSave: false,
+  // 问答卡顶部的降级诊断（未开启 / 401 / 402 / 429 / 超时 / 网络）。
+  cardNotice: null,
 };
 
 function applyLyricsState(snapshot) {
@@ -2847,24 +2851,90 @@ async function abortCompanionGeneration() {
   }
 }
 
-async function sendCompanionMessage() {
-  const input = $('#companionInput');
-  if (!input) return;
-  if (phase7.sending) {
-    abortCompanionGeneration();
+const COMPANION_NOTICE_LABELS = { 'enable-ai': '立即开启', 'open-settings': '去设置', retry: '重试' };
+
+/**
+ * 问答卡顶部诊断条：只在发生「未开启大模型 / 调用失败降级」时显示，
+ * 用一句话说清原因，并给一个一键修复按钮。
+ */
+function renderCompanionNotice(notice) {
+  const wrap = $('#companionCardNotice');
+  const text = $('#companionCardNoticeText');
+  const action = $('#companionCardNoticeAction');
+  if (!wrap || !text || !action) return;
+  const info = notice && typeof notice === 'object' && notice.message ? notice : null;
+  phase7.cardNotice = info;
+  if (!info) {
+    wrap.hidden = true;
+    text.textContent = '';
+    action.hidden = true;
+    action.dataset.noticeAction = '';
     return;
   }
-  const text = input.value.trim();
-  if (!text) return;
+  wrap.hidden = false;
+  wrap.dataset.tone = info.tone || 'info';
+  text.textContent = String(info.message);
+  const actionKey = typeof info.action === 'string' ? info.action : '';
+  const label = info.actionLabel || COMPANION_NOTICE_LABELS[actionKey] || '';
+  action.hidden = !label;
+  action.textContent = label;
+  action.dataset.noticeAction = label ? actionKey : '';
+}
+
+/** 「去设置」：直接跳到设置页的对话与联网区。 */
+function openCompanionSettings() {
+  closeCompanionBar();
+  switchTab('settings');
+  window.setTimeout(() => {
+    const group = $('#settingsCompanionGroup');
+    if (group && typeof group.scrollIntoView === 'function') {
+      group.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  }, 80);
+}
+
+/** 「重试」：原样重发刚才那条问题。 */
+function retryLastCompanionQuestion() {
+  const question = phase7.lastQuestion;
+  if (!question) {
+    toast('还没有可以重试的问题');
+    return;
+  }
+  submitCompanionText(question);
+}
+
+/** 「立即开启」：直接打开大模型对话，顺手把刚才那条问题重发一遍。 */
+async function enableCompanionFromCard() {
+  try {
+    if (window.lumi && typeof window.lumi.updateSystemSettings === 'function') {
+      await window.lumi.updateSystemSettings({ companionAiEnabled: true });
+    } else if (window.lumi && typeof window.lumi.saveState === 'function') {
+      await window.lumi.saveState({ settings: { companionAiEnabled: true } });
+    }
+    state.systemSettings.companionAiEnabled = true;
+    syncSystemSettingsUI();
+    await refreshCompanionConfig();
+    await refreshSystemStatus();
+    renderCompanionNotice(null);
+    toast(`已开启 ${companionModelLabel()} 对话`);
+    if (phase7.lastQuestion) await submitCompanionText(phase7.lastQuestion);
+  } catch {
+    toast('开启失败，请在设置页手动打开「启用大模型对话」');
+  }
+}
+
+async function submitCompanionText(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text || phase7.sending) return;
   phase7.lastQuestion = text;
   phase7.streamRaw = '';
   phase7.streamReasoning = '';
   phase7.lastResult = null;
-  input.value = '';
   openCompanionCard();
   setCompanionSending(true);
   renderCompanionBody('');
   renderCompanionSources([]);
+  renderCompanionNotice(null);
   const ready = !!(phase7.companion && phase7.companion.enabled && phase7.companion.configured);
   setCompanionCardState({
     badge: ready ? companionModelLabel() + ' · 准备中' : '离线本地大脑',
@@ -2882,6 +2952,7 @@ async function sendCompanionMessage() {
         const partial = stripCompanionMarkers(phase7.streamRaw).trim();
         renderCompanionBody(partial ? partial + '\n\n（已停止生成）' : '已停止生成。');
         renderCompanionSources(result.sources || []);
+        renderCompanionNotice(null);
         setCompanionCardState({
           badge: companionModelLabel() + ' · 已停止',
           phase: '已停止生成',
@@ -2893,6 +2964,8 @@ async function sendCompanionMessage() {
       phase7.streamRaw = result.reply || phase7.streamRaw;
       renderCompanionBody(phase7.streamRaw);
       renderCompanionSources(result.sources || []);
+      // 未开启大模型 / 401 / 402 / 429 / 超时 / 网络异常都在这里明确告知，绝不静默装傻。
+      renderCompanionNotice(result.routeNotice || null);
       setCompanionCardState({
         badge: companionBadgeFor(result),
         phase: '',
@@ -2901,15 +2974,36 @@ async function sendCompanionMessage() {
       setCompanionReply(result.summary || '', result.mood);
     } else {
       setCompanionCardState({ badge: '离线本地大脑', phase: '', phaseLive: false });
+      renderCompanionNotice(null);
       renderCompanionBody('没听清，再说一遍？');
     }
   } catch {
     setCompanionCardState({ badge: '离线本地大脑', phase: '', phaseLive: false });
     renderCompanionBody('我这边有点卡住了，稍后再试？');
+    renderCompanionNotice({
+      tone: 'warn',
+      message: '问答通道异常，几乎可以肯定是本地兜底，稍后可以重试一次',
+      action: 'retry',
+      actionLabel: '重试',
+    });
   } finally {
     setCompanionSending(false);
-    input.focus();
+    const input = $('#companionInput');
+    if (input && phase7.barOpen) input.focus();
   }
+}
+
+async function sendCompanionMessage() {
+  const input = $('#companionInput');
+  if (!input) return;
+  if (phase7.sending) {
+    abortCompanionGeneration();
+    return;
+  }
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  await submitCompanionText(text);
 }
 
 function newCompanionChat() {
@@ -2918,6 +3012,7 @@ function newCompanionChat() {
   phase7.lastResult = null;
   renderCompanionBody('');
   renderCompanionSources([]);
+  renderCompanionNotice(null);
   setCompanionCardState({ badge: '新对话 · 想说点什么？', phase: '', phaseLive: false });
   try {
     window.lumi?.companionClearHistory?.();
@@ -2975,6 +3070,8 @@ async function selectCompanionPreset(id) {
   const preset = companionPresetCatalog().find((item) => item.id === id);
   if (!preset) return;
   applyCompanionPresetToForm(preset);
+  // 切到免 Key 预设（如 Ollama）后点保存，应该顺手把大模型对话打开。
+  phase7.presetChangedSinceSave = true;
   try {
     const next = await window.lumi.companionUpdateConfig({
       preset: preset.id,
@@ -2984,6 +3081,7 @@ async function selectCompanionPreset(id) {
     renderCompanionStatus(next);
     toast(`已填入 ${preset.label} 预设${preset.requiresApiKey ? '，填好 apiKey 即可使用' : '（本地免 Key）'}`);
   } catch {
+    phase7.presetChangedSinceSave = false;
     toast('预设保存失败，请重试');
   }
 }
@@ -3008,7 +3106,17 @@ async function saveCompanionConfig() {
   const baseUrl = $('#companionBaseUrl')?.value.trim() || '';
   const model = $('#companionModel')?.value.trim() || '';
   const webSearchEngine = $('#companionWebEngine')?.value || 'free';
-  const patch = { baseUrl, model, webSearchEngine };
+  const preset = activeCompanionPreset();
+  const patch = {
+    baseUrl,
+    model,
+    webSearchEngine,
+    // 标记"用户主动保存"：主进程只在这个动作下判断是否要自动开启大模型对话。
+    saveAction: true,
+  };
+  // 只有拿到已加载的预设状态才回传 preset，避免启动竞态把用户预设重置成默认值。
+  if (preset && phase7.companion && phase7.companion.preset) patch.preset = preset.id;
+  if (phase7.presetChangedSinceSave) patch.presetChanged = true;
   // 空输入不覆盖已保存密钥：只有用户真正输入了才把明文交给主进程加密。
   const apiKey = $('#companionApiKey')?.value.trim() || '';
   if (apiKey) patch.apiKey = apiKey;
@@ -3016,6 +3124,7 @@ async function saveCompanionConfig() {
   if (webSearchKey) patch.webSearchKey = webSearchKey;
   try {
     const next = await window.lumi.companionUpdateConfig(patch);
+    phase7.presetChangedSinceSave = false;
     $('#companionBaseUrl').dataset.dirty = '';
     $('#companionModel').dataset.dirty = '';
     const keyInput = $('#companionApiKey');
@@ -3023,7 +3132,15 @@ async function saveCompanionConfig() {
     const webKeyInput = $('#companionWebKey');
     if (webKeyInput) webKeyInput.value = '';
     renderCompanionStatus(next);
-    toast(next.configured ? '对话与联网配置已保存' : '已保存地址与模型，还差 apiKey');
+    if (next && next.autoEnabled) {
+      // 主进程已把 companionAiEnabled 写进 state.json，这里同步开关 UI 与系统状态。
+      state.systemSettings.companionAiEnabled = true;
+      syncSystemSettingsUI();
+      await refreshSystemStatus();
+      toast(`已保存并自动启用 ${companionModelLabel()} 对话`);
+    } else {
+      toast(next && next.configured ? '对话与联网配置已保存' : '已保存地址与模型，还差 apiKey');
+    }
   } catch {
     toast('对话配置保存失败，请重试');
   }
@@ -3087,6 +3204,13 @@ $('#companionCardBody')?.addEventListener('click', (event) => {
   event.preventDefault();
   const href = companionSafeUrl(link.dataset.external);
   if (href) window.lumi?.openExternal?.(href);
+});
+$('#companionCardNoticeAction')?.addEventListener('click', () => {
+  const notice = phase7.cardNotice;
+  if (!notice || !notice.action) return;
+  if (notice.action === 'enable-ai') enableCompanionFromCard();
+  else if (notice.action === 'open-settings') openCompanionSettings();
+  else if (notice.action === 'retry') retryLastCompanionQuestion();
 });
 $('#companionInput')?.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.isComposing) {

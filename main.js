@@ -2071,6 +2071,11 @@ function persistCompanionConfig() {
 
 function updateCompanionConfig(patch) {
   const input = patch && typeof patch === 'object' ? patch : {};
+  // 只有用户真正填了非空 apiKey 才算"这次保存带了新 Key"；清空 Key 不算。
+  const submittedApiKey =
+    Object.prototype.hasOwnProperty.call(input, 'apiKey') &&
+    typeof input.apiKey === 'string' &&
+    input.apiKey.trim().length > 0;
   if (Object.prototype.hasOwnProperty.call(input, 'preset')) {
     const preset = companion.findPreset(input.preset);
     if (preset) {
@@ -2115,8 +2120,26 @@ function updateCompanionConfig(patch) {
     }
   }
   persistCompanionConfig();
-  broadcastSystemStatus();
-  return companionPublicConfig();
+  // 双开关陷阱：填好 Key 却忘了开「启用大模型对话」时，保存动作顺手替用户打开。
+  // 只在"这次保存真的填了新 Key / 刚切到免 Key 预设"时生效；用户手动关掉后
+  // 只改搜索配置的保存一律尊重原意图，不强行重开。
+  const info = companionEffectiveConfig();
+  const autoEnabled = companion.shouldAutoEnableCompanion({
+    configured: info.configured,
+    enabled: !!settings.companionAiEnabled,
+    saveAction: input.saveAction === true,
+    newApiKey: submittedApiKey,
+    presetChanged: input.presetChanged === true,
+    presetRequiresApiKey: info.requiresApiKey,
+    force: input.forceEnable === true,
+  });
+  if (autoEnabled) {
+    // updateSettings 会持久化 state.json 的 settings，并刷新托盘 / 快捷键 / 系统状态。
+    updateSettings({ companionAiEnabled: true });
+  } else {
+    broadcastSystemStatus();
+  }
+  return { ...companionPublicConfig(), autoEnabled };
 }
 
 /** 桌宠气泡 + 灯光口型：语音门控在主进程算好，渲染层只负责真正朗读。 */
@@ -2201,15 +2224,36 @@ function sendCompanionPhase(phase, extra = {}) {
   return payload;
 }
 
-function companionModelConfig() {
+/**
+ * 当前预设的"生效"配置：本地端点（Ollama / LM Studio）自动免 Key，
+ * 与 companionRouter.describe 的 configured 判定保持一致，供自动启用与降级诊断复用。
+ */
+function companionEffectiveConfig() {
   const preset = companion.resolvePreset(companionConfig.preset);
+  const baseUrl = companionConfig.baseUrl || preset.baseUrl;
+  const local = companion.isLocalBaseUrl(baseUrl);
+  const requiresApiKey = preset.requiresApiKey !== false && !local;
+  const apiKey = typeof companionConfig.apiKey === 'string' ? companionConfig.apiKey : '';
+  return {
+    preset,
+    label: preset.label,
+    baseUrl,
+    model: companionConfig.model || preset.model,
+    apiKey,
+    requiresApiKey,
+    configured: !!(baseUrl && (apiKey || !requiresApiKey)),
+  };
+}
+
+function companionModelConfig() {
+  const info = companionEffectiveConfig();
   return {
     enabled: !!settings.companionAiEnabled,
-    baseUrl: companionConfig.baseUrl || preset.baseUrl,
-    model: companionConfig.model || preset.model,
-    apiKey: companionConfig.apiKey,
-    preset: preset.id,
-    requiresApiKey: preset.requiresApiKey,
+    baseUrl: info.baseUrl,
+    model: info.model,
+    apiKey: info.apiKey,
+    preset: info.preset.id,
+    requiresApiKey: info.requiresApiKey,
   };
 }
 
@@ -2255,6 +2299,7 @@ async function askCompanion(text) {
       actions: [],
       source: 'local',
       reason: 'error',
+      status: 0,
       sources: [],
       reasoning: '',
     };
@@ -2262,6 +2307,17 @@ async function askCompanion(text) {
     if (companionBusyRequest === requestId) companionBusyRequest = 0;
   }
   companionLastRoute = result.reason || '';
+  // 降级诊断：把"为什么这次是本地回答"透传给问答卡，绝不静默装傻。
+  const effective = companionEffectiveConfig();
+  const routeNotice = companion.formatRouteNotice({
+    source: result.source,
+    reason: result.reason,
+    status: result.status,
+    configured: effective.configured,
+    enabled: !!settings.companionAiEnabled,
+    presetLabel: effective.label,
+  });
+  const canEnableAi = !!(routeNotice && routeNotice.action === 'enable-ai');
   // 用户主动停止：保留渲染层已经收到的流式正文，不写历史、不弹气泡、不执行任何动作。
   if (result.reason === companion.MODEL_REASONS.ABORTED) {
     sendCompanionPhase('done', { summary: '', sources: 0, aborted: true });
@@ -2281,6 +2337,9 @@ async function askCompanion(text) {
       source: 'model',
       route: 'aborted',
       name: companionDisplayName(),
+      status: 0,
+      routeNotice: null,
+      canEnableAi: false,
     };
   }
   // 所有动作（包括模型标记提取出来的多条）都再过一遍主进程白名单闸门。
@@ -2315,6 +2374,10 @@ async function askCompanion(text) {
     source: result.source,
     route: companionLastRoute,
     name: companionDisplayName(),
+    // 真实 HTTP 状态码与可读诊断：渲染层据此显示「立即开启 / 去设置 / 重试」。
+    status: Number(result.status) > 0 ? Number(result.status) : 0,
+    routeNotice,
+    canEnableAi,
   };
 }
 
