@@ -236,7 +236,10 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 /* 工具行与舞台网格共同组成一列并整体垂直居中；safe center 在内容略高于可视区时
    回退成顶部对齐，避免 justify-content:center 造成的顶底双向溢出抖动。 */
 .view-now {
-  display: flex; flex-direction: column; justify-content: center; justify-content: safe center;
+  /* 这里绝不能声明 display 属性：它和 .view 同特异性且写在后面，
+     一旦写了 flex 就会覆盖 .view 的隐藏规则，切到资料库或设置页时「正在播放」
+     舞台仍会显示、与当前页面叠在一起。列方向统一由 .view.active 提供。 */
+  justify-content: center; justify-content: safe center;
   gap: 14px; position: relative;
 }
 /* 沉浸舞台入口只属于「正在播放」页：胶囊按钮 + 文案，避免和窗口最大化混淆。 */

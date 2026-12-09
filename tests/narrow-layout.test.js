@@ -265,15 +265,29 @@ test('宽屏舞台: 「沉浸舞台」工具行回到文档流并与 .stage-grid
   assert.ok(gridIndex > toolsIndex, '.stage-grid 紧跟工具行');
 });
 
-test('宽屏舞台: .view-now 为垂直居中列，且保留底栏 96px 留白', () => {
-  const body = ruleBody(CSS, '.view-now');
-  assert.ok(body !== null);
-  assert.match(body, /display:\s*flex/);
-  assert.match(body, /flex-direction:\s*column/);
+test('宽屏舞台: .view-now 只做居中偏移，绝不声明 display（否则会覆盖 .view 的隐藏）', () => {
+  const raw = ruleBody(CSS, '.view-now');
+  assert.ok(raw !== null);
+  // 断言前先剥掉 /* ... */ 注释：注释里为了解释原因会提到 display，不能算作声明。
+  const body = raw.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  // 回归守护：.view-now 与 .view 同特异性且写在 .view 之后，
+  // 一旦声明 display:flex 就会覆盖 .view{display:none}，
+  // 切到资料库 / 设置页时「正在播放」舞台仍会显示并与当前页叠在一起。
+  assert.doesNotMatch(body, /(^|[;{]\s*)display\s*:/, '.view-now 不能声明 display');
+  assert.doesNotMatch(body, /(^|[;{]\s*)flex-direction\s*:/, '列方向由 .view.active 提供');
   // safe center 在内容略高时回退顶部对齐，避免 justify-content:center 的上下双向溢出抖动。
   assert.match(body, /justify-content:\s*(safe\s+)?center/);
   assert.match(body, /gap:\s*14px/);
   assert.match(body, /position:\s*relative/);
+
+  // 视图切换依赖 .view 隐藏 + .view.active 显示这一组规则，必须保持完整。
+  const view = ruleBody(CSS, '.view');
+  assert.ok(view !== null);
+  assert.match(view, /display:\s*none/);
+  const active = ruleBody(CSS, '.view.active');
+  assert.ok(active !== null);
+  assert.match(active, /display:\s*flex/);
+  assert.match(active, /flex-direction:\s*column/);
 
   const content = ruleBody(CSS, '.content');
   assert.ok(content !== null);
