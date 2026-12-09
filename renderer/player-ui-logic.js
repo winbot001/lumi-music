@@ -1,0 +1,180 @@
+'use strict';
+
+/* ---------------------------------------------------------------
+   Lumi · 播放器 / 窄屏 UI 纯逻辑（Phase 9）
+
+   三块"只算不画"的契约，浏览器全局 LumiPlayerUi 与 Node module.exports 共用：
+
+   1. buildFallbackLyrics：没有 LRC 同步歌词时只给「歌名 + 歌手」两行，
+      不再塞专辑名 / 音频格式 / 时长 / 「暂无同步歌词」。
+   2. computeLyricsShift：真实同步歌词的平滑向上滚动位移。当前演唱行始终停在
+      可视区焦点位（默认 42% 高度），位移只允许 <= 0（向上），并夹在首尾之内。
+   3. matchFrequentTracks：把 pet-memory.json 的 topTracks 按「歌名 / 歌手」
+      匹配回本地曲库，按播放次数降序、去重、最多 10 条，并带上红心状态。
+
+   纯函数无 DOM / 无 Electron 依赖，可直接 node --test。
+---------------------------------------------------------------*/
+
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.LumiPlayerUi = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  // 同步歌词当前行停在可视区 42% 高度，向上滚动时最耐看。
+  const LYRICS_FOCUS_RATIO = 0.42;
+  // 同步歌词滚动过渡：纯 compositor 的 transform + 柔和贝塞尔。
+  const LYRICS_SCROLL_TRANSITION = 'transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1)';
+  const FREQUENT_TRACK_LIMIT = 10;
+
+  const AUDIO_EXT_RE = /\.(mp3|m4a|aac|flac|wav|ogg|opus|wma|ape|aiff?)$/i;
+
+  function clamp(value, min, max) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return min;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  // 歌名 / 歌手归一化：忽略大小写、连续空白、常见音频扩展名。
+  function normalizeLabel(value) {
+    return String(value == null ? '' : value)
+      .replace(AUDIO_EXT_RE, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  function fallbackIdleLines() {
+    return [
+      { time: null, text: '选择一首歌曲开始聆听', muted: false },
+      { time: null, text: '资料库 · 我喜欢的 · 在线音乐', muted: true },
+    ];
+  }
+
+  // 没有 LRC 时只保留两行：歌名（高亮）+ 歌手（弱化）。
+  // demoLyrics 是皮肤演示用的手写行，保持原有语义。
+  function buildFallbackLyrics(track) {
+    if (!track || typeof track !== 'object') return fallbackIdleLines();
+    if (Array.isArray(track.demoLyrics) && track.demoLyrics.length) {
+      return track.demoLyrics.map((text) => ({ time: null, text: String(text), muted: false }));
+    }
+    return [
+      { time: null, text: track.title || '未知歌曲', muted: false },
+      { time: null, text: track.artist || '未知歌手', muted: true },
+    ];
+  }
+
+  /*
+    计算同步歌词轨道需要向上位移多少像素。
+
+    options:
+      metrics: [{ top, height }] 每行相对轨道顶部的几何位置（浏览器 offsetTop/offsetHeight）
+      viewportHeight: 歌词可视窗口高度
+      activeIdx: 当前演唱行下标
+      focusRatio: 焦点位置比例，默认 0.42
+
+    返回值 <= 0。内容不足一屏时不滚动；行到末尾时最多滚到"最后一行居中在焦点位"。
+  */
+  function computeLyricsShift(options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const metrics = Array.isArray(opts.metrics) ? opts.metrics : [];
+    const viewportHeight = Math.max(0, Number(opts.viewportHeight) || 0);
+    if (!metrics.length || viewportHeight <= 0) return 0;
+
+    const ratio = clamp(Number.isFinite(opts.focusRatio) ? opts.focusRatio : LYRICS_FOCUS_RATIO, 0, 1);
+    const activeIdx = Math.round(clamp(Number(opts.activeIdx) || 0, 0, metrics.length - 1));
+
+    const last = metrics[metrics.length - 1] || { top: 0, height: 0 };
+    const contentHeight = Math.max(0, Number(last.top) || 0) + Math.max(0, Number(last.height) || 0);
+    // 轨道尾部留白，让最后一行也能滚到焦点位。
+    const tailPadding = viewportHeight * (1 - ratio);
+    // 位移下限（负数）：最多滚到「最后一行 + 尾部留白」刚好铺满取景框。
+    const maxUp = Math.min(0, viewportHeight - (contentHeight + tailPadding));
+
+    const active = metrics[activeIdx] || { top: 0, height: 0 };
+    const activeCenter = Math.max(0, Number(active.top) || 0) + Math.max(0, Number(active.height) || 0) / 2;
+    const desired = viewportHeight * ratio - activeCenter;
+    const shift = Math.max(maxUp, Math.min(0, desired));
+    return Math.round(shift * 100) / 100;
+  }
+
+  function normalizedTopTracks(input) {
+    const list = Array.isArray(input) ? input : [];
+    return list
+      .map((item, index) => {
+        const entry = item && typeof item === 'object' ? item : {};
+        return {
+          name: String(entry.name == null ? '' : entry.name).trim(),
+          artist: String(entry.artist == null ? '' : entry.artist).trim(),
+          count: Math.max(0, Math.round(Number(entry.count) || 0)),
+          index,
+        };
+      })
+      .filter((entry) => entry.name && entry.count > 0)
+      .sort((a, b) => (b.count - a.count) || (a.index - b.index));
+  }
+
+  /*
+    把常听记录匹配回本地曲库。
+
+    options:
+      topTracks: pet-memory.json 的 topTracks（{ name, artist, count }）
+      library:   本地曲库（{ id, title, artist }）
+      liked:     state.liked 映射（{ [id]: true }）
+      limit:     默认 10
+
+    规则：按播放次数降序；歌名归一化后必须相同；两边都有歌手时歌手也要相同
+    （任一侧缺歌手时只按歌名匹配）；同一首歌只出现一次；保留红心状态。
+  */
+  function matchFrequentTracks(options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const library = Array.isArray(opts.library) ? opts.library : [];
+    const liked = opts.liked && typeof opts.liked === 'object' ? opts.liked : {};
+    const limit = Number.isFinite(opts.limit) && opts.limit > 0
+      ? Math.floor(opts.limit)
+      : FREQUENT_TRACK_LIMIT;
+
+    const seenIds = new Set();
+    const pool = [];
+    for (const track of library) {
+      if (!track || typeof track !== 'object' || !track.id || seenIds.has(track.id)) continue;
+      seenIds.add(track.id);
+      const title = normalizeLabel(track.title);
+      const artist = normalizeLabel(track.artist);
+      pool.push({ track, title, artist, key: title + '\u0000' + artist });
+    }
+
+    const seenKeys = new Set();
+    const result = [];
+    for (const entry of normalizedTopTracks(opts.topTracks)) {
+      const nameKey = normalizeLabel(entry.name);
+      const artistKey = normalizeLabel(entry.artist);
+      const hit = pool.find((candidate) => {
+        if (candidate.title !== nameKey) return false;
+        if (!artistKey || !candidate.artist) return true;
+        return candidate.artist === artistKey;
+      });
+      if (!hit || seenKeys.has(hit.key)) continue;
+      seenKeys.add(hit.key);
+      result.push({
+        track: hit.track,
+        title: hit.track.title,
+        artist: hit.track.artist || '',
+        count: entry.count,
+        liked: !!liked[hit.track.id],
+      });
+      if (result.length >= limit) break;
+    }
+    return result;
+  }
+
+  return {
+    LYRICS_FOCUS_RATIO,
+    LYRICS_SCROLL_TRANSITION,
+    FREQUENT_TRACK_LIMIT,
+    clamp,
+    normalizeLabel,
+    buildFallbackLyrics,
+    computeLyricsShift,
+    matchFrequentTracks,
+  };
+});

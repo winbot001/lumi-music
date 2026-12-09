@@ -214,10 +214,6 @@
                 </div>
 
                 <div class="stage-meta-panel">
-                  <div class="meta-badges">
-                    <span id="npSourceBadge" class="meta-badge">Lumi Audio</span>
-                    <span id="npAlbumBadge" class="meta-badge quiet hidden"></span>
-                  </div>
                   <!-- Phase 7 · 播放器内一键开关桌面歌词与穿透锁定 -->
                   <div class="stage-lyrics-actions">
                     <button id="btnDesktopLyrics" class="lyrics-mini-btn" type="button" aria-pressed="false" title="桌面歌词独立窗：一键开关">
@@ -283,6 +279,15 @@
                   <div class="empty-art"><svg><use href="#i-heart" /></svg></div>
                   <h3>还没有喜欢的歌曲</h3>
                   <p>在播放栏或歌曲行点亮红心，它们会自动汇集到这里。</p>
+                </div>
+
+                <!-- 图 5：经常听的歌曲（数据来自 pet-memory.json 的 topTracks） -->
+                <div id="likedFrequent" class="liked-frequent" hidden>
+                  <div class="liked-frequent-head">
+                    <h3><svg><use href="#i-heart" /></svg><span>经常听的歌曲</span></h3>
+                    <span id="likedFrequentHint" class="liked-frequent-hint">按最近播放次数排序 · 点右侧红心即可永久收藏</span>
+                  </div>
+                  <div id="likedFrequentList" class="list frequent-list"></div>
                 </div>
               </div>
             </section>
@@ -816,12 +821,20 @@
               </div>
 
               <div id="volumeControl" class="dock-volume">
-                <button id="volBtn" class="vol-btn" title="静音" aria-label="静音" type="button"></button>
-                <div id="volTrack" class="track thin" role="slider" aria-label="音量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="85" tabindex="0">
-                  <div id="volFill" class="track-fill"></div>
-                  <div id="volKnob" class="track-knob"></div>
+                <button id="volBtn" class="vol-btn" title="静音" aria-label="静音" aria-expanded="false" aria-controls="volPopover" type="button">
+                  <svg class="vol-ico"><use href="#i-volume" /></svg>
+                  <span class="vol-btn-val" aria-hidden="true">85</span>
+                </button>
+                <div id="volPopover" class="vol-popover" role="group" aria-label="音量调节" aria-hidden="true">
+                  <button id="volPopMute" class="vol-btn vol-popover-mute" title="静音" aria-label="静音" aria-pressed="false" type="button">
+                    <svg class="vol-ico"><use href="#i-volume" /></svg>
+                  </button>
+                  <div id="volTrack" class="track thin vol-popover-track" role="slider" aria-label="音量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="85" tabindex="0">
+                    <div id="volFill" class="track-fill"></div>
+                    <div id="volKnob" class="track-knob"></div>
+                  </div>
+                  <span id="volVal" class="vol-val">85%</span>
                 </div>
-                <span id="volVal" class="vol-val">85%</span>
               </div>
             </div>
           </footer>
@@ -952,6 +965,7 @@
 
     <script src="color-utils.js"></script>
     <script src="beat-energy.js"></script>
+    <script src="player-ui-logic.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

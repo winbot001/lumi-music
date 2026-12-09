@@ -8,6 +8,8 @@ audio.preload = 'metadata';
 audio.crossOrigin = 'anonymous';
 
 const textRepair = window.LumiTextRepair || null;
+// Phase 9：歌词回退 / 同步滚动 / 常听曲目匹配的可测纯逻辑。
+const playerUi = window.LumiPlayerUi || null;
 
 const state = {
   library: [],
@@ -763,6 +765,8 @@ const lyricsState = {
   activeIdx: 0,
   // Phase 7：最近一次真正渲染出来的高亮行，供桌面歌词窗推送使用。
   lastActiveIdx: 0,
+  // Phase 9：同步歌词轨道当前已经滚到的行；行不变时不重算位移。
+  syncedActiveIdx: -1,
   renderKey: '',
 };
 let lyricsReqToken = 0;
@@ -843,6 +847,10 @@ function parseLrc(raw) {
 }
 
 function buildFallbackLyrics(t) {
+  if (playerUi && typeof playerUi.buildFallbackLyrics === 'function') {
+    return playerUi.buildFallbackLyrics(t);
+  }
+  // 模块未加载时的最小兜底：无 LRC 时严格只有「歌名 + 歌手」两行。
   if (!t) {
     return [
       { time: null, text: '选择一首歌曲开始聆听', muted: false },
@@ -852,14 +860,68 @@ function buildFallbackLyrics(t) {
   if (Array.isArray(t.demoLyrics) && t.demoLyrics.length) {
     return t.demoLyrics.map((text) => ({ time: null, text, muted: false }));
   }
-  const lines = [{ time: null, text: t.title || '未知歌曲', muted: false }];
-  const shortAlbum = t.album ? (t.album.length > 18 ? t.album.slice(0, 17) + '…' : t.album) : '';
-  const sub = [t.artist || '未知歌手', shortAlbum].filter(Boolean).join(' · ');
-  if (sub) lines.push({ time: null, text: sub, muted: false });
-  const dur = t.duration ? fmt(t.duration) : '';
-  lines.push({ time: null, text: [formatAudioQuality(t), dur].filter(Boolean).join(' · '), muted: false });
-  lines.push({ time: null, text: '暂无同步歌词', muted: true });
-  return lines;
+  return [
+    { time: null, text: t.title || '未知歌曲', muted: false },
+    { time: null, text: t.artist || '未知歌手', muted: true },
+  ];
+}
+
+function computeLyricsShift(metrics, viewportHeight, activeIdx) {
+  if (playerUi && typeof playerUi.computeLyricsShift === 'function') {
+    return playerUi.computeLyricsShift({ metrics, viewportHeight, activeIdx });
+  }
+  return 0;
+}
+
+function lyricLineNode(item) {
+  const div = document.createElement('div');
+  div.className = 'lyric-line'
+    + (item.muted ? ' muted-note' : '')
+    + (item.time !== null ? ' clickable' : '');
+  div.textContent = item.text;
+  if (item.time !== null) {
+    div.title = fmt(item.time);
+    div.onclick = () => seekTo(item.time);
+  } else {
+    div.title = item.text;
+  }
+  return div;
+}
+
+// 有真实 LRC 时：整条歌词放进一条轨道，只用 transform 平滑上移，
+// 让当前演唱行柔和停在可视区焦点位；结构只在换歌/换行数时重建。
+function renderSyncedLyrics(containers, lines, activeIdx, force) {
+  const structuralKey = `${lyricsState.trackId || 'none'}:synced:${lines.length}`;
+  const rebuild = force || lyricsState.renderKey !== structuralKey;
+  // 行没变化就什么都不用动：避免 60fps 的 timeupdate 反复触发强制布局。
+  const sameActive = !rebuild && lyricsState.syncedActiveIdx === activeIdx;
+  lyricsState.renderKey = structuralKey;
+  lyricsState.syncedActiveIdx = activeIdx;
+  if (sameActive) return;
+  const focusRatio = 0.42;
+
+  containers.forEach((box) => {
+    if (rebuild || !box.querySelector('.lyrics-track')) {
+      box.classList.add('is-synced');
+      box.innerHTML = '';
+      const track = document.createElement('div');
+      track.className = 'lyrics-track';
+      lines.forEach((item) => track.appendChild(lyricLineNode(item)));
+      box.appendChild(track);
+    }
+    const track = box.querySelector('.lyrics-track');
+    if (!track) return;
+    const nodes = Array.from(track.children);
+    nodes.forEach((node, index) => node.classList.toggle('active', index === activeIdx));
+
+    const viewportHeight = box.clientHeight || 0;
+    if (viewportHeight > 0) {
+      track.style.paddingBottom = Math.round(viewportHeight * (1 - focusRatio)) + 'px';
+    }
+    const metrics = nodes.map((node) => ({ top: node.offsetTop, height: node.offsetHeight }));
+    const shift = computeLyricsShift(metrics, viewportHeight, activeIdx);
+    track.style.transform = `translate3d(0, ${shift}px, 0)`;
+  });
 }
 
 function renderLyrics(currentTime = audio.currentTime || 0, force = false) {
@@ -871,7 +933,10 @@ function renderLyrics(currentTime = audio.currentTime || 0, force = false) {
     queueLyricsPush();
     if (force || lyricsState.renderKey !== 'empty') {
       lyricsState.renderKey = 'empty';
-      containers.forEach((box) => { box.innerHTML = ''; });
+      containers.forEach((box) => {
+        box.classList.remove('is-synced');
+        box.innerHTML = '';
+      });
     }
     return;
   }
@@ -890,6 +955,11 @@ function renderLyrics(currentTime = audio.currentTime || 0, force = false) {
   lyricsState.lastActiveIdx = activeIdx;
   queueLyricsPush();
 
+  if (lyricsState.synced) {
+    renderSyncedLyrics(containers, lines, activeIdx, force);
+    return;
+  }
+
   const maxVisible = 5;
   let start = 0;
   if (lines.length > maxVisible) {
@@ -901,21 +971,11 @@ function renderLyrics(currentTime = audio.currentTime || 0, force = false) {
   lyricsState.renderKey = key;
 
   containers.forEach((box) => {
+    box.classList.remove('is-synced');
     box.innerHTML = '';
     for (let i = start; i < end; i++) {
-      const item = lines[i];
-      const div = document.createElement('div');
-      div.className = 'lyric-line'
-        + (i === activeIdx ? ' active' : '')
-        + (item.muted ? ' muted-note' : '')
-        + (item.time !== null ? ' clickable' : '');
-      div.textContent = item.text;
-      if (item.time !== null) {
-        div.title = fmt(item.time);
-        div.onclick = () => seekTo(item.time);
-      } else {
-        div.title = item.text;
-      }
+      const div = lyricLineNode(lines[i]);
+      if (i === activeIdx) div.classList.add('active');
       box.appendChild(div);
     }
   });
@@ -992,8 +1052,6 @@ function renderNowPlaying() {
   if (!t) {
     if ($('#npTitle')) { $('#npTitle').textContent = '还没有在播放'; $('#npTitle').title = '还没有在播放'; }
     if ($('#npArtist')) { $('#npArtist').textContent = '从资料库挑一首，或去在线音乐找找'; $('#npArtist').title = '从资料库挑一首，或去在线音乐找找'; }
-    $('#npSourceBadge').textContent = 'Lumi Audio';
-    $('#npAlbumBadge').classList.add('hidden');
     $('#dockTitle').textContent = '还没有在播放';
     $('#dockArtist').textContent = '挑一首开始播放';
     $('#immTitle').textContent = '还没有在播放';
@@ -1023,14 +1081,6 @@ function renderNowPlaying() {
   const sub = trackSubtitle(t) || '未知专辑';
   if ($('#npTitle')) { $('#npTitle').textContent = t.title; $('#npTitle').title = t.title; }
   if ($('#npArtist')) { $('#npArtist').textContent = sub; $('#npArtist').title = sub; }
-  $('#npSourceBadge').textContent = formatAudioQuality(t);
-  if (t.album) {
-    $('#npAlbumBadge').textContent = t.album;
-    $('#npAlbumBadge').title = t.album;
-    $('#npAlbumBadge').classList.remove('hidden');
-  } else {
-    $('#npAlbumBadge').classList.add('hidden');
-  }
 
   $('#dockTitle').textContent = t.title;
   $('#dockTitle').title = t.title;
@@ -1038,7 +1088,7 @@ function renderNowPlaying() {
   $('#dockArtist').title = sub;
   $('#immTitle').textContent = t.title;
   $('#immArtist').textContent = sub;
-  $('#immBadge').textContent = $('#npSourceBadge').textContent;
+  $('#immBadge').textContent = formatAudioQuality(t);
 
   const displayCover = getNowPlayingCover(t);
   const trackSkinIdx = getTrackSkinIndex(t);
@@ -1421,16 +1471,105 @@ function renderLibrary() {
   else paintVirtualLibrary(true);
 }
 
+// --------------------------------------------------------------- Phase 9 · 经常听的歌曲
+// 数据源是主进程 pet-memory.json 的 topTracks（{name, artist, count}），
+// 这里只负责「歌名 / 歌手 → 本地曲库」匹配，纯逻辑在 player-ui-logic.js 里可测。
+let frequentTopTracks = [];
+
+function getFrequentTracks() {
+  if (!playerUi || typeof playerUi.matchFrequentTracks !== 'function') return [];
+  return playerUi.matchFrequentTracks({
+    topTracks: frequentTopTracks,
+    library: state.library,
+    liked: state.liked,
+  });
+}
+
+function syncFrequentTopTracks(topTracks) {
+  frequentTopTracks = Array.isArray(topTracks) ? topTracks.slice() : [];
+  if (state.tab === 'liked') renderLiked();
+}
+
+function makeFrequentRow(entry) {
+  const t = entry.track;
+  const row = document.createElement('div');
+  row.className = 'row frequent-row' + (state.current && state.current.id === t.id ? ' active' : '');
+  row.dataset.id = t.id;
+
+  const art = document.createElement('div');
+  art.className = 'row-art has-img';
+  const img = document.createElement('img');
+  img.loading = 'lazy';
+  img.src = getTrackListCover(t);
+  img.alt = '';
+  img.onerror = () => { img.src = getBaseSkinCover(getTrackSkinIndex(t)); };
+  art.appendChild(img);
+
+  const text = document.createElement('div');
+  text.className = 'row-text';
+  const title = document.createElement('div');
+  title.className = 'row-title';
+  title.textContent = t.title;
+  title.title = t.title;
+  const sub = document.createElement('div');
+  sub.className = 'row-sub';
+  const subtitle = t.artist || trackSubtitle(t) || '';
+  sub.textContent = subtitle;
+  sub.title = subtitle;
+  text.append(title, sub);
+
+  const count = document.createElement('span');
+  count.className = 'frequent-count';
+  count.textContent = `${entry.count} 次`;
+  count.title = `已听 ${entry.count} 次`;
+
+  const tools = document.createElement('div');
+  tools.className = 'row-tools';
+  const likeBtn = document.createElement('button');
+  likeBtn.className = 'mini-btn' + (state.liked[t.id] ? ' liked' : '');
+  likeBtn.title = state.liked[t.id] ? '取消喜欢' : '加入我喜欢';
+  likeBtn.setAttribute('aria-label', likeBtn.title);
+  likeBtn.innerHTML = '<svg><use href="#i-heart"/></svg>';
+  likeBtn.onclick = (e) => { e.stopPropagation(); toggleTrackLike(t); };
+  tools.appendChild(likeBtn);
+
+  row.append(art, text, count, tools);
+  row.onclick = () => playTrack(t, state.library.slice());
+  return row;
+}
+
+function renderFrequentTracks(entries, onlyFrequent) {
+  const box = $('#likedFrequent');
+  const list = $('#likedFrequentList');
+  if (!box || !list) return;
+  const has = entries.length > 0;
+  box.hidden = !has;
+  list.innerHTML = '';
+  if (!has) return;
+  const hint = $('#likedFrequentHint');
+  if (hint) {
+    hint.textContent = onlyFrequent
+      ? '还没有红心收藏 · 点右侧红心即可永久收藏'
+      : '按最近播放次数排序 · 点右侧红心即可永久收藏';
+  }
+  const frag = document.createDocumentFragment();
+  entries.forEach((entry) => frag.appendChild(makeFrequentRow(entry)));
+  list.appendChild(frag);
+}
+
 function renderLiked() {
   const items = getLikedTracks();
+  const frequent = getFrequentTracks();
   $('#likedCount').textContent = `${items.length} 首歌曲`;
-  $('#likedEmpty').classList.toggle('show', items.length === 0);
+  // 红心为空但有常听记录时，用「经常听的歌曲」替代空空如也的占位图。
+  $('#likedEmpty').classList.toggle('show', items.length === 0 && frequent.length === 0);
   updateNavBadges();
   const list = $('#likedList');
   list.innerHTML = '';
   const frag = document.createDocumentFragment();
   items.forEach((t) => frag.appendChild(makeRow(t, 'liked')));
   list.appendChild(frag);
+  renderFrequentTracks(frequent, items.length === 0);
 }
 
 function makeQueueRow(t, idx) {
@@ -1895,18 +2034,28 @@ const volFill = $('#volFill');
 const volKnob = $('#volKnob');
 const volBtn = $('#volBtn');
 const volVal = $('#volVal');
+const volPopover = $('#volPopover');
+const volPopMute = $('#volPopMute');
 const volumeControl = $('#volumeControl');
 
 function paintVolume() {
   const percentage = state.muted ? 0 : Math.round(state.volume * 100);
+  const icon = state.muted ? 'i-volume-off' : 'i-volume';
   volFill.style.width = percentage + '%';
   volKnob.style.left = percentage + '%';
   audio.volume = state.volume;
   audio.muted = state.muted;
-  volBtn.innerHTML = `<svg class="vol-ico"><use href="#${state.muted ? 'i-volume-off' : 'i-volume'}"/></svg>`;
+  // 窄屏紧凑按钮：静音态图标切换 + 音量微显（数字由 .vol-btn-val 承载）。
+  volBtn.innerHTML = `<svg class="vol-ico"><use href="#${icon}"/></svg><span class="vol-btn-val" aria-hidden="true">${percentage}</span>`;
   volBtn.title = state.muted ? '取消静音' : '静音';
   volBtn.setAttribute('aria-label', state.muted ? '取消静音' : '静音');
   volBtn.setAttribute('aria-pressed', String(state.muted));
+  if (volPopMute) {
+    volPopMute.innerHTML = `<svg class="vol-ico"><use href="#${icon}"/></svg>`;
+    volPopMute.title = state.muted ? '取消静音' : '静音';
+    volPopMute.setAttribute('aria-label', state.muted ? '取消静音' : '静音');
+    volPopMute.setAttribute('aria-pressed', String(state.muted));
+  }
   volumeControl.classList.toggle('muted', state.muted);
   volVal.textContent = `${percentage}%`;
   volTrack.setAttribute('aria-valuenow', String(percentage));
@@ -1932,7 +2081,57 @@ function toggleMute() {
   paintVolume();
   persistSoon();
 }
-volBtn.addEventListener('click', toggleMute);
+function setVolumePopoverOpen(open) {
+  if (!volumeControl) return;
+  const nextOpen = !!open && !isWideLayout();
+  volumeControl.classList.toggle('popover-open', nextOpen);
+  volBtn.setAttribute('aria-expanded', String(nextOpen));
+  if (volPopover) volPopover.setAttribute('aria-hidden', String(!nextOpen));
+}
+
+function isVolumePopoverOpen() {
+  return !!volumeControl && volumeControl.classList.contains('popover-open');
+}
+
+function nudgeVolume(delta) {
+  state.muted = false;
+  state.volume = Math.max(0, Math.min(1, state.volume + delta));
+  if (state.volume > 0) state.lastVolume = state.volume;
+  paintVolume();
+  persistSoon();
+}
+
+// 宽屏：图标就是静音键；窄屏：图标打开悬浮音量条，静音交给 popover 里的图标。
+volBtn.addEventListener('click', () => {
+  if (isWideLayout()) {
+    toggleMute();
+    return;
+  }
+  setVolumePopoverOpen(!isVolumePopoverOpen());
+});
+// 在音量按钮上滚轮直接调音，不滚动页面。
+volBtn.addEventListener('wheel', (e) => {
+  if (isWideLayout() || !e.deltaY) return;
+  e.preventDefault();
+  nudgeVolume(e.deltaY > 0 ? -0.05 : 0.05);
+}, { passive: false });
+if (volPopMute) {
+  volPopMute.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleMute();
+  });
+}
+// 点击空白处 / 按 ESC 自动收起窄屏悬浮音量条。
+document.addEventListener('pointerdown', (e) => {
+  if (!isVolumePopoverOpen()) return;
+  if (volumeControl.contains(e.target)) return;
+  setVolumePopoverOpen(false);
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !isVolumePopoverOpen()) return;
+  setVolumePopoverOpen(false);
+  e.stopPropagation();
+});
 audio.addEventListener('volumechange', () => {
   state.muted = audio.muted;
   state.volume = audio.volume;
@@ -2001,6 +2200,8 @@ function syncLayoutTier() {
     nav.setAttribute('aria-modal', 'true');
     nav.setAttribute('aria-hidden', String(!nav.classList.contains('open')));
   }
+  // 布局切回宽屏时收起窄屏音量弹层，避免残留的浮层状态。
+  if (wide) setVolumePopoverOpen(false);
   syncScrim();
 }
 
@@ -2012,6 +2213,11 @@ window.addEventListener('resize', () => {
     syncLayoutTier();
     if (!state.isMorphing && state.tab === 'library') scheduleLibraryPaint(true);
     if (!state.isMorphing && state.queueOpen) paintVirtualQueue(true);
+    // 宽窄切换会改变歌词取景框高度：只重新量几何，不重建 DOM。
+    if (lyricsState.synced) {
+      lyricsState.syncedActiveIdx = -1;
+      renderLyrics(audio.currentTime || 0, false);
+    }
   });
 });
 
@@ -2039,6 +2245,8 @@ function closeOverlays(except = null) {
   if (except !== 'cmd' && state.cmdOpen) {
     closeCmdPalette();
   }
+  // 任何浮层动作（开抽屉 / 切页 / 开队列）都顺手收起窄屏音量弹层。
+  setVolumePopoverOpen(false);
   syncScrim();
 }
 
@@ -2093,6 +2301,8 @@ function setImmersiveOpen(open) {
   if (nextOpen) {
     drawSpectrumFrame(!state.playing || audio.paused);
     if (state.playing && !audio.paused) startVisualizer();
+    // 沉浸层刚变可见，重新量一次几何让同步歌词立即滚到正确位置。
+    if (lyricsState.synced) renderLyrics(audio.currentTime || 0, true);
   }
 }
 
@@ -3687,6 +3897,8 @@ function switchTab(name) {
   if (name === 'now') {
     drawSpectrumFrame(!state.playing || audio.paused);
     if (state.playing && !audio.paused) startVisualizer();
+    // 页面切回可见时重新量一次歌词几何：隐藏态下 clientHeight 为 0，位移会算成 0。
+    if (lyricsState.synced) renderLyrics(audio.currentTime || 0, true);
   } else if (name === 'library') {
     renderLibrary();
     requestAnimationFrame(() => scheduleLibraryPaint(true));
@@ -4666,6 +4878,8 @@ function applyMemoryPayload(payload) {
   if (payload.data && typeof payload.data === 'object') memoryPanel.data = payload.data;
   if (payload.open && typeof payload.open === 'object') memoryPanel.open = payload.open;
   renderMemoryPanel();
+  // 常听 Top 列表同样来自这份快照：同步到「我喜欢的」里的「经常听的歌曲」分区。
+  if (memoryPanel.data) syncFrequentTopTracks(memoryPanel.data.topTracks);
 }
 
 async function refreshMemoryPanel() {

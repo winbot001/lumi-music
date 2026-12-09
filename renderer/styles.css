@@ -103,8 +103,12 @@ body.morph-to-wide .sidebar {
 }
 
 /* 2-Column macOS App Shell (Queue uses GPU transform slide, zero reflow) */
+/* 注意：这里绝对不能给 .app-shell 设 z-index（也不要持久化 opacity/transform/filter），
+   否则会新建层叠上下文，把窄屏 fixed 的 #navMenu(z=55) 囚禁在 #menuScrim(z=45) 之下，
+   抽屉里的导航按钮全部被遮罩吞掉。层级统一交给下面的子层：main-col(1) < menuScrim(45)
+   < queuePanel(52) < navMenu(55)。 */
 .app-shell {
-  position: relative; z-index: 2; width: 100%; height: 100vh;
+  position: relative; width: 100%; height: 100vh;
   display: grid; grid-template-columns: var(--nav-width) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr); overflow: hidden;
   transition: opacity 0.14s ease;
@@ -112,7 +116,7 @@ body.morph-to-wide .sidebar {
 
 /* Left Translucent Sidebar */
 .sidebar {
-  position: relative; background: var(--glass-sidebar); border-right: 1px solid var(--glass-border);
+  position: relative; z-index: 2; background: var(--glass-sidebar); border-right: 1px solid var(--glass-border);
   backdrop-filter: blur(18px) saturate(1.28); contain: layout style;
   display: flex; flex-direction: column; padding: 15px 12px 14px; min-width: 0; min-height: 0; height: 100%; overflow: hidden;
 }
@@ -178,7 +182,8 @@ body.morph-to-wide .sidebar {
 .pet-fusion-meta small { display: block; font-size: 11px; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
 
 /* Main Column & Unified Toolbar */
-.main-col { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
+/* z-index: 1 —— 只把主内容抬在环境背景之上，却始终低于遮罩(45)/队列(52)/抽屉(55)。 */
+.main-col { position: relative; z-index: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }
 .titlebar {
   height: 54px; padding: 0 18px; display: flex; align-items: center; gap: 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08); flex-shrink: 0; cursor: default;
@@ -349,18 +354,19 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 
 /* Right Stage Info + Spectrum */
 .stage-meta-panel { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 100%; min-width: 0; }
-.meta-badges { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; max-width: 100%; min-width: 0; overflow: hidden; }
 .meta-badge {
   font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 6px;
   background: rgba(255, 255, 255, 0.09);
   border: 1px solid rgba(255, 255, 255, 0.12); color: var(--text-secondary);
   max-width: min(210px, 60%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1;
 }
-#npSourceBadge { flex-shrink: 0; max-width: 150px; }
-.meta-badge.quiet { background: rgba(255, 255, 255, 0.09); color: var(--text-secondary); font-weight: 700; }
 
 /* Phase 7：播放器内一键开关桌面歌词 / 穿透锁定（和设置页、托盘共用主进程状态） */
-.stage-lyrics-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+/* 图 3：两个胶囊按钮整体居中，宽屏与窄屏都保持同一视觉重心。 */
+.stage-lyrics-actions {
+  display: flex; align-items: center; justify-content: center;
+  gap: 6px; flex-wrap: wrap; min-width: 0; width: 100%;
+}
 .lyrics-mini-btn {
   display: inline-flex; align-items: center; gap: 5px;
   height: 25px; padding: 0 9px; border-radius: 999px;
@@ -420,6 +426,32 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 }
 .lyric-line.muted-note { font-size: 13.5px; color: rgba(255, 255, 255, 0.28); }
 .imm-lyrics { min-height: 124px; }
+
+/* ---------------------------------------------------------------
+   Phase 9 · 真实同步歌词的柔和向上滚动（图 4）
+
+   .lyrics-box.is-synced 变成固定高度的"取景框"（上下渐隐 mask），
+   内部 .lyrics-track 是一整条歌词轨道，只靠 transform: translate3d()
+   （纯 compositor 属性）随 activeIdx 平滑上移，当前演唱行始终停在
+   42% 高度的视觉焦点位。无 LRC 时仍是静态歌名 + 歌手，不产生任何动画。
+--------------------------------------------------------------- */
+.lyrics-box.is-synced {
+  position: relative; display: block;
+  height: 148px; min-height: 148px; max-height: 148px;
+  padding: 0; overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 16%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 16%, #000 84%, transparent 100%);
+}
+.lyrics-track {
+  display: flex; flex-direction: column; gap: 8px;
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.42s cubic-bezier(0.22, 0.8, 0.36, 1);
+  will-change: transform;
+}
+.lyrics-box.is-synced .lyric-line { white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  .lyrics-track { transition: none; }
+}
 
 .spectrum-card {
   height: 58px; width: 100%; border-radius: 12px;
@@ -578,6 +610,30 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 .empty h3 { font-size: 15px; color: #fff; }
 .empty p { font-size: 12.5px; color: var(--text-tertiary); }
 
+/* ---------------------------------------------------------------
+   Phase 9 · 「我喜欢的」里的「经常听的歌曲」分区（图 5）
+
+   数据来自 pet-memory.json 的 topTracks，按歌名/歌手匹配本地曲库：
+   点击整行直接播放，右侧 ❤️ 一键收藏 / 取消收藏，行尾标注已听次数。
+   即使红心收藏为 0，只要常听有记录也优雅展示这一块，避免空空如也。
+--------------------------------------------------------------- */
+.liked-frequent { margin-top: 18px; display: flex; flex-direction: column; gap: 8px; }
+.liked-frequent[hidden] { display: none; }
+.liked-frequent-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 0 2px; }
+.liked-frequent-head h3 {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 14px; font-weight: 700; color: #fff;
+}
+.liked-frequent-head h3 svg { width: 14px; height: 14px; fill: none; stroke: var(--accent-text); stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.liked-frequent-hint { font-size: 11.5px; color: var(--text-tertiary); }
+.frequent-row .row-tools { opacity: 0.9; }
+.frequent-count {
+  flex-shrink: 0; font-size: 11px; font-weight: 600; color: var(--accent-text);
+  padding: 2px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-bright) 16%, rgba(255, 255, 255, 0.06));
+  font-variant-numeric: tabular-nums;
+}
+
 .skeleton { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); }
 .sk-art { width: 42px; height: 42px; border-radius: 7px; background: rgba(255, 255, 255, 0.09); animation: pulseSk 1.2s ease-in-out infinite; }
 .sk-lines { flex: 1; display: flex; flex-direction: column; gap: 8px; }
@@ -688,6 +744,12 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
 }
 .vol-val { display: none; }
 .dock-volume.muted .vol-btn { color: #ff8a8a; }
+
+/* 音量弹层：宽屏时只是内联容器（保持原有「图标 + 细滑条」布局），
+   窄屏时才升级成悬浮 popover（见文件末尾 @media (max-width: 759px)）。 */
+.vol-popover { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.vol-popover-mute { display: none; }
+.vol-btn-val { display: none; }
 
 /* Unified GPU-Composited Right Queue Drawer (60fps slide, zero main reflow) */
 .queue-panel {
@@ -1065,29 +1127,85 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
   .settings-inline-row { flex-direction: column; align-items: flex-start; }
   .focus-number-fields { justify-content: flex-start; }
 
-  .content { padding: 14px 16px 104px; overflow-x: hidden; }
-  .stage-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; justify-items: center; text-align: center; }
-  .now-stage-tools { position: static; justify-content: center; margin-bottom: 2px; }
-  .stage-meta-panel { gap: 12px; }
-  .cover-3d-wrap { width: 212px; height: 212px; }
-  .disc-wrap { width: 224px; height: 224px; }
-  .art-frame { width: 204px; height: 204px; }
-  .meta-badges, .stage-quick-actions { justify-content: center; }
+  .content { padding: 14px 16px 112px; overflow-x: hidden; }
+  /* 图 1：内容略高时只向下延伸，避免 justify-content:center 造成的顶底双向溢出。 */
+  .view-now { justify-content: flex-start; }
+  .stage-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; justify-items: center; text-align: center; }
+  .now-stage-tools { position: static; justify-content: center; margin-bottom: 10px; }
+  .stage-meta-panel { gap: 10px; }
+  /* 上内边距 + 行距都大于辐射条的溢出量（268 - 214 = 54 → 上下各 27px）。 */
+  .stage-visual { gap: 28px; padding-top: 14px; }
+  .cover-3d-wrap { width: 200px; height: 200px; }
+  .disc-wrap { width: 214px; height: 214px; }
+  .art-frame { width: 194px; height: 194px; }
+  /* 黑胶辐射条窄屏缩到 268px（.disc-wrap 214 + 左右各 27），
+     配合 .stage-visual 的上内边距与行距，绝不压到「沉浸舞台」按钮。 */
+  .vinyl-radial-canvas {
+    inset: auto; left: 50%; top: 50%;
+    width: 268px; height: 268px;
+    transform: translate(-50%, -50%);
+  }
+  .stage-lyrics-actions { justify-content: center; width: 100%; }
+  .stage-quick-actions { justify-content: center; }
   .meta-badge { max-width: 170px; }
   .title { font-size: 22px; }
   .artist { font-size: 14px; }
   .lyrics-box { min-height: 82px; gap: 6px; padding: 2px 0; }
+  .lyrics-box.is-synced { height: 132px; min-height: 132px; max-height: 132px; padding: 0; }
   .lyric-line.active { transform: none; }
   .immersive-body { grid-template-columns: minmax(0, 1fr); gap: 16px; justify-items: center; text-align: center; }
   .imm-info { width: 100%; max-width: 100%; }
   .imm-cover-wrap { width: 230px; height: 230px; }
   .imm-controls { justify-content: center; }
 
-  .player-dock { left: 10px; right: 10px; bottom: 10px; height: 82px; padding: 8px 12px; }
-  .dock-inner { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
-  .dock-volume { display: none; }
+  .player-dock { left: 10px; right: 10px; bottom: 10px; height: 82px; padding: 8px 12px; overflow: visible; }
+  .dock-inner { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; }
   .dock-center { align-items: flex-end; }
+
+  /* 图 1：窄屏不再隐藏音量，改成紧凑按钮 + 悬浮滑条 popover。 */
+  .dock-volume { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 0; }
+  .dock-volume .track { flex: 1 1 auto; }
+  .dock-volume .vol-btn {
+    width: 34px; height: 36px; padding: 0 4px; border-radius: 10px; gap: 1px;
+    flex-direction: column;
+    background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .vol-btn-val {
+    display: inline; font-size: 9px; line-height: 1; font-weight: 700; color: inherit;
+    font-variant-numeric: tabular-nums; text-align: center;
+  }
+  .vol-popover {
+    position: absolute; right: 0; bottom: calc(100% + 12px);
+    flex: none; width: auto; min-width: 124px;
+    flex-direction: column; align-items: stretch; gap: 8px;
+    padding: 10px 12px; border-radius: 14px;
+    background: rgba(20, 22, 28, 0.94); border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(18px) saturate(1.3);
+    transform-origin: bottom right;
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transform: translateY(6px) scale(0.98);
+    transition: opacity 0.16s ease, transform 0.18s var(--ease-spring), visibility 0s linear 0.18s;
+    z-index: 20;
+  }
+  .dock-volume.popover-open .vol-popover {
+    opacity: 1; visibility: visible; pointer-events: auto;
+    transform: translateY(0) scale(1);
+    transition: opacity 0.16s ease, transform 0.18s var(--ease-spring), visibility 0s;
+  }
+  .dock-volume .vol-popover-mute {
+    display: inline-flex; align-self: flex-end;
+    width: 26px; height: 26px; padding: 0; border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12);
+  }
+  .dock-volume .vol-popover .track { width: 132px; min-width: 132px; max-width: 132px; flex: none; }
+  .vol-popover .vol-val {
+    display: block; text-align: center; font-size: 10.5px; color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
   .progress-block { position: absolute; left: 12px; right: 12px; bottom: 6px; width: auto; }
+
+  .liked-frequent-head { justify-content: center; text-align: center; }
 }
 
 /* --------------------------------------------------------------- Phase 6 · 记忆与隐私 */
