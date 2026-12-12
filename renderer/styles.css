@@ -213,6 +213,7 @@ body.morph-to-wide .sidebar {
 }
 .search-capsule svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 .search-capsule-text { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-capsule-short { display: none; white-space: nowrap; }
 .kbd-pill { flex: 0 0 auto; font-size: 10px; padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.1); color: var(--text-secondary); }
 .search-capsule:hover { background: rgba(255, 255, 255, 0.13); border-color: rgba(255, 255, 255, 0.2); color: #fff; }
 .title-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
@@ -359,7 +360,9 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
   grid-template-rows: auto auto;
   column-gap: 10px;
   align-items: center;
-  width: 100%; max-width: 100%; min-width: 0;
+  /* 用 fit-content 收窄信息块：来源角标紧贴歌名 / 歌手的实际文本右端，
+     而不是被 1fr 推到整列最右侧。max-width 兜底长标题省略。 */
+  width: fit-content; max-width: 100%; min-width: 0;
   margin: 0;
 }
 .stage-track-title {
@@ -484,6 +487,9 @@ body[data-tab="library"] .player-dock, body[data-tab="settings"] .player-dock { 
   will-change: transform;
 }
 .lyrics-box.is-synced .lyric-line { white-space: nowrap; }
+/* 窄屏取景框较矮时，行盒可能横跨上下边缘被 overflow 硬切；由 app.js 标记
+   整行隐藏，保证看到的每一行都是完整的，不再出现半个字。 */
+.lyric-line.is-offscreen { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .lyrics-track { transition: none; }
 }
@@ -906,7 +912,10 @@ body.immersive-open .sidebar-head { -webkit-app-region: no-drag; }
 .setting-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 .setting-row b { display: block; font-size: 12.5px; color: #fff; }
 .setting-row small { display: block; font-size: 11px; color: var(--text-tertiary); margin-top: 1px; }
-.setting-value { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--accent-text); }
+/* 中间说明文字必须能被压缩，右侧操作文案才能保持单行；否则窄屏下
+   「选择目录」会被挤成两行、「整理」被压成竖排。 */
+.setting-row > span:nth-child(2) { min-width: 0; }
+.setting-value { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--accent-text); flex-shrink: 0; white-space: nowrap; }
 .switch {
   margin-left: auto; width: 34px; height: 19px; border-radius: 999px; background: rgba(255, 255, 255, 0.18);
   position: relative; transition: background 0.18s ease; flex-shrink: 0;
@@ -1154,7 +1163,9 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
   .titlebar-compact-left { display: flex; }
   .title-actions { gap: 2px; }
   .search-capsule-text { display: none; }
+  .search-capsule-short { display: inline; flex: 1; text-align: left; }
   .search-capsule { flex: 0 0 auto; padding: 0 10px; }
+  .kbd-pill { display: none; }
   .toolbar-pill span { display: none; }
   .toolbar-pill { padding: 0 8px; }
 
@@ -1163,7 +1174,7 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
   .settings-inline-row { flex-direction: column; align-items: flex-start; }
   .focus-number-fields { justify-content: flex-start; }
 
-  .content { padding: 14px 16px 112px; overflow-x: hidden; }
+  .content { padding: 14px 16px 140px; overflow-x: hidden; }
   /* 图 1：内容略高时只向下延伸，避免 justify-content:center 造成的顶底双向溢出。
      内容不足一屏时由 min-height 撑满，交给 .stage-grid 把多余高度给黑胶区，
      频谱卡因此紧贴 .content 的底部留白（.player-dock 上沿），不再悬空。 */
@@ -1175,18 +1186,18 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(auto, 1fr) auto;
     align-content: stretch;
-    gap: 12px; justify-items: center; text-align: center;
+    gap: 8px; justify-items: center; text-align: center;
   }
   /* 单列里 space-between 会把歌词与频谱拉开到极端高度差，窄屏改回顶部起排；
      频谱卡仍靠第二行 auto + margin-top:auto 贴在列底。 */
   .stage-meta-panel {
     justify-content: flex-start; height: auto;
-    gap: 10px; margin-bottom: 0; padding-bottom: 0;
+    gap: 8px; margin-bottom: 0; padding-bottom: 0;
   }
   /* 窄屏常驻歌名：单列居中、字号略降，仍在歌词上方；来源角标缩到信息块
      右下角，不挤占标题行，也不把歌名往下推。 */
-  .stage-meta-top { gap: 8px; }
-  .stage-track-meta { grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
+  .stage-meta-top { gap: 6px; }
+  .stage-track-meta { width: 100%; grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
   .stage-track-title { grid-area: 1 / 1; width: 100%; font-size: 20px; text-align: center; }
   .stage-track-artist { grid-area: 2 / 1; width: 100%; text-align: center; }
   .stage-track-meta .lyrics-source-badge { grid-area: 3 / 1; justify-self: end; margin: 4px 0 0; }
@@ -1209,6 +1220,9 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
   .artist { font-size: 14px; }
   .lyrics-box { min-height: 0; gap: 6px; padding: 2px 0; }
   .lyrics-box.is-synced { height: 132px; min-height: 132px; max-height: 132px; padding: 0; }
+  /* 正在播放页比沉浸舞台多出常驻歌名 / 角标，440×700 下整段会压到播放条；
+     把取景框收紧到 100px，频谱卡才能完整停在播放条上方。 */
+  .view-now .lyrics-box.is-synced { height: 100px; min-height: 100px; max-height: 100px; }
   .lyric-line.active { transform: none; }
   .immersive-body { grid-template-columns: minmax(0, 1fr); gap: 16px; justify-items: center; text-align: center; }
   .imm-info { width: 100%; max-width: 100%; }

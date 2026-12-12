@@ -101,10 +101,10 @@ test('窄屏正在播放: 改为从顶部排布，黑胶辐射画布缩到 268px
   assert.match(canvasBody, /height:\s*268px;/);
 });
 
-test('窄屏正在播放: 底部为播放栏留出 112px 且收紧竖向间距', () => {
-  assert.match(NARROW_CSS, /\.content\s*\{[^}]*padding:\s*14px 16px 112px;/s);
-  assert.match(NARROW_CSS, /\.stage-grid\s*\{[^}]*gap:\s*12px;/s);
-  assert.match(NARROW_CSS, /\.stage-meta-panel\s*\{[^}]*gap:\s*10px;/s);
+test('窄屏正在播放: 底部为播放栏留出 140px 且收紧竖向间距', () => {
+  assert.match(NARROW_CSS, /\.content\s*\{[^}]*padding:\s*14px 16px 140px;/s);
+  assert.match(NARROW_CSS, /\.stage-grid\s*\{[^}]*gap:\s*8px;/s);
+  assert.match(NARROW_CSS, /\.stage-meta-panel\s*\{[^}]*gap:\s*8px;/s);
 });
 
 test('窄屏音量: 不再 display:none，而是紧凑按钮 + 悬浮滑条', () => {

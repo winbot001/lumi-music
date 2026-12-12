@@ -991,6 +991,16 @@ function renderSyncedLyrics(containers, lines, activeIdx, force) {
     const metrics = nodes.map((node) => ({ top: node.offsetTop, height: node.offsetHeight }));
     const shift = computeLyricsShift(metrics, viewportHeight, activeIdx);
     track.style.transform = `translate3d(0, ${shift}px, 0)`;
+
+    // 窄屏取景框更矮，行盒可能横跨上下边缘被 overflow 硬切出半行。
+    // 把跨出取景框的行整行隐藏，只展示完整行；宽屏仍保留原来的柔和渐隐。
+    const narrowBox = window.matchMedia('(max-width: 759px)').matches;
+    nodes.forEach((node, index) => {
+      const top = metrics[index].top + shift;
+      const clipped = narrowBox
+        && (top < -0.5 || top + metrics[index].height > viewportHeight + 0.5);
+      node.classList.toggle('is-offscreen', clipped);
+    });
   });
 }
 
@@ -1289,7 +1299,9 @@ const VLIST_ROW_GAP = 6;
 const VLIST_STRIDE = VLIST_ROW_HEIGHT + VLIST_ROW_GAP;
 const VLIST_OVERSCAN = 6;
 
-const GRID_MIN_CARD = 146;
+// 1440 宽下 .page-inner 上限 920：floor((920 + 14) / (128 + 14)) = 6 列，
+// 6 首歌刚好排满一行，不再剩一首孤行；440 宽时仍是 2 列。
+const GRID_MIN_CARD = 128;
 const GRID_GAP = 14;
 const GRID_OVERSCAN_ROWS = 2;
 
