@@ -302,3 +302,46 @@ test('frequent tracks: 空数据 / 缺字段都安全返回空数组', () => {
   assert.deepEqual(ui.matchFrequentTracks({ topTracks: [null, 3, 'x'], library: LIBRARY }), []);
   assert.deepEqual(ui.matchFrequentTracks({ topTracks: [{ name: '夜航星', count: 2 }], library: [null, {}] }), []);
 });
+
+test('旧曲库兼容缺标题与重复项，保留路径和其他元数据', () => {
+  const local = { id: 'a', path: 'C:\\Fixtures\\sample.ext', album: 12, duration: 60 };
+  const result = ui.validTracks([null, {}, local, { ...local, title: '重复' }]);
+  assert.deepEqual(result, [{ ...local, title: 'sample.ext', album: '12', artist: '' }]);
+  assert.equal(local.title, undefined);
+});
+
+test('导入返回后再次核对路径和 id，过滤跨批及本批重复', () => {
+  const existing = [{ id: 'a', path: 'D:\\Demo\\One.ext' }];
+  const fresh = { id: 'b', path: 'D:/Demo/Two.ext' };
+  const result = ui.newLocalTracks(existing, [
+    { id: 'x', path: 'd:/demo/./temp/../ONE.ext' },
+    { id: 'a', path: 'D:/Demo/Other.ext' },
+    fresh,
+    { id: 'y', path: 'd:\\demo\\two.ext' },
+  ]);
+  assert.deepEqual(result, [fresh]);
+});
+
+test('恢复队列兼容缺失字段、显式空、混排与旧 id，清理失效项', () => {
+  const a = { id: 'a', path: 'D:/Demo/a', stream: 'mock:a' };
+  const b = { id: 'b', path: 'D:/Demo/b', stream: 'mock:b' };
+  const web = { id: 'web', kind: 'online', title: '样例', stream: 'mock:web' };
+  const library = [a, { id: 'bad', stream: '' }, b];
+  assert.deepEqual(ui.restoreQueue(library), [a, b]);
+  assert.deepEqual(ui.restoreQueue(library, []), []);
+  const queue = ui.restoreQueue(library, [
+    { id: 'old', path: 'd:\\DEMO\\B', stream: 'stale' },
+    null, web, 'a', 'b', { id: 'bad' }, { id: 'removed', stream: 'mock:gone' },
+    { id: 'lost', kind: 'online' },
+  ]);
+  assert.deepEqual(queue.map((track) => track.id), ['b', 'web', 'a']);
+  assert.equal(queue[0], b);
+});
+
+test('排在当前之后会移动已有项，无当前时插到队首', () => {
+  const [a, b, c, d] = LIBRARY;
+  assert.deepEqual(ui.queueNext([a, b, c], b, a), [b, a, c]);
+  assert.deepEqual(ui.queueNext([a, b, c], b, d), [a, b, d, c]);
+  assert.deepEqual(ui.queueNext([a, b], null, b), [b, a]);
+  assert.deepEqual(ui.queueNext([a, b], b, b), [a, b]);
+});

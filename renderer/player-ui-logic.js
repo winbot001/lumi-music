@@ -43,6 +43,83 @@
       .toLowerCase();
   }
 
+  // 旧曲库有缺少标题的记录，优先保留文件名。重复 id 会让队列定位到错误的行。
+  function validTracks(input) {
+    const ids = new Set();
+    const tracks = [];
+    for (const item of Array.isArray(input) ? input : []) {
+      if (!item?.id || ids.has(item.id)) continue;
+      ids.add(item.id);
+      const filename = typeof item.path === 'string' ? item.path.split(/[\\/]/).pop() : '';
+      tracks.push({
+        ...item,
+        title: String(item.title || filename || '未知曲目'),
+        artist: String(item.artist || ''),
+        album: String(item.album || ''),
+      });
+    }
+    return tracks;
+  }
+
+  // Windows 文件选择器和拖放入口可能使用不同大小写、分隔符或相对路径段。
+  function localPathKey(path) {
+    if (typeof path !== 'string' || !path) return '';
+    const parts = [];
+    for (const part of path.toLowerCase().split(/[\\/]/)) {
+      if (!part || part === '.') continue;
+      if (part === '..' && parts.length > 1) parts.pop();
+      else parts.push(part);
+    }
+    return parts.join('/');
+  }
+
+  function newLocalTracks(library, candidates) {
+    const ids = new Set(library.map((track) => track.id));
+    const paths = new Set(library.map((track) => localPathKey(track.path)));
+    return candidates.filter((track) => {
+      const key = localPathKey(track.path);
+      if (!key || paths.has(key) || ids.has(track.id)) return false;
+      ids.add(track.id);
+      paths.add(key);
+      return true;
+    });
+  }
+
+  function hasSource(track) {
+    return !!track?.id && typeof track.stream === 'string' && !!track.stream.trim();
+  }
+
+  // 旧版未保存队列时沿用曲库顺序。显式保存的空队列代表用户已清空。
+  // 本地项引用当前曲库元数据，避免旧缓存中的标题、地址覆盖重新导入的版本。
+  function restoreQueue(library, savedQueue) {
+    const byId = new Map(library.map((track) => [track.id, track]));
+    const byPath = new Map();
+    for (const track of library) {
+      if (track.path) byPath.set(localPathKey(track.path), track);
+    }
+    const source = Array.isArray(savedQueue) ? savedQueue : library;
+    const seen = new Set();
+    const queue = [];
+    for (const entry of source) {
+      const id = typeof entry === 'string' ? entry : entry?.id;
+      const track = entry?.kind === 'online'
+        ? validTracks([entry])[0]
+        : byId.get(id) || byPath.get(localPathKey(entry?.path));
+      if (!hasSource(track) || seen.has(track.id)) continue;
+      seen.add(track.id);
+      queue.push(track);
+    }
+    return queue;
+  }
+
+  function queueNext(queue, current, track) {
+    if (track.id === current?.id) return queue;
+    const reordered = queue.filter((item) => item.id !== track.id);
+    const index = current ? reordered.findIndex((item) => item.id === current.id) : -1;
+    reordered.splice(index + 1, 0, track);
+    return reordered;
+  }
+
   function fallbackIdleLines() {
     return [
       { time: null, text: '选择一首歌曲开始聆听', muted: false },
@@ -179,6 +256,12 @@
     FREQUENT_TRACK_LIMIT,
     clamp,
     normalizeLabel,
+    validTracks,
+    hasSource,
+    localPathKey,
+    newLocalTracks,
+    restoreQueue,
+    queueNext,
     buildFallbackLyrics,
     computeLyricsShift,
     matchFrequentTracks,

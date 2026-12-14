@@ -203,7 +203,7 @@
                     </div>
                   </div>
 
-                  <div id="visualModeSeg" class="seg-pill" role="tablist" aria-label="主舞台视觉模式">
+                  <div id="visualModeSeg" class="seg-pill" role="group" aria-label="主舞台视觉模式">
                     <button class="active" data-vmode="cover" type="button">3D 封面</button>
                     <button data-vmode="vinyl" type="button">黑胶唱盘</button>
                   </div>
@@ -218,6 +218,10 @@
                       <div id="lyricsSourceBadge" class="lyrics-source-badge" hidden></div>
                     </div>
                     <div id="lyricsBox" class="lyrics-box" aria-live="polite"></div>
+                    <div id="idleActions" class="stage-quick-actions">
+                      <button class="page-add accent-primary" data-go="library" type="button"><svg><use href="#i-library" /></svg>打开资料库</button>
+                      <button class="pill-action" data-go="online" type="button">在线找歌</button>
+                    </div>
                   </div>
                   <div class="spectrum-card" aria-hidden="true">
                     <canvas id="specCanvas" class="spectrum-canvas" width="520" height="60"></canvas>
@@ -228,9 +232,9 @@
             <section class="view view-page" data-view="library">
               <div class="page-inner">
                 <div class="page-head">
-                  <h2>资料库</h2>
+                  <div class="page-title-row"><h2>资料库</h2><span id="libResultCount" class="count-chip" role="status"></span></div>
                   <div class="page-head-actions">
-                    <div id="libViewSeg" class="seg-pill" role="tablist" aria-label="资料库视图">
+                    <div id="libViewSeg" class="seg-pill" role="group" aria-label="资料库视图">
                       <button class="active" data-lib-layout="grid" type="button" title="专辑封面墙" aria-label="封面墙"><svg><use href="#i-grid" /></svg></button>
                       <button data-lib-layout="list" type="button" title="高密度曲目表" aria-label="曲目表"><svg><use href="#i-list" /></svg></button>
                     </div>
@@ -241,13 +245,25 @@
                   </div>
                 </div>
 
+                <div class="library-tools">
+                  <label class="field">
+                    <svg><use href="#i-search" /></svg>
+                    <input id="libSearch" type="search" aria-label="筛选资料库" placeholder="歌曲、歌手或专辑" autocomplete="off" />
+                  </label>
+                  <button id="addFiles" class="pill-action" type="button"><svg><use href="#i-add" /></svg>文件</button>
+                  <button id="addFolder" class="pill-action" type="button"><svg><use href="#i-folder" /></svg>文件夹</button>
+                </div>
+                <div id="libNoMatch" class="empty">
+                  <h3>没有匹配的歌曲</h3>
+                  <button id="clearFilter" class="pill-action" type="button">清除筛选</button>
+                </div>
                 <div id="libList" class="list virtual-list"></div>
                 <div id="libGrid" class="album-grid virtual-grid hidden"></div>
 
                 <div id="libEmpty" class="empty">
                   <div class="empty-art"><svg><use href="#i-folder" /></svg></div>
                   <h3>资料库还是空的</h3>
-                  <p>把音频文件或文件夹拖进窗口，或点击上方按钮导入。</p>
+                  <p>拖入音频文件或文件夹，或用上方按钮导入。</p>
                 </div>
               </div>
             </section>
@@ -261,13 +277,13 @@
                   </div>
                   <div class="page-head-actions">
                     <span id="likedCount" class="toolbar-count">0 首歌曲</span>
-                    <button class="page-add" id="btnPlayLiked" type="button">
+                    <button class="page-add accent-primary" id="btnPlayLiked" type="button">
                       <svg><use href="#i-play" /></svg>
                       <span>播放全部</span>
                     </button>
                   </div>
                 </div>
-                <div id="likedList" class="list"></div>
+                <div id="likedList" class="list virtual-list"></div>
                 <div id="likedEmpty" class="empty">
                   <div class="empty-art"><svg><use href="#i-heart" /></svg></div>
                   <h3>还没有喜欢的歌曲</h3>
@@ -297,23 +313,34 @@
                     <button data-src="audius" type="button">Audius</button>
                   </div>
                 </div>
-                <label class="field">
-                  <svg><use href="#i-search" /></svg>
-                  <input id="onlineSearch" type="search" placeholder="搜索歌曲或歌手，按回车开始搜索" autocomplete="off" />
-                </label>
-                <div id="onlineHint" class="online-hint">选择音源，输入关键词按回车搜索</div>
+                <div class="library-tools">
+                  <label class="field">
+                    <svg><use href="#i-search" /></svg>
+                    <input id="onlineSearch" type="search" aria-label="搜索在线音乐" placeholder="歌曲或歌手" autocomplete="off" />
+                  </label>
+                  <button id="onlineSubmit" class="page-add accent-primary" type="button">搜索</button>
+                </div>
+                <div id="onlineHint" class="online-hint" role="status">选择音源，输入关键词按回车搜索</div>
                 <div id="onlineList" class="list"></div>
               </div>
             </section>
 
             <section class="view view-page" data-view="settings">
               <div class="page-inner settings-page">
-                <div class="page-head">
-                  <h2>设置</h2>
-                  <button id="btnSettingsBack" class="pill-action" type="button">完成</button>
+                <div class="settings-header">
+                  <div class="page-head">
+                    <h2>设置</h2>
+                    <button id="btnSettingsBack" class="pill-action" type="button">完成</button>
+                  </div>
+                  <div class="settings-nav" role="group" aria-label="设置分类">
+                    <button type="button" data-category="player" aria-pressed="true">播放器</button>
+                    <button type="button" data-category="system" aria-pressed="false">窗口与专注</button>
+                    <button type="button" data-category="pet" aria-pressed="false">桌宠</button>
+                    <button type="button" data-category="ai" aria-pressed="false">AI 与搜索</button>
+                  </div>
                 </div>
 
-                <div class="settings-group">
+                <div class="settings-group" data-section="player">
                   <div class="settings-group-head">
                     <div>
                       <h3>外观与配色皮肤</h3>
@@ -327,14 +354,14 @@
                       <b>主舞台默认视觉</b>
                       <small>切换正在播放页默认呈现 3D 封面或黑胶唱盘</small>
                     </div>
-                    <div id="settingsVisualSeg" class="seg-pill" role="tablist" aria-label="默认视觉模式">
+                    <div id="settingsVisualSeg" class="seg-pill" role="group" aria-label="默认视觉模式">
                       <button class="active" data-vmode="cover" type="button">3D 封面</button>
                       <button data-vmode="vinyl" type="button">黑胶唱盘</button>
                     </div>
                   </div>
                 </div>
 
-                <div class="settings-group">
+                <div class="settings-group" data-section="player">
                   <div class="settings-group-head">
                     <div>
                       <h3>曲库管理</h3>
@@ -362,11 +389,11 @@
                   <p id="tidyResultHint" class="settings-note">整理只清理失效条目与无人引用的封面缓存，硬盘上的音乐文件一个都不会动。</p>
                 </div>
 
-                <div class="settings-group">
+                <div class="settings-group" data-section="player">
                   <div class="settings-group-head">
                     <div>
-                      <h3>播放与窗口</h3>
-                      <p class="settings-group-sub">播控模式、歌曲定位与桌面宠物联动</p>
+                      <h3>播放与歌词</h3>
+                      <p class="settings-group-sub">播放顺序、歌曲位置与歌词来源</p>
                     </div>
                   </div>
                   <div class="settings-inline-row">
@@ -374,7 +401,7 @@
                       <b>播放模式</b>
                       <small id="settingsPlayModeDesc">当前：顺序播放</small>
                     </div>
-                    <div id="settingsPlayModeSeg" class="seg-pill" role="tablist" aria-label="播放模式">
+                    <div id="settingsPlayModeSeg" class="seg-pill" role="group" aria-label="播放模式">
                       <button class="active" data-pmode="sequence" type="button">顺序</button>
                       <button data-pmode="shuffle" type="button">随机</button>
                       <button data-pmode="one" type="button">单曲循环</button>
@@ -385,21 +412,6 @@
                       <span class="setting-icon"><svg><use href="#i-share" /></svg></span>
                       <span><b>定位当前歌曲 / 分享</b><small>在资源管理器中定位本地文件，或打开在线试听链接</small></span>
                       <span class="setting-value">打开</span>
-                    </button>
-                    <button class="setting-row" data-act="pin" type="button">
-                      <span class="setting-icon"><svg><use href="#i-pin" /></svg></span>
-                      <span><b>窗口置顶</b><small>让播放器窗口始终保持在其他应用窗口之上</small></span>
-                      <span id="settingsPinVal" class="setting-value">已关闭</span>
-                    </button>
-                    <button class="setting-row" data-act="compact" type="button">
-                      <span class="setting-icon"><svg><use href="#i-sidebar" /></svg></span>
-                      <span><b>宽屏 / 紧凑迷你窗</b><small>在宽屏桌面与窄幅迷你窗口之间切换</small></span>
-                      <span id="settingsCompactVal" class="setting-value">切换</span>
-                    </button>
-                    <button class="setting-row" data-act="mini" type="button">
-                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
-                      <span><b>桌面宠物 Lumi 模式</b><small>隐藏主窗，让桌面机器人随音乐节拍陪伴听歌</small></span>
-                      <span class="setting-value">进入</span>
                     </button>
                     <button class="setting-row" data-system-toggle="lyricsAutoFetch" type="button" aria-pressed="true">
                       <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
@@ -414,7 +426,23 @@
                   </div>
                 </div>
 
-                <div class="settings-group">
+                <div class="settings-group" data-section="system">
+                  <div class="settings-group-head"><h3>窗口</h3></div>
+                  <div class="settings-list">
+                    <button class="setting-row" data-act="pin" type="button">
+                      <span class="setting-icon"><svg><use href="#i-pin" /></svg></span>
+                      <span><b>窗口置顶</b><small>让播放器窗口始终保持在其他应用窗口之上</small></span>
+                      <span id="settingsPinVal" class="setting-value">已关闭</span>
+                    </button>
+                    <button class="setting-row" data-act="compact" type="button">
+                      <span class="setting-icon"><svg><use href="#i-sidebar" /></svg></span>
+                      <span><b>宽屏 / 紧凑迷你窗</b><small>在宽屏桌面与窄幅迷你窗口之间切换</small></span>
+                      <span id="settingsCompactVal" class="setting-value">切换</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="settings-group" data-section="system">
                   <div class="settings-group-head">
                     <div>
                       <h3>快捷键</h3>
@@ -431,7 +459,7 @@
                   </div>
                 </div>
 
-                <div id="settingsFocusGroup" class="settings-group settings-focus-group">
+                <div id="settingsFocusGroup" data-section="system" class="settings-group settings-focus-group">
                   <div class="settings-group-head">
                     <div>
                       <h3>专注与番茄钟</h3>
@@ -445,7 +473,7 @@
                       <b>专注时长</b>
                       <small id="focusDurationHint">25 分钟专注 · 5 分钟休息</small>
                     </div>
-                    <div id="focusPresetSeg" class="seg-pill" role="tablist" aria-label="专注时长预设">
+                    <div id="focusPresetSeg" class="seg-pill" role="group" aria-label="专注时长预设">
                       <button data-focus-minutes="15" type="button">15</button>
                       <button data-focus-minutes="25" type="button">25</button>
                       <button data-focus-minutes="45" type="button">45</button>
@@ -485,7 +513,7 @@
                   <p class="settings-note">专注时桌宠会切到安静姿态、面罩亮起专注环，并暂停主动搭话；最后 5 分钟只做轻提示，不弹窗打断你。托盘与侧栏都可以随时暂停或结束。</p>
                 </div>
 
-                <div id="settingsSystemGroup" class="settings-group settings-system-group">
+                <div id="settingsSystemGroup" data-section="system" class="settings-group settings-system-group">
                   <div class="settings-group-head">
                     <div>
                       <h3>桌面常驻与系统</h3>
@@ -538,18 +566,6 @@
                       <span class="switch" aria-hidden="true"></span>
                     </button>
                   </div>
-                  <div class="settings-list">
-                    <button class="setting-row" data-system-toggle="patrolEnabled" type="button" aria-pressed="true">
-                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
-                      <span><b>桌面漫步</b><small>允许桌宠闲暇时沿屏幕底部来回穿梭巡航，鼠标靠近与专注时自动停步</small></span>
-                      <span class="switch" aria-hidden="true"></span>
-                    </button>
-                    <button class="setting-row" data-system-toggle="sfxEnabled" type="button" aria-pressed="true">
-                      <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
-                      <span><b>机器人轻拟声音效</b><small>摸头、敲木鱼、专注完成时播放极轻提示音（免打扰与深夜自动静默）</small></span>
-                      <span class="switch" aria-hidden="true"></span>
-                    </button>
-                  </div>
                   <p id="autoLaunchHint" class="settings-note">开发模式：开关仅保存到 state.json，打包安装版将写入系统开机启动项。</p>
 
                   <div class="settings-list">
@@ -584,7 +600,46 @@
                   </div>
                 </div>
 
-                <div id="settingsMemoryGroup" class="settings-group settings-memory-group">
+                <div class="settings-group" data-section="pet">
+                  <div class="settings-group-head"><h3>桌面宠物与陪伴</h3></div>
+                  <div class="settings-list">
+                    <button class="setting-row" data-act="mini" type="button">
+                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
+                      <span><b>桌面宠物 Lumi 模式</b><small>隐藏主窗，让桌面机器人随音乐节拍陪伴听歌</small></span>
+                      <span class="setting-value">进入</span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="patrolEnabled" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
+                      <span><b>桌面漫步</b><small>允许桌宠闲暇时沿屏幕底部来回穿梭巡航，鼠标靠近与专注时自动停步</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="sfxEnabled" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
+                      <span><b>机器人轻拟声音效</b><small>摸头、敲木鱼、专注完成时播放极轻提示音（免打扰与深夜自动静默）</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="voiceEnabled" type="button" aria-pressed="false">
+                      <span class="setting-icon"><svg><use href="#i-volume" /></svg></span>
+                      <span><b>语音朗读桌宠台词</b><small>用系统自带语音念短句（优先中文、语速柔和）；免打扰 / 专注 / 深夜自动静默</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                    <button class="setting-row" data-system-toggle="fullscreenSuppress" type="button" aria-pressed="true">
+                      <span class="setting-icon"><svg><use href="#i-expand" /></svg></span>
+                      <span><b>全屏应用时自动隐藏桌宠</b><small>全屏游戏 / 会议 / 投屏时自动让路；锁屏与休眠时桌宠立刻深睡</small></span>
+                      <span class="switch" aria-hidden="true"></span>
+                    </button>
+                  </div>
+                  <div class="settings-inline-row">
+                    <div class="settings-inline-meta">
+                      <b>在场状态</b>
+                      <small id="presenceStatusHint">桌宠可见，没有抑制原因</small>
+                    </div>
+                    <button id="btnForceRestorePet" class="skin-auto-btn" type="button">恢复桌宠显示</button>
+                  </div>
+                  <p class="settings-note">也可以通过托盘菜单恢复桌宠显示。</p>
+                </div>
+
+                <div id="settingsMemoryGroup" data-section="pet" class="settings-group settings-memory-group">
                   <div class="settings-group-head">
                     <div>
                       <h3>记忆与隐私</h3>
@@ -650,11 +705,11 @@
                 </div>
 
                 <!-- Phase 7 · 桌面歌词独立窗与在场抑制 -->
-                <div id="settingsLyricsGroup" class="settings-group settings-lyrics-group">
+                <div id="settingsLyricsGroup" data-section="player" class="settings-group settings-lyrics-group">
                   <div class="settings-group-head">
                     <div>
-                      <h3>桌面歌词与在场</h3>
-                      <p class="settings-group-sub">独立透明歌词窗、点击穿透锁定与全屏 / 锁屏抑制，桌宠永远找得回来。</p>
+                      <h3>桌面歌词</h3>
+                      <p class="settings-group-sub">在其他窗口上方显示当前行与下一行。</p>
                     </div>
                     <span id="lyricsEnvChip" class="count-chip">已关闭</span>
                   </div>
@@ -670,25 +725,12 @@
                       <span><b>歌词窗点击穿透锁定</b><small>锁定时鼠标事件直接落到桌面上；解锁后可拖动定位并使用浮动工具条</small></span>
                       <span class="switch" aria-hidden="true"></span>
                     </button>
-                    <button class="setting-row" data-system-toggle="fullscreenSuppress" type="button" aria-pressed="true">
-                      <span class="setting-icon"><svg><use href="#i-expand" /></svg></span>
-                      <span><b>全屏应用时自动隐藏桌宠</b><small>全屏游戏 / 会议 / 投屏时自动让路；锁屏与休眠时桌宠立刻深睡</small></span>
-                      <span class="switch" aria-hidden="true"></span>
-                    </button>
                   </div>
 
-                  <div class="settings-inline-row">
-                    <div class="settings-inline-meta">
-                      <b>在场状态</b>
-                      <small id="presenceStatusHint">桌宠可见，没有抑制原因</small>
-                    </div>
-                    <button id="btnForceRestorePet" class="skin-auto-btn" type="button">恢复桌宠显示</button>
-                  </div>
-                  <p class="settings-note">检测器跑不动或 PowerShell 被策略禁用时会静默降级，只保留手动开关；托盘里的「恢复桌宠显示」永远是一键兜底。</p>
                 </div>
 
                 <!-- Phase 8 · 对话与联网搜索（DeepSeek 默认首选，断网 / 未填 Key 自动离线） -->
-                <div id="settingsCompanionGroup" class="settings-group settings-companion-group">
+                <div id="settingsCompanionGroup" data-section="ai" class="settings-group settings-companion-group">
                   <div class="settings-group-head">
                     <div>
                       <h3>对话与联网搜索</h3>
@@ -712,11 +754,6 @@
                   </div>
 
                   <div class="settings-list">
-                    <button class="setting-row" data-system-toggle="voiceEnabled" type="button" aria-pressed="false">
-                      <span class="setting-icon"><svg><use href="#i-volume" /></svg></span>
-                      <span><b>语音朗读桌宠台词</b><small>用系统自带语音念短句（优先中文、语速柔和）；免打扰 / 专注 / 深夜自动静默</small></span>
-                      <span class="switch" aria-hidden="true"></span>
-                    </button>
                     <button class="setting-row" data-system-toggle="companionAiEnabled" type="button" aria-pressed="false">
                       <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
                       <span><b>启用大模型对话（DeepSeek 优先）</b><small>复合自然语言与闲聊交给模型；极明确的单指令仍本地秒回，模型超时 / 断网自动降级</small></span>
@@ -726,15 +763,15 @@
 
                   <div class="settings-field-grid">
                     <label class="settings-field">
-                      <span>baseUrl（OpenAI 兼容）</span>
-                      <input id="companionBaseUrl" type="url" spellcheck="false" placeholder="https://api.deepseek.com/v1" autocomplete="off" />
+                      <span>服务地址（OpenAI 兼容）</span>
+                      <input id="companionBaseUrl" aria-describedby="companionTestResult" type="url" spellcheck="false" placeholder="https://api.deepseek.com/v1" autocomplete="off" />
                     </label>
                     <label class="settings-field">
-                      <span>model</span>
+                      <span>模型名称</span>
                       <input id="companionModel" type="text" spellcheck="false" placeholder="deepseek-chat" autocomplete="off" />
                     </label>
                     <label class="settings-field settings-field-wide">
-                      <span>apiKey（系统 safeStorage 加密落盘，不进日志 / 不进导出 / 不回传渲染层）</span>
+                      <span>API 密钥</span>
                       <input id="companionApiKey" type="password" spellcheck="false" placeholder="留空表示不修改；填写后保存即加密" autocomplete="off" />
                     </label>
                   </div>
@@ -743,6 +780,7 @@
                     <div class="settings-inline-meta">
                       <b>连接状态</b>
                       <small id="companionConfigHint">尚未填写；未开启时一律走本地大脑</small>
+                      <small>测试通过后会保存配置并启用模型对话</small>
                       <small id="companionTestResult" class="settings-test-result" aria-live="polite"></small>
                     </div>
                     <div class="memory-actions">
@@ -781,7 +819,7 @@
                     </label>
                   </div>
 
-                  <p id="companionVoiceHint" class="settings-note">语音与模型都可以随时关掉；关掉之后所有回答仍在本地生成，不会报错也不会断线。搜索与模型密钥都只以系统密文保存。</p>
+                  <p id="companionVoiceHint" class="settings-note">语音朗读可在桌宠设置中开启。</p>
                 </div>
               </div>
             </section>
@@ -845,19 +883,20 @@
 
       </div>
 
-      <aside id="queuePanel" class="queue-panel" role="dialog" aria-label="待播队列" aria-hidden="true">
+      <aside id="queuePanel" aria-modal="true" class="queue-panel" role="dialog" aria-label="待播队列" aria-hidden="true">
         <div class="queue-head">
           <div>
             <h3>待播队列</h3>
             <span id="queueCount" class="queue-sub">0 首</span>
           </div>
+          <button id="queueLocate" class="text-action" type="button">定位当前</button>
           <button id="btnQueueClose" class="icon-btn" title="收起队列" aria-label="收起队列" type="button"><svg><use href="#i-close" /></svg></button>
         </div>
         <div id="queueList" class="queue-list virtual-queue"></div>
         <div id="queueEmpty" class="queue-empty">队列里还没有歌曲</div>
       </aside>
 
-      <div id="immersiveOverlay" class="immersive-overlay" aria-hidden="true">
+      <div id="immersiveOverlay" role="dialog" aria-modal="true" aria-label="沉浸舞台" class="immersive-overlay" aria-hidden="true">
         <div class="immersive-top">
           <button id="btnImmersiveClose" class="pill-action" type="button"><svg><use href="#i-collapse" /></svg><span>退出沉浸舞台</span></button>
           <span id="immBadge" class="meta-badge">Lumi Audio</span>
@@ -887,18 +926,18 @@
         </div>
       </div>
 
-      <div id="cmdBackdrop" class="cmd-backdrop" aria-hidden="true">
-        <div class="cmd-modal" role="dialog" aria-label="全局命令与搜索">
+      <div id="cmdBackdrop" role="dialog" aria-modal="true" aria-label="全局搜索与命令" class="cmd-backdrop" aria-hidden="true">
+        <div class="cmd-modal">
           <div class="cmd-input-row">
             <svg><use href="#i-search" /></svg>
-            <input id="cmdInput" type="text" placeholder="搜索曲库歌曲、切换视图、切黑胶或召唤桌宠..." autocomplete="off" />
+            <input id="cmdInput" aria-label="搜索歌曲或命令" type="text" placeholder="搜索曲库歌曲、切换视图、切黑胶或召唤桌宠..." autocomplete="off" />
             <span class="kbd-pill">ESC</span>
           </div>
           <div id="cmdList" class="cmd-list"></div>
         </div>
       </div>
 
-      <button id="menuScrim" class="menu-scrim" aria-label="关闭浮层"></button>
+      <button id="menuScrim" tabindex="-1" class="menu-scrim" aria-label="关闭浮层"></button>
 
       <dialog id="confirmModal" class="confirm-modal" role="alertdialog" aria-labelledby="confirmTitle" aria-describedby="confirmDesc">
         <div class="confirm-card">
@@ -911,7 +950,7 @@
         </div>
       </dialog>
 
-      <div id="toast" class="toast"></div>
+      <div id="toast" role="status" class="toast"></div>
 
       <div class="resize-handle resize-n" data-resize="n"></div>
       <div class="resize-handle resize-s" data-resize="s"></div>
