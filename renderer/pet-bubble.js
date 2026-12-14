@@ -70,6 +70,7 @@
     state.reducedMotion = !!motionQuery.matches;
     const onChange = (event) => {
       state.reducedMotion = !!event.matches;
+      if (state.reducedMotion && state.typing) finishTyping();
     };
     if (typeof motionQuery.addEventListener === 'function') motionQuery.addEventListener('change', onChange);
     else if (typeof motionQuery.addListener === 'function') motionQuery.addListener(onChange);
@@ -144,7 +145,12 @@
     holdTimer = window.setTimeout(() => {
       holdTimer = 0;
       if (!state.visible) return;
+      if (dom.action.matches(':focus, :hover')) {
+        scheduleHide();
+        return;
+      }
       state.visible = false;
+      dom.hud.inert = true;
       document.body.classList.remove('hud-on');
       notifyVisibility();
       hideTimer = window.setTimeout(() => {
@@ -204,7 +210,7 @@
 
   /**
    * @param {object|string} payload { id, scene, text, mood, action }
-   * @param {object} [options] { holdMs?, allowSleeping?, onAction? }
+   * @param {object} [options] { holdMs?, allowSleeping?, instant? }
    * @returns {boolean} whether the bubble was shown
    */
   function show(payload, options) {
@@ -215,7 +221,7 @@
       hide();
       return false;
     }
-    if (document.hidden) return false;
+    if (document.hidden || document.body.classList.contains('presence-asleep')) return false;
     if (!opts.allowSleeping && document.body.classList.contains('sleeping')) return false;
 
     // Any new sentence invalidates the old typewriter / hold / fade chain.
@@ -227,6 +233,7 @@
     state.mood = MOODS.includes(input && input.mood) ? input.mood : 'idle';
     state.scene = input && input.scene ? String(input.scene) : '';
     state.visible = true;
+    dom.hud.inert = false;
     state.typing = !state.reducedMotion;
     state.holdMs =
       Number.isFinite(opts.holdMs) && opts.holdMs > 0
@@ -234,11 +241,13 @@
         : holdFor(text);
 
     dom.bubble.dataset.mood = state.mood;
+    dom.bubble.setAttribute('aria-label', text);
     dom.text.textContent = state.reducedMotion ? text : '';
     setAction(input && input.action);
     document.body.classList.add('hud-on');
 
-    startTypewriter(state.token);
+    if (opts.instant) finishTyping();
+    else startTypewriter(state.token);
     notifyVisibility();
     return true;
   }
@@ -248,6 +257,7 @@
     clearTimers();
     setSpeaking(false);
     state.visible = false;
+    dom.hud.inert = true;
     state.typing = false;
     dom.action.classList.remove('action-hot');
     document.body.classList.remove('hud-on');
@@ -322,6 +332,7 @@
   dom.action.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
+    if (!state.visible || !state.action) return;
     const detail = {
       action: state.action ? { ...state.action } : null,
       id: state.action ? state.action.id : '',

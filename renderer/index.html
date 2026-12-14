@@ -968,7 +968,7 @@
         <div class="companion-card-head">
           <div class="companion-card-title">
             <span id="companionCardBadge" class="companion-card-badge">离线本地大脑</span>
-            <span id="companionCardPhase" class="companion-card-phase"></span>
+            <span id="companionCardPhase" class="companion-card-phase" role="status"></span>
           </div>
           <div class="companion-card-actions">
             <button id="companionCopy" class="companion-card-action" type="button">复制</button>
@@ -980,30 +980,34 @@
           <span id="companionCardNoticeText" class="companion-card-notice-text"></span>
           <button id="companionCardNoticeAction" class="companion-card-notice-action" type="button" hidden></button>
         </div>
-        <div id="companionCardBody" class="companion-card-body" aria-live="polite"></div>
+        <div class="companion-question">
+          <span id="companionQuestion"></span>
+          <button type="button" id="companionLatest" class="companion-card-action" hidden>回到底部</button>
+        </div>
+        <div id="companionCardBody" class="companion-card-body" role="region" aria-label="Lumi 的回答" tabindex="0"></div>
         <div id="companionSources" class="companion-sources" hidden></div>
       </div>
       <div class="companion-bar-card">
         <span class="companion-bar-face" aria-hidden="true">
           <svg><use href="#i-robot" /></svg>
-          <i class="companion-bar-pulse"></i>
         </span>
+        <button id="companionExpand" class="companion-card-action" type="button" aria-controls="companionCard" hidden>展开回答</button>
         <input
           id="companionInput"
+          aria-label="给 Lumi 的消息"
           class="companion-bar-input"
           type="text"
           maxlength="220"
-          placeholder="随手问：今晚有雨吗 / 这首歌的背景 / 帮我放首安静的歌"
+          placeholder="跟 Lumi 说一句…"
           autocomplete="off"
           spellcheck="false"
         />
-        <button id="companionWebToggle" class="companion-bar-web is-on" type="button" aria-pressed="true" title="联网搜索开关（同步设置项）">🌐 联网</button>
+        <button id="companionWebToggle" class="companion-bar-web is-on" type="button" aria-pressed="true" title="联网搜索开关（同步设置项）"><svg aria-hidden="true"><use href="#i-globe"/></svg>联网</button>
         <button id="companionSend" class="companion-bar-send" type="button" title="发送（Enter）">发送</button>
         <button id="companionClose" class="companion-bar-close" type="button" title="关闭（Esc）" aria-label="关闭对话输入">
           <svg><use href="#i-close" /></svg>
         </button>
       </div>
-      <div id="companionReply" class="companion-bar-reply" aria-live="polite"></div>
     </div>
 
     <script src="color-utils.js"></script>

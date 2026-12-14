@@ -1786,7 +1786,71 @@ body.freeze #shoulderRigR {
   pointer-events: none;
 }
 
-body.show-hint .hint {
+#petControls {
+  width: max-content;
+  white-space: nowrap;
+  position: absolute;
+  z-index: 9;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 18px;
+  background: #f6fafc;
+  box-shadow: var(--glass-shadow);
+}
+
+#petControls[hidden] {
+  display: none;
+}
+
+#petControls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 30px;
+  height: 28px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#petControls svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
+}
+
+#petControls [data-cmd="chat"] {
+  padding: 0 10px 0 6px;
+}
+
+#petControls [data-cmd="toggle"] {
+  background: var(--cyan);
+}
+
+#petControls button:hover {
+  background: #b6f4f7;
+}
+
+#petControls button:active {
+  background: var(--cyan-deep);
+}
+
+#petControls button:focus-visible {
+  outline: 2px solid #15626d;
+  outline-offset: -2px;
+}
+
+body.show-hint #petControls[hidden] + .hint {
   opacity: 1;
 }
 
@@ -1814,6 +1878,7 @@ body.tracking #headLook {
 /* --------------------------------------------------------------- motion */
 
 @media (prefers-reduced-motion: reduce) {
+  .hint,
   .pet-svg,
   .lean-layer,
   .dance-layer,

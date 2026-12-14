@@ -16,7 +16,9 @@
   const petSvg = document.getElementById('petSvg');
   const particles = document.getElementById('particles');
   const scene = document.getElementById('scene');
-  const statusText = document.getElementById('statusText');
+  const controls = document.getElementById('petControls');
+  const playButton = controls.querySelector('[data-cmd="toggle"]');
+  let hideControlsTimer = 0;
   const previewParams =
     typeof URLSearchParams === 'function' ? new URLSearchParams(window.location.search) : null;
   const isPreview = !!(previewParams && previewParams.get('preview') === '1');
@@ -50,11 +52,21 @@
   // Lumi only dozes off after two full minutes of being ignored. Leaving the
   // cursor, or pausing a song, should not put it to sleep right away.
   const SLEEP_DELAY = 120000;
-  const CLICK_ACTION_DELAY = 210;
   let systemDoubleClickDelay = 500;
 
-  const reduceMotion =
-    typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let reduceMotion = !!motionQuery?.matches;
+  motionQuery?.addEventListener?.('change', (event) => {
+    reduceMotion = event.matches;
+    if (reduceMotion) {
+      clearParticles();
+      stopBlinking();
+      stopNoteLoop();
+    } else {
+      startBlinking();
+      startNoteLoop();
+    }
+  });
 
   const state = {
     playing: false,
@@ -77,7 +89,7 @@
     coreHolding: false,
     petStrokeX: CX,
     longPressed: false,
-    lastLongpressEndAt: 0,
+    lastGestureEndAt: 0,
     stareSince: 0,
     stareLastX: CX,
     stareLastY: CY,
@@ -99,13 +111,11 @@
   let suppressClick = false;
   let clickTimer = 0;
   let longPressTimer = 0;
-  let lastClickToggle = null;
   let lastParticleAt = 0;
   let hintTimer = 0;
   let bubbleTimer = 0;
   let lastAnnouncedTrackKey = '';
   let hasInitialState = false;
-  let hoverCopyIndex = 0;
   const transientTimers = new Set();
 
   // ------------------------------------------------------------- helpers
@@ -197,8 +207,7 @@
     }
   }
 
-  // The window must stay click-through for the desktop; only the robot body
-  // captures pointer events while the lightweight status bubble stays pass-through.
+  // 仅角色、按下中的指针、快捷栏和气泡操作需要接收点击。
   function applyHitTest() {
     const p = state.cursorLocal;
     const overBody =
@@ -214,7 +223,10 @@
       typeof window.lumiBubble.hitTest === 'function' &&
       window.lumiBubble.hitTest(state.cursorWindow)
     );
-    wantInteractive = state.dragging || overBody || overPanel || overBubbleAction;
+    const { x, y } = state.cursorWindow;
+    const overControls = !controls.hidden && controls.contains(document.elementFromPoint(x, y));
+    wantInteractive = !document.hidden && !body.classList.contains('presence-asleep') &&
+      (!!press || overBody || overPanel || overBubbleAction || overControls);
     setInteractive(wantInteractive);
   }
 
@@ -253,8 +265,42 @@
     }
   }
 
-  function flashBubble() {}
-  function updateHudVisibility() {}
+  function hideControls() {
+    window.clearTimeout(hideControlsTimer);
+    hideControlsTimer = 0;
+    controls.hidden = true;
+    applyHitTest();
+  }
+
+  function updateHudVisibility() {
+    if (isPreview || state.snapLock) return;
+    if (!state.awake || state.dragging || document.hidden || body.classList.contains('presence-asleep')) {
+      hideControls();
+      return;
+    }
+    const { x, y } = state.cursorWindow;
+    const keyboard = document.hasFocus() &&
+      (petWrap.matches(':focus-visible') || controls.querySelector(':focus-visible'));
+    if (keyboard || state.hovering || (!controls.hidden && controls.contains(document.elementFromPoint(x, y)))) {
+      window.clearTimeout(hideControlsTimer);
+      hideControlsTimer = 0;
+      controls.hidden = false;
+    } else if (!controls.hidden && !hideControlsTimer) {
+      // 从机器人移到按钮时经过透明间隙，保留短暂的操作窗口。
+      hideControlsTimer = window.setTimeout(hideControls, 520);
+    }
+  }
+
+  function syncPlaybackButton() {
+    const label = state.playing ? '暂停' : '播放';
+    playButton.title = state.title ? label + ' · ' + state.title : label;
+    playButton.setAttribute('aria-label', label);
+    playButton.querySelector('use').setAttribute('href', state.playing ? '#p-pause' : '#p-play');
+  }
+
+  function showFeedback(text) {
+    window.lumiBubble?.show?.({ scene: 'control', text }, { instant: true, holdMs: 1900, allowSleeping: true });
+  }
 
   // ------------------------------------------------------------- particles
 
@@ -309,7 +355,7 @@
   }
 
   function burst(kind, count) {
-    if (reduceMotion) count = Math.min(count, 2);
+    if (reduceMotion) return;
     for (let i = 0; i < count; i += 1) {
       schedule(() => spawnParticle(kind, true), i * 90);
     }
@@ -431,7 +477,9 @@
     noteTimer = 0;
   }
 
-  function setStatus() {}
+  function setStatus(summary, detail) {
+    petWrap.setAttribute('aria-description', detail || summary);
+  }
 
   function trackStatus() {
     const title = state.title || '正在播放';
@@ -464,7 +512,7 @@
     stopBlinking();
     setStatus('待机中', '鼠标靠近即可唤醒');
     motion('sleep');
-    applyHitTest();
+    hideControls();
   }
 
   function wakeUp(fromFar) {
@@ -513,7 +561,6 @@
         setClass('awake', true);
       }
       trackStatus();
-      flashBubble(3200);
       applyHitTest();
       if (stateChanged) {
         motion('play');
@@ -537,7 +584,7 @@
   }
 
   function scheduleSleepCheck(delay = SLEEP_DELAY) {
-    if (isPreview) return;
+    if (isPreview || body.classList.contains('presence-asleep')) return;
     // 专注期间不进入睡眠倒计时；流程结束后再按正常规则重新计时。
     if (typeof p5 !== 'undefined' && focusHoldsPetAwake()) return;
     // Only a fresh interaction may restart the countdown. Unrelated pointer
@@ -695,24 +742,18 @@
       /* ignore */
     }
     if (!state.hasTrack) {
-      setStatus('还没有歌曲', '双击打开播放器选择一首歌曲');
+      showFeedback('还没有歌曲');
       showHint();
     }
   }
 
   function openPlayer() {
     clearPendingClick();
-    // A slow double-click can follow an already applied single click.
-    const previous = lastClickToggle;
-    lastClickToggle = null;
-    if (previous && now() - previous.at <= systemDoubleClickDelay &&
-        (!previous.hasTrack || previous.title === state.title)) {
-      window.lumi.petCommand(previous.playing ? 'play' : 'pause');
-    }
     pulseClass('react', 360);
     burst('star', 2);
     motion('interact');
-    setStatus('正在打开播放器', '双击已识别');
+    showFeedback('正在打开播放器');
+    hideControls();
     try {
       window.lumi.petOpenPlayer();
     } catch {
@@ -720,26 +761,39 @@
     }
   }
 
-  function showHoverReaction() {
-    const copies = state.playing
-      ? [
-          ['节拍同步中', 'Lumi 正在跟着旋律摆动'],
-          ['检测到你的光标', '单击暂停，双击打开播放器'],
-        ]
-      : state.hasTrack
-        ? [
-            ['目标已锁定', '单击播放，双击打开播放器'],
-            ['收到 · 我醒着呢', '单击继续播放，双击打开播放器'],
-          ]
-        : [
-            ['需要一首歌曲', '双击打开播放器选择歌曲'],
-            ['传感器已唤醒', '我在等你选一首歌'],
-          ];
-    const [summary, detail] = copies[hoverCopyIndex % copies.length];
-    hoverCopyIndex += 1;
-    setStatus(summary, detail);
-    speak('interact', { sub: 'hover' });
-  }
+  controls.addEventListener('click', async (event) => {
+    const button = event.target.closest('button');
+    if (!button || controls.hidden) return;
+    clearPendingClick();
+    const command = button.dataset.cmd;
+    if (command === 'toggle') togglePlayback();
+    else if (command === 'open') openPlayer();
+    else if (command === 'chat') {
+      hideControls();
+      try {
+        const opened = await window.lumi.companionOpenInput();
+        if (!opened) showFeedback('对话暂时打不开，请稍后再试');
+      } catch {
+        showFeedback('对话暂时打不开，请稍后再试');
+      }
+    } else {
+      window.lumi.petCommand(command);
+      if (!state.hasTrack) showFeedback('还没有歌曲');
+    }
+  });
+
+  document.addEventListener('focusin', updateHudVisibility);
+  document.addEventListener('focusout', () => queueMicrotask(updateHudVisibility));
+  controls.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      petWrap.focus();
+      hideControls();
+    }
+  });
+  window.lumi.onMode?.(() => {
+    clearPendingClick();
+    hideControls();
+  });
 
   function pauseTransientMotion() {
     stopNoteLoop();
@@ -763,6 +817,8 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      cancelPress();
+      hideControls();
       pauseTransientMotion();
       return;
     }
@@ -772,7 +828,7 @@
   // ------------------------------------------------------------- cursor feed
 
   window.lumi.onCursor((pos) => {
-    if (!pos || !Number.isFinite(pos.x)) return;
+    if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y) || body.classList.contains('presence-asleep')) return;
     state.cursorWindow = { x: pos.x, y: pos.y };
     const bounds = scene.getBoundingClientRect();
     const local = {
@@ -823,7 +879,7 @@
         // and head-look follow the pointer, with no nodding or waving.
         motion('track');
         burst('spark', 2);
-        showHoverReaction();
+        speak('interact', { sub: 'hover' });
       } else if (!hover && state.awake) {
         motion('leave');
         if (!state.playing) {
@@ -850,11 +906,12 @@
     state.title = nextTitle;
     state.artist = nextArtist;
     state.hasTrack = !!s.hasTrack;
+    if (wasPlaying !== nextPlaying || !hasInitialState || nextKey !== lastAnnouncedTrackKey) syncPlaybackButton();
     // Phase 7：真实音量随 player:state 回传，弧形音量条以它为准（滚轮只是乐观预览）。
     if (Number.isFinite(s.volume)) {
       state.volume = Math.min(1, Math.max(0, Number(s.volume)));
       state.muted = !!s.muted;
-      paintVolumeArc(state.volume * 100);
+      paintVolumeArc(state.muted ? 0 : state.volume * 100);
     } else if (typeof s.muted === 'boolean') {
       state.muted = !!s.muted;
       paintVolumeArc(state.muted ? 0 : state.volume * 100);
@@ -871,13 +928,17 @@
       onFirstPlay(nextTitle, nextArtist);
     } else if (trackChanged) {
       onTrackChanged(nextTitle, nextArtist);
-    } else if (!nextKey) {
+    } else if (!nextKey && window.lumiBubble?.getState?.().scene === 'track_change') {
       hideTrackBubble();
     }
     lastAnnouncedTrackKey = nextKey;
 
     syncListening(wasPlaying, nextPlaying);
+    if (body.classList.contains('presence-asleep')) return;
     updatePlayState();
+    if (wasPlaying !== nextPlaying && p5.phase === 'focusing') {
+      motion('setStance', 'focus_quiet', { force: true });
+    }
   });
 
   window.lumi.onBeat((b) => {
@@ -1043,6 +1104,10 @@
     setClass('tracking', false);
     setClass('hud-on', false);
     body.classList.add('presence-asleep');
+    cancelPress();
+    hideControls();
+    setPatrolHold('hover', false);
+    motion('setCompanionPhase', 'done');
     // 全部微动与呼吸动画停住：锁屏 / 休眠期间桌宠是零动画的静帧。
     try {
       window.lumiMotion?.pauseAll?.();
@@ -1063,6 +1128,7 @@
     if (!state.awake) wakeUp(false);
     state.dancing = false;
     updatePlayState();
+    if (p5.phase === 'focusing') motion('setStance', 'focus_quiet', { force: true });
     startBlinking();
     scheduleSleepCheck();
     applyHitTest();
@@ -1138,7 +1204,7 @@
   if (typeof window.lumi.onPetSay === 'function') {
     window.lumi.onPetSay((payload) => {
       if (!payload || typeof payload.text !== 'string' || !payload.text.trim()) return;
-      if (state.snapLock) return;
+      if (state.snapLock || body.classList.contains('presence-asleep')) return;
       const text = payload.text.trim();
       // 气泡自带打字机与"说话口型"（lumiMotion.setSpeaking），这里只补一个回应小动作。
       const shown = window.lumiBubble && typeof window.lumiBubble.show === 'function'
@@ -1158,10 +1224,19 @@
   // Phase 8：主进程推送 searching / thinking / done 三阶段，桌宠同步演出。
   // 气泡摘要仍走 pet:say（主进程已经截成 ≤34 字），这里只负责姿态、面罩与状态文字。
   if (typeof window.lumi.onPetCompanionPhase === 'function') {
+    let latestRequestId = 0;
+    let finished = false;
     window.lumi.onPetCompanionPhase((payload) => {
       if (!payload || typeof payload !== 'object' || state.snapLock) return;
       const phase = String(payload.phase || '');
       if (phase !== 'searching' && phase !== 'thinking' && phase !== 'done') return;
+      const id = payload.requestId;
+      if (Number.isSafeInteger(id)) {
+        if (id < latestRequestId || (id === latestRequestId && finished)) return;
+        latestRequestId = id;
+      }
+      finished = phase === 'done';
+      if (body.classList.contains('presence-asleep')) return;
       if (phase !== 'done' && !state.awake) wakeUp(true);
       if (window.lumiMotion && typeof window.lumiMotion.setCompanionPhase === 'function') {
         window.lumiMotion.setCompanionPhase(phase);
@@ -1176,13 +1251,13 @@
   // ------------------------------------------------------------- interactions
 
   petWrap.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    if (e.target.closest && e.target.closest('.hud')) return;
+    if (e.button !== 0 || press || document.hidden || body.classList.contains('presence-asleep')) return;
     clearPendingClick();
     cancelLongPress();
     const local = localFromClient(e.clientX, e.clientY);
     const partInfo = hitPartDetail(local);
     press = {
+      pointerId: e.pointerId,
       x: e.screenX,
       y: e.screenY,
       moved: false,
@@ -1215,7 +1290,7 @@
   });
 
   petWrap.addEventListener('pointermove', (e) => {
-    if (!press) return;
+    if (!press || e.pointerId !== press.pointerId) return;
     const dx = e.screenX - press.x;
     const dy = e.screenY - press.y;
     if (!press.moved && Math.hypot(dx, dy) > LONG_PRESS_MAX_MOVE) {
@@ -1223,6 +1298,7 @@
       releaseCoreHold();
       press.moved = true;
       state.dragging = true;
+      hideControls();
       setClass('dragging', true);
       clearPendingClick();
       cancelSleepTimer();
@@ -1236,7 +1312,7 @@
   });
 
   function endPress(e, cancelled) {
-    if (!press) return;
+    if (!press || (e && e.pointerId !== press.pointerId)) return;
     const active = press;
     press = null;
     cancelLongPress();
@@ -1244,9 +1320,22 @@
     const wasLong = state.longPressed;
     state.longPressed = false;
     releaseCoreHold();
-    const quick = now() - active.startedAt < 520;
+    const quick = now() - active.startedAt < LONG_PRESS_MS;
 
+    if (wasLong || wasDrag || cancelled) {
+      suppressClick = true;
+      state.lastGestureEndAt = now();
+      clearPendingClick();
+      if (wasLong) {
+        motion('longpressEnd');
+        broadcastPetEvent({ type: 'longpress_end', part: active.part || 'body' });
+      }
+    }
     if (wasDrag) {
+      if (e && !cancelled) {
+        state.cursorWindow = { x: e.clientX, y: e.clientY };
+        state.cursorLocal = localFromClient(e.clientX, e.clientY);
+      }
       state.dragging = false;
       setClass('dragging', false);
       try {
@@ -1254,63 +1343,46 @@
       } catch {
         /* ignore */
       }
-      suppressClick = true;
-      scheduleSleepCheck();
-      return;
     }
-
-    if (cancelled) return;
-
-    if (wasLong) {
-      // 长按结束：长舒一口气恢复，并吞掉这次 pointerup 之后的 click。
-      suppressClick = true;
-      state.lastLongpressEndAt = now();
-      clearPendingClick();
-      motion('longpressEnd');
-      broadcastPetEvent({ type: 'longpress_end', part: active.part || 'body' });
+    applyHitTest();
+    if (wasDrag || wasLong || cancelled) {
       scheduleSleepCheck();
       return;
     }
 
     if (e && e.button !== 0) return;
     if (!quick) return;
-    // Fast 210ms window eliminates sluggish 500-900ms waits; slow dblclicks still revert cleanly.
+    // 双击窗口内仅反馈按下，不先切换播放再补发相反命令。
     clearPendingClick();
+    pulseClass('react', 240);
     clickTimer = window.setTimeout(() => {
       clickTimer = 0;
-      lastClickToggle = { at: now(), hasTrack: state.hasTrack, title: state.title, playing: state.playing };
       // Pack A：木鱼态下单点 = 手敲一下，不误触播放/暂停。
       if (packATapIntercept()) return;
       motion('interact');
       registerPoke();
       togglePlayback();
-    }, CLICK_ACTION_DELAY);
+    }, systemDoubleClickDelay);
   }
 
   petWrap.addEventListener('pointerup', (e) => {
     endPress(e, false);
   });
 
-  petWrap.addEventListener('pointercancel', () => {
-    if (press) {
-      if (press.moved) {
-        state.dragging = false;
-        setClass('dragging', false);
-        try {
-          window.lumi.petDragEnd();
-        } catch {
-          /* ignore */
-        }
-      }
-      if (state.longPressed) {
-        motion('longpressEnd');
-        broadcastPetEvent({ type: 'longpress_end', part: press.part || 'body' });
-      }
-    }
-    cancelLongPress();
-    state.longPressed = false;
-    releaseCoreHold();
-    press = null;
+  function cancelPress() {
+    clearPendingClick();
+    endPress(null, true);
+    setPatrolHold('press', false);
+  }
+
+  petWrap.addEventListener('pointercancel', (e) => endPress(e, true));
+  petWrap.addEventListener('lostpointercapture', (e) => {
+    if (press && e.pointerId === press.pointerId) cancelPress();
+  });
+  window.addEventListener('blur', () => {
+    cancelPress();
+    hideControls();
+    setPatrolHold('hover', false);
   });
 
   petWrap.addEventListener('click', (e) => {
@@ -1323,8 +1395,9 @@
   petWrap.addEventListener('dblclick', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    // 长按松手后的双击窗口内不打开播放器，避免"挣扎完突然弹窗"。
-    if (now() - (state.lastLongpressEndAt || 0) < 700) return;
+    // 拖拽或长按后的双击窗口内，吞掉浏览器合成的双击。
+    clearPendingClick();
+    if (state.lastGestureEndAt && now() - state.lastGestureEndAt < systemDoubleClickDelay) return;
     openPlayer();
   });
 
@@ -1338,16 +1411,16 @@
 
   petWrap.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    clearPendingClick();
+    cancelPress();
+    hideControls();
     state.hovering = false;
+    setPatrolHold('hover', false);
     try {
       window.lumi.petContextMenu();
     } catch {
       /* ignore */
     }
   });
-
-  // Bubble is click-through feedback only; controls live in right-click menu & direct body gestures.
 
   calibrateClickDelay();
 
@@ -1412,7 +1485,10 @@
 
   // Single funnel: ask the engine, then let the bubble render the spoken line.
   function speak(scene, ctx, opts) {
-    if (state.snapLock || document.hidden) return null;
+    if (state.snapLock || document.hidden || body.classList.contains('presence-asleep')) return null;
+    const current = window.lumiBubble?.getState?.();
+    const priority = current?.action || ['focus', 'control', 'companion'].includes(current?.scene);
+    if (current?.visible && priority && scene !== 'focus') return null;
     if (!hasSpeech()) return null;
     let result = null;
     try {
@@ -1587,8 +1663,7 @@
       } catch {
         /* focus bridge missing: 仍然保留暂停 + 气泡确认 */
       }
-      // 暂停命令会让播放器立刻回推一次 playing=false 状态，onState 在没有
-      // 曲目时会调用 hideTrackBubble；延后一拍再显示确认气泡，避免刚弹出就被吞掉。
+      // 等快捷动作气泡淡出后再显示确认。
       schedule(() => {
         window.lumiBubble?.show?.({
           id: 'rest_ack',
@@ -2410,7 +2485,8 @@
   }
 
   function p6RestingStance() {
-    if (state.playing || state.dragging) return;
+    if (!state.awake || state.playing || state.dragging || focusHoldsPetAwake() || currentActivityName()) return;
+    if (motion('getCompanionPhase')?.phase || motion('getDebugState')?.sequence) return;
     const hour = p6Hour();
     const stance = hour >= 1 && hour < 5 ? 'drowsy' : 'daydream';
     try {
@@ -2779,7 +2855,11 @@
     const event = String(snapshot.event || '');
     const previous = packA.focusPhase;
     packA.focusPhase = phase;
+    if (previous === 'breaking' && phase !== 'breaking' && currentActivityName() === 'charging_sip') {
+      stopPackActivity();
+    }
     if (phase === 'breaking') {
+      if (previous === phase) return;
       // 等 Phase 5 的姿态恢复跑完再切，避免两边互相覆盖。
       schedule(() => {
         if (packA.focusPhase !== 'breaking') return;
@@ -2793,9 +2873,6 @@
         startPackActivity('typing_work', { lockStance: true });
       }
       return;
-    }
-    if (previous === 'breaking' && currentActivityName() === 'charging_sip') {
-      stopPackActivity();
     }
   }
 
@@ -3067,10 +3144,11 @@
   // 悬停 / 按下 / 长按 / 睡眠：任一成立就请主进程平滑停步。
   petWrap.addEventListener('pointerenter', () => setPatrolHold('hover', true));
   petWrap.addEventListener('pointerleave', () => setPatrolHold('hover', false));
-  petWrap.addEventListener('pointerdown', () => setPatrolHold('press', true));
+  petWrap.addEventListener('pointerdown', (e) => {
+    if (e.button === 0) setPatrolHold('press', true);
+  });
   window.addEventListener('pointerup', () => setPatrolHold('press', false));
   window.addEventListener('pointercancel', () => setPatrolHold('press', false));
-  window.addEventListener('blur', () => setPatrolHold('press', false));
 
   window.addEventListener('lumi:pet-event', (event) => {
     const detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};

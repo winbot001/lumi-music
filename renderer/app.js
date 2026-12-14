@@ -2525,10 +2525,12 @@ function focusPanel(panel, target, fallback) {
   target.focus({ preventScroll: true });
 }
 
-function finishPanel() {
+function finishPanel(fallback) {
+  const opener = panelOpener;
   activePanel = null;
-  panelOpener?.focus({ preventScroll: true });
   panelOpener = null;
+  const canRestore = opener?.getClientRects().length && !opener.closest('[aria-hidden="true"], [inert]');
+  (canRestore ? opener : fallback)?.focus({ preventScroll: true });
 }
 
 function containPanelFocus(event) {
@@ -2840,10 +2842,13 @@ const phase7 = {
   barOpen: false,
   cardOpen: false,
   sending: false,
-  replyTimer: 0,
+  request: null,
+  lastRequestId: 0,
+  composing: false,
+  clearing: false,
   streamRaw: '',
   streamReasoning: '',
-  streamRenderPending: false,
+  streamFrame: 0,
   lastResult: null,
   lastQuestion: '',
   testRunning: false,
@@ -3022,21 +3027,12 @@ if (typeof window.lumi.onLyricsState === 'function') {
 
 // --------------------------------------------------------------- Phase 8 · 可展开流式问答卡
 
-function setCompanionReply(text, mood) {
-  const node = $('#companionReply');
-  const bar = $('#companionBar');
-  if (!node) return;
-  const name = (phase7.companion && phase7.companion.displayName) || 'Lumi';
-  node.innerHTML = '';
-  const who = document.createElement('b');
-  who.textContent = name + '：';
-  node.appendChild(who);
-  node.appendChild(document.createTextNode(String(text || '')));
-  node.classList.toggle('is-visible', !!text);
-  if (bar) bar.classList.toggle('is-thinking', false);
-  if (phase7.replyTimer) window.clearTimeout(phase7.replyTimer);
-  if (!text) return;
-  phase7.replyTimer = window.setTimeout(() => node.classList.remove('is-visible'), 6000);
+async function openCompanionLink(href) {
+  try {
+    await window.lumi.openExternal(href);
+  } catch {
+    toast('打开链接失败，请重试');
+  }
 }
 
 function companionSafeUrl(raw) {
@@ -3065,6 +3061,8 @@ function stripCompanionMarkers(raw) {
   text = text.replace(/\[\[ACTION:[\s\S]*?\]\]/g, '');
   const partial = text.lastIndexOf('[[ACTION:');
   if (partial >= 0 && !text.slice(partial).includes(']]')) text = text.slice(0, partial);
+  const suffix = text.lastIndexOf('[[');
+  if (suffix >= 0 && '[[ACTION:'.startsWith(text.slice(suffix))) text = text.slice(0, suffix);
   return text.replace(/\n{3,}/g, '\n\n');
 }
 
@@ -3199,34 +3197,43 @@ function buildCompanionMarkdown(raw) {
   return fragment;
 }
 
-function renderCompanionBody(raw) {
+function atCompanionEnd(body) {
+  return body.scrollHeight - body.scrollTop - body.clientHeight <= 12;
+}
+
+function updateCompanionLatest() {
   const body = $('#companionCardBody');
-  if (!body) return;
+  if (phase7.cardOpen) $('#companionLatest').hidden = atCompanionEnd(body);
+}
+
+function renderCompanionBody(raw, follow = false) {
+  const body = $('#companionCardBody');
+  const top = body.scrollTop;
   const clean = stripCompanionMarkers(raw);
-  body.textContent = '';
-  if (!clean.trim()) {
+  if (clean.trim()) {
+    body.replaceChildren(buildCompanionMarkdown(clean));
+  } else {
     const empty = document.createElement('p');
     empty.className = 'companion-empty';
-    empty.textContent = phase7.sending ? '正在组织答案…' : '还没有内容，问点什么吧。';
-    body.appendChild(empty);
-    return;
+    empty.textContent = phase7.sending ? '正在组织答案…' : '还没有回答';
+    body.replaceChildren(empty);
   }
-  body.appendChild(buildCompanionMarkdown(clean));
-  body.scrollTop = body.scrollHeight;
+  body.scrollTop = follow ? body.scrollHeight : top;
+  updateCompanionLatest();
 }
 
 function renderCompanionSources(sources) {
   const wrap = $('#companionSources');
-  if (!wrap) return;
+  if (!wrap) return 0;
   const list = Array.isArray(sources) ? sources.filter((item) => item && companionSafeUrl(item.url)) : [];
   wrap.textContent = '';
   if (!list.length) {
     wrap.hidden = true;
-    return;
+    return 0;
   }
   const title = document.createElement('span');
   title.className = 'companion-sources-title';
-  title.textContent = `参考来源 · ${list.length} 条（点击在系统浏览器打开）`;
+  title.textContent = `参考来源 · ${list.length} 条（在浏览器打开）`;
   const chips = document.createElement('div');
   chips.className = 'companion-source-chips';
   for (const item of list) {
@@ -3234,32 +3241,28 @@ function renderCompanionSources(sources) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'companion-source-chip';
-    button.title = String(item.title || href).slice(0, 120);
+    button.title = String(item.title || '').slice(0, 120) + '\n' + href;
     const name = document.createElement('b');
     name.textContent = String(item.title || companionDomain(href) || '网页').slice(0, 60);
     const domain = document.createElement('small');
     domain.textContent = companionDomain(href);
     button.appendChild(name);
     button.appendChild(domain);
-    button.addEventListener('click', () => {
-      try {
-        window.lumi?.openExternal?.(href);
-      } catch {
-        toast('打开链接失败，请重试');
-      }
-    });
+    button.addEventListener('click', () => openCompanionLink(href));
     chips.appendChild(button);
   }
   wrap.appendChild(title);
   wrap.appendChild(chips);
   wrap.hidden = false;
+  wrap.scrollTop = 0;
+  return list.length;
 }
 
 function setCompanionCardState(options) {
   const config = options && typeof options === 'object' ? options : {};
   const badge = $('#companionCardBadge');
   const phase = $('#companionCardPhase');
-  if (badge && typeof config.badge === 'string') badge.textContent = config.badge;
+  if (badge && typeof config.badge === 'string') badge.textContent = badge.title = config.badge;
   if (phase) {
     phase.textContent = typeof config.phase === 'string' ? config.phase : '';
     phase.classList.toggle('is-live', !!config.phaseLive);
@@ -3271,6 +3274,8 @@ function openCompanionCard() {
   if (!card) return;
   card.hidden = false;
   phase7.cardOpen = true;
+  $('#companionExpand').hidden = true;
+  updateCompanionLatest();
 }
 
 function collapseCompanionCard() {
@@ -3278,14 +3283,17 @@ function collapseCompanionCard() {
   if (!card) return;
   card.hidden = true;
   phase7.cardOpen = false;
+  $('#companionExpand').hidden = !phase7.lastQuestion;
+  if (phase7.barOpen) $('#companionInput').focus();
 }
 
 function setCompanionSending(sending) {
   phase7.sending = !!sending;
-  const bar = $('#companionBar');
-  if (bar) bar.classList.toggle('is-thinking', !!sending);
+  $('#companionNewChat').disabled = sending || phase7.clearing;
+  $('#companionCardBody').setAttribute('aria-busy', String(sending));
   const button = $('#companionSend');
   if (button) {
+    button.disabled = phase7.clearing;
     button.textContent = sending ? '停止' : '发送';
     button.classList.toggle('is-stop', !!sending);
     button.title = sending ? '停止生成（Esc 收起）' : '发送（Enter）';
@@ -3296,72 +3304,120 @@ function setCompanionSending(sending) {
 function updateCompanionWebPill() {
   const button = $('#companionWebToggle');
   if (!button) return;
-  const on = !!(phase7.companion && phase7.companion.webSearchEnabled);
+  const on = !!phase7.companion?.webSearchEnabled;
   button.classList.toggle('is-on', on);
   button.setAttribute('aria-pressed', String(on));
-  button.title = on ? '联网搜索已开启：知识问答会自动查资料' : '联网搜索已关闭：只用模型记忆或本地大脑';
+  const ready = phase7.companion?.enabled && phase7.companion.configured;
+  button.title = on ? '关闭联网搜索' : '开启联网搜索';
+  button.setAttribute('aria-label', button.title);
+  const input = $('#companionInput');
+  input.placeholder = ready || !phase7.companion ? '跟 Lumi 说一句…' : '本地模式 · 跟 Lumi 说一句…';
 }
 
-function companionBadgeFor(result) {
-  if (!result || result.source !== 'model') return '离线本地大脑';
-  const count = Array.isArray(result.sources) ? result.sources.length : 0;
-  return companionModelLabel() + (count ? ` · 已联网 (${count} 条来源)` : ' · 模型直答');
+// 主进程按递增 requestId 推送阶段和增量。已结束的流不能写入下一次问答。
+function acceptsCompanionEvent(payload) {
+  const request = phase7.request;
+  if (!request || !payload || typeof payload !== 'object') return false;
+  const id = payload.requestId;
+  if (!Number.isSafeInteger(id) || id <= phase7.lastRequestId) return false;
+  if (!request.id) request.id = id;
+  return id === request.id;
 }
 
 function scheduleCompanionRender() {
-  if (phase7.streamRenderPending) return;
-  phase7.streamRenderPending = true;
-  window.requestAnimationFrame(() => {
-    phase7.streamRenderPending = false;
-    renderCompanionBody(phase7.streamRaw);
+  if (phase7.streamFrame || !phase7.cardOpen) return;
+  phase7.streamFrame = window.requestAnimationFrame(() => {
+    phase7.streamFrame = 0;
+    if (!phase7.cardOpen) return;
+    const body = $('#companionCardBody');
+    renderCompanionBody(phase7.streamRaw, atCompanionEnd(body));
   });
 }
 
 function openCompanionBar(prefill) {
   const bar = $('#companionBar');
   const input = $('#companionInput');
-  if (!bar || !input) return;
-  if (!phase7.barOpen) closeOverlays();
-  bar.hidden = false;
-  bar.classList.add('is-entering');
-  window.requestAnimationFrame(() => bar.classList.remove('is-entering'));
-  phase7.barOpen = true;
+  if (!phase7.barOpen) {
+    closeOverlays();
+    bar.hidden = false;
+    bar.classList.add('is-entering');
+    window.requestAnimationFrame(() => bar.classList.remove('is-entering'));
+    phase7.barOpen = true;
+  }
+  if (phase7.lastQuestion) {
+    openCompanionCard();
+    if (phase7.sending) scheduleCompanionRender();
+  }
   if (typeof prefill === 'string') input.value = prefill;
-  focusPanel(bar, input, $('#btnCompanionOpen'));
-  input.select();
+  focusPanel(bar, input, isWideLayout() ? $('#btnCompanionOpen') : $('#menuBtn'));
   updateCompanionWebPill();
-  refreshCompanionConfig();
+  refreshCompanionConfig().then(updateCompanionWebPill);
 }
 
 function closeCompanionBar() {
-  const bar = $('#companionBar');
-  if (!bar) return;
-  if (phase7.sending) {
-    try {
-      window.lumi?.companionAbort?.();
-    } catch {
-      /* ignore */
-    }
-  }
-  bar.hidden = true;
-  bar.classList.remove('is-entering', 'is-thinking');
+  if (!phase7.barOpen) return;
   phase7.barOpen = false;
-  if (activePanel === bar) finishPanel();
-  phase7.sending = false;
-  phase7.streamRaw = '';
+  phase7.composing = false;
+  if (phase7.sending) abortCompanionGeneration();
+  const bar = $('#companionBar');
+  bar.hidden = true;
   collapseCompanionCard();
+  if (activePanel === bar) finishPanel(isWideLayout() ? $('#btnCompanionOpen') : $('#menuBtn'));
+}
+
+function finishCompanionRequest(request, result) {
+  if (request !== phase7.request) return;
+  if (request.id && result?.requestId && request.id !== result.requestId) result = null;
+  const body = $('#companionCardBody');
+  const follow = phase7.cardOpen && !!phase7.streamRaw && atCompanionEnd(body);
+  window.cancelAnimationFrame(phase7.streamFrame);
+  phase7.streamFrame = 0;
+  phase7.lastRequestId = Math.max(phase7.lastRequestId, request.id, result?.requestId || 0);
+  phase7.request = null;
   setCompanionSending(false);
-  setCompanionReply('');
+  if (result?.aborted) {
+    setCompanionCardState({ badge: '已停止生成' });
+    renderCompanionBody(phase7.streamRaw || '已停止，随时可以重新提问。', follow);
+    renderCompanionNotice(null);
+    return;
+  }
+  const reply = typeof result?.reply === 'string' ? result.reply : '';
+  if (!result?.ok || !(reply || phase7.streamRaw).trim()) {
+    setCompanionCardState({ badge: '回答中断' });
+    renderCompanionNotice({ tone: 'warn', message: '未收到完整回答，请重试。', action: 'retry' });
+    renderCompanionBody(phase7.streamRaw, follow);
+    return;
+  }
+  phase7.lastResult = result;
+  phase7.streamRaw = reply || phase7.streamRaw;
+  const count = renderCompanionSources(result.sources);
+  renderCompanionNotice(result.routeNotice);
+  const model = result.source === 'model' ? companionModelLabel() : '本地回答';
+  setCompanionCardState({ badge: count ? model + ' · 已联网' : model });
+  renderCompanionBody(phase7.streamRaw, follow);
 }
 
 async function abortCompanionGeneration() {
-  if (!phase7.sending) return;
-  setCompanionCardState({ phase: '正在停止…', phaseLive: true });
+  const request = phase7.request;
+  if (!request || request.stopping) return;
+  request.stopping = true;
+  if (phase7.barOpen && document.activeElement === $('#companionSend')) $('#companionInput').focus();
+  $('#companionSend').disabled = true;
+  setCompanionCardState({ phase: '正在停止…' });
   try {
-    await window.lumi?.companionAbort?.();
+    const result = await window.lumi.companionAbort();
+    if (result?.ok) {
+      finishCompanionRequest(request, { aborted: true, requestId: result.requestId });
+      return;
+    }
   } catch {
-    /* ignore */
+    // 搜索阶段可能还没有可取消的模型请求。
   }
+  if (request !== phase7.request) return;
+  request.stopping = false;
+  $('#companionSend').disabled = false;
+  setCompanionCardState({ phase: '仍在等待回答' });
+  renderCompanionNotice({ tone: 'warn', message: '暂时无法停止，请稍后重试。' });
 }
 
 const COMPANION_NOTICE_LABELS = { 'enable-ai': '立即开启', 'open-settings': '去设置', retry: '重试' };
@@ -3414,6 +3470,10 @@ function retryLastCompanionQuestion() {
 
 /** 「立即开启」：直接打开大模型对话，顺手把刚才那条问题重发一遍。 */
 async function enableCompanionFromCard() {
+  const action = $('#companionCardNoticeAction');
+  const notice = phase7.cardNotice;
+  if (action.disabled) return;
+  action.disabled = true;
   try {
     if (window.lumi && typeof window.lumi.updateSystemSettings === 'function') {
       await window.lumi.updateSystemSettings({ companionAiEnabled: true });
@@ -3424,116 +3484,80 @@ async function enableCompanionFromCard() {
     syncSystemSettingsUI();
     await refreshCompanionConfig();
     await refreshSystemStatus();
+    if (!phase7.barOpen || notice !== phase7.cardNotice) return;
     renderCompanionNotice(null);
     toast(`已开启 ${companionModelLabel()} 对话`);
     if (phase7.lastQuestion) await submitCompanionText(phase7.lastQuestion);
   } catch {
     toast('开启失败，请在设置页手动打开「启用大模型对话」');
+  } finally {
+    action.disabled = false;
   }
 }
 
 async function submitCompanionText(rawText) {
   const text = String(rawText || '').trim();
-  if (!text || phase7.sending) return;
+  if (!text || !phase7.barOpen || phase7.sending || phase7.clearing) return;
+  const request = { id: 0, stopping: false };
+  phase7.request = request;
   phase7.lastQuestion = text;
   phase7.streamRaw = '';
   phase7.streamReasoning = '';
   phase7.lastResult = null;
+  const question = $('#companionQuestion');
+  question.title = question.textContent = text;
   openCompanionCard();
   setCompanionSending(true);
-  renderCompanionBody('');
   renderCompanionSources([]);
   renderCompanionNotice(null);
-  const ready = !!(phase7.companion && phase7.companion.enabled && phase7.companion.configured);
-  setCompanionCardState({
-    badge: ready ? companionModelLabel() + ' · 准备中' : '离线本地大脑',
-    phase: ready ? '正在理解…' : '本地大脑已接手',
-    phaseLive: true,
-  });
-  setCompanionReply('');
+  renderCompanionBody('');
+  const ready = phase7.companion?.enabled && phase7.companion.configured;
+  setCompanionCardState({ badge: ready ? companionModelLabel() : '本地回答', phase: '正在理解…' });
+  $('#companionInput').focus();
+  let result;
   try {
-    const result = await window.lumi.companionAsk(text);
-    if (!phase7.barOpen) return;
-    if (result && result.ok) {
-      phase7.lastResult = result;
-      if (result.aborted) {
-        // 停止生成时保留已经收到的流式正文，不被本地兜底话术覆盖。
-        const partial = stripCompanionMarkers(phase7.streamRaw).trim();
-        renderCompanionBody(partial ? partial + '\n\n（已停止生成）' : '已停止生成。');
-        renderCompanionSources(result.sources || []);
-        renderCompanionNotice(null);
-        setCompanionCardState({
-          badge: companionModelLabel() + ' · 已停止',
-          phase: '已停止生成',
-          phaseLive: false,
-        });
-        setCompanionReply('');
-        return;
-      }
-      phase7.streamRaw = result.reply || phase7.streamRaw;
-      renderCompanionBody(phase7.streamRaw);
-      renderCompanionSources(result.sources || []);
-      // 未开启大模型 / 401 / 402 / 429 / 超时 / 网络异常都在这里明确告知，绝不静默装傻。
-      renderCompanionNotice(result.routeNotice || null);
-      setCompanionCardState({
-        badge: companionBadgeFor(result),
-        phase: '',
-        phaseLive: false,
-      });
-      setCompanionReply(result.summary || '', result.mood);
-    } else {
-      setCompanionCardState({ badge: '离线本地大脑', phase: '', phaseLive: false });
-      renderCompanionNotice(null);
-      renderCompanionBody('没听清，再说一遍？');
-    }
+    result = await window.lumi.companionAsk(text);
   } catch {
-    setCompanionCardState({ badge: '离线本地大脑', phase: '', phaseLive: false });
-    renderCompanionBody('我这边有点卡住了，稍后再试？');
-    renderCompanionNotice({
-      tone: 'warn',
-      message: '问答通道异常，几乎可以肯定是本地兜底，稍后可以重试一次',
-      action: 'retry',
-      actionLabel: '重试',
-    });
-  } finally {
-    setCompanionSending(false);
-    const input = $('#companionInput');
-    if (input && phase7.barOpen) input.focus();
+    result = null;
   }
+  finishCompanionRequest(request, result);
 }
 
-async function sendCompanionMessage() {
+function sendCompanionMessage() {
   const input = $('#companionInput');
-  if (!input) return;
-  if (phase7.sending) {
-    abortCompanionGeneration();
-    return;
-  }
-  const text = input.value.trim();
-  if (!text) return;
+  if (!phase7.barOpen || phase7.sending || phase7.clearing || phase7.composing || !input.value.trim()) return;
+  const text = input.value;
   input.value = '';
-  await submitCompanionText(text);
+  submitCompanionText(text);
 }
 
-function newCompanionChat() {
-  phase7.streamRaw = '';
-  phase7.streamReasoning = '';
-  phase7.lastResult = null;
-  renderCompanionBody('');
-  renderCompanionSources([]);
-  renderCompanionNotice(null);
-  setCompanionCardState({ badge: '新对话 · 想说点什么？', phase: '', phaseLive: false });
+async function newCompanionChat() {
+  if (phase7.sending || phase7.clearing) return;
+  phase7.clearing = true;
+  setCompanionSending(false);
   try {
-    window.lumi?.companionClearHistory?.();
+    const result = await window.lumi.companionClearHistory();
+    if (!result?.ok) throw new Error('clear failed');
+    phase7.lastQuestion = '';
+    phase7.streamRaw = '';
+    phase7.streamReasoning = '';
+    phase7.lastResult = null;
+    $('#companionQuestion').textContent = $('#companionQuestion').title = '';
+    renderCompanionBody('');
+    renderCompanionSources([]);
+    renderCompanionNotice(null);
+    collapseCompanionCard();
   } catch {
-    /* ignore */
+    toast('清空对话失败，请重试');
+  } finally {
+    phase7.clearing = false;
+    setCompanionSending(false);
   }
-  $('#companionInput')?.focus();
 }
 
 async function copyCompanionAnswer() {
   const result = phase7.lastResult;
-  const text = (result && result.reply) || stripCompanionMarkers(phase7.streamRaw);
+  const text = stripCompanionMarkers(result?.reply || phase7.streamRaw);
   if (!text.trim()) {
     toast('还没有可以复制的内容');
     return;
@@ -3547,8 +3571,10 @@ async function copyCompanionAnswer() {
 }
 
 async function toggleCompanionWeb() {
-  const current = !!(phase7.companion && phase7.companion.webSearchEnabled);
-  if (!window.lumi || typeof window.lumi.updateSystemSettings !== 'function') return;
+  const current = !!phase7.companion?.webSearchEnabled;
+  const button = $('#companionWebToggle');
+  if (button.disabled || !window.lumi?.updateSystemSettings) return;
+  button.disabled = true;
   try {
     await window.lumi.updateSystemSettings({ webSearchEnabled: !current });
     if (phase7.companion) phase7.companion.webSearchEnabled = !current;
@@ -3556,6 +3582,8 @@ async function toggleCompanionWeb() {
     toast(!current ? '联网搜索已开启' : '联网搜索已关闭');
   } catch {
     toast('联网开关切换失败，请重试');
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -3759,7 +3787,23 @@ async function testCompanionConnection() {
 
 $('#btnCompanionOpen')?.addEventListener('click', () => openCompanionBar());
 $('#btnCompanionAsk')?.addEventListener('click', () => openCompanionBar());
-$('#companionSend')?.addEventListener('click', sendCompanionMessage);
+$('#companionSend')?.addEventListener('click', (event) => {
+  if (event.detail > 1) return;
+  if (phase7.sending) abortCompanionGeneration();
+  else sendCompanionMessage();
+});
+$('#companionExpand')?.addEventListener('click', () => {
+  openCompanionCard();
+  if (phase7.sending) renderCompanionBody(phase7.streamRaw, true);
+  $('#companionInput').focus();
+});
+$('#companionLatest')?.addEventListener('click', () => {
+  const body = $('#companionCardBody');
+  body.scrollTop = body.scrollHeight;
+  body.focus({ preventScroll: true });
+});
+$('#companionCardBody')?.addEventListener('scroll', updateCompanionLatest);
+window.addEventListener('resize', updateCompanionLatest);
 $('#companionClose')?.addEventListener('click', closeCompanionBar);
 $('#companionWebToggle')?.addEventListener('click', toggleCompanionWeb);
 $('#companionCopy')?.addEventListener('click', copyCompanionAnswer);
@@ -3770,7 +3814,7 @@ $('#companionCardBody')?.addEventListener('click', (event) => {
   if (!link) return;
   event.preventDefault();
   const href = companionSafeUrl(link.dataset.external);
-  if (href) window.lumi?.openExternal?.(href);
+  if (href) openCompanionLink(href);
 });
 $('#companionCardNoticeAction')?.addEventListener('click', () => {
   const notice = phase7.cardNotice;
@@ -3779,14 +3823,29 @@ $('#companionCardNoticeAction')?.addEventListener('click', () => {
   else if (notice.action === 'open-settings') openCompanionSettings();
   else if (notice.action === 'retry') retryLastCompanionQuestion();
 });
-$('#companionInput')?.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && !event.isComposing) {
+$('#companionInput')?.addEventListener('compositionstart', () => { phase7.composing = true; });
+$('#companionInput')?.addEventListener('compositionend', () => { phase7.composing = false; });
+$('#companionBar')?.addEventListener('keydown', (event) => {
+  // 卡片内滚动、选字与快捷键由对话处理，避免穿透到播放器。
+  event.stopPropagation();
+  if (event.isComposing || phase7.composing || event.keyCode === 229) return;
+  if (event.key === 'Enter' && event.target === $('#companionInput')) {
     event.preventDefault();
-    sendCompanionMessage();
+    if (!event.repeat) sendCompanionMessage();
   } else if (event.key === 'Escape') {
     event.preventDefault();
+    if (event.repeat) return;
     if (phase7.cardOpen) collapseCompanionCard();
     else closeCompanionBar();
+  } else if (event.key === 'Tab') {
+    const items = $$('button:enabled, input, a[href], [tabindex="0"]', event.currentTarget)
+      .filter((item) => item.getClientRects().length);
+    const first = items[0];
+    const last = items.at(-1);
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
   }
 });
 if (typeof window.lumi.onCompanionOpenInput === 'function') {
@@ -3794,8 +3853,9 @@ if (typeof window.lumi.onCompanionOpenInput === 'function') {
 }
 if (typeof window.lumi.onCompanionDelta === 'function') {
   window.lumi.onCompanionDelta((payload) => {
-    if (!phase7.sending || !payload || typeof payload !== 'object') return;
+    if (!acceptsCompanionEvent(payload) || phase7.request.stopping) return;
     if (payload.content) {
+      if (!phase7.streamRaw) setCompanionCardState({ phase: '正在回答…' });
       phase7.streamRaw += String(payload.content);
       scheduleCompanionRender();
     }
@@ -3807,7 +3867,7 @@ if (typeof window.lumi.onCompanionDelta === 'function') {
 }
 if (typeof window.lumi.onCompanionPhase === 'function') {
   window.lumi.onCompanionPhase((payload) => {
-    if (!phase7.sending || !payload || typeof payload !== 'object') return;
+    if (!acceptsCompanionEvent(payload) || phase7.request.stopping) return;
     if (payload.phase === 'searching') setCompanionCardState({ phase: '正在联网搜索…', phaseLive: true });
     else if (payload.phase === 'thinking') {
       setCompanionCardState({ phase: phase7.streamReasoning ? '深度思考中…' : '思考中…', phaseLive: true });
@@ -3890,9 +3950,11 @@ window.__companionPreview = (mode) => {
     { title: '杭州 - 维基百科', url: 'https://zh.wikipedia.org/wiki/%E6%9D%AD%E5%B7%9E', source: 'Wikipedia' },
     { title: 'Weather radar - Wikipedia', url: 'https://en.wikipedia.org/wiki/Weather_radar', source: 'Wikipedia' },
   ];
+  phase7.lastQuestion = '今晚杭州会下雨吗？';
+  $('#companionQuestion').textContent = phase7.lastQuestion;
   phase7.streamRaw = demoAnswer;
   phase7.lastResult = { ok: true, reply: demoAnswer, sources: demoSources, source: 'model' };
-  openCompanionBar('今晚杭州会下雨吗？');
+  openCompanionBar(phase7.lastQuestion);
   openCompanionCard();
   renderCompanionBody(demoAnswer);
   renderCompanionSources(demoSources);

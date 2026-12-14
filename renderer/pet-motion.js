@@ -53,9 +53,18 @@
   }));
 
   const MOODS = LIB.MOODS;
-  const reduceMotion =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let reduceMotion = !!motionQuery?.matches;
+  motionQuery?.addEventListener?.('change', (event) => {
+    reduceMotion = event.matches;
+    if (reduceMotion) {
+      cancelActions();
+      clearIdleTimer();
+      stopMatrix();
+    } else if (!state.paused && !document.hidden) {
+      resume();
+    }
+  });
   const previewParams =
     typeof URLSearchParams === 'function' ? new URLSearchParams(window.location.search) : null;
   const isPreview = !!(previewParams && previewParams.get('preview') === '1');
@@ -1910,6 +1919,13 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   function setCompanionPhase(phase) {
     const id = typeof phase === 'string' ? phase.trim().toLowerCase() : '';
     body.classList.remove('companion-searching', 'companion-thinking');
+    // 专注、手动活动和进行中的小剧场保留原姿态，只提示对话阶段。
+    if (state.stanceLock || state.activity || state.sequence) {
+      companionPhase = id === 'searching' || id === 'thinking' ? id : '';
+      if (companionPhase) body.classList.add('companion-' + companionPhase);
+      else setVisorMode('auto');
+      return true;
+    }
     if (id === 'searching') {
       if (state.mode === 'sleep') state.mode = 'awake';
       state.visorMode = 'radar';

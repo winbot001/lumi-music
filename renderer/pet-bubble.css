@@ -45,7 +45,7 @@ body.preview #hud.hud {
   gap: 3px 7px;
   width: auto;
   min-width: 96px;
-  max-width: 236px;
+  max-width: min(236px, 100%);
   max-height: 104px;
   padding: 7px 11px 8px;
   border-radius: 13px;
@@ -147,8 +147,14 @@ body.preview #hud.hud {
   white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
-  overflow: visible;
-  text-overflow: clip;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+#hud.hud .has-action .bubble-text {
+  -webkit-line-clamp: 2;
 }
 
 /* 微型快捷动作：默认完全穿透；只有 host 命中按钮时才恢复可点。 */
@@ -159,7 +165,7 @@ body.preview #hud.hud {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 19px;
+  min-height: 26px;
   margin-top: 3px;
   padding: 0 9px;
   border-radius: 999px;
@@ -167,7 +173,7 @@ body.preview #hud.hud {
   background: var(--mood-soft, rgba(92, 236, 240, 0.16));
   color: #235a63;
   font: inherit;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.04em;
@@ -193,11 +199,15 @@ body.preview #hud.hud {
   pointer-events: auto;
   cursor: pointer;
   background: var(--mood-soft, rgba(92, 236, 240, 0.26));
-  transform: translateY(0) scale(1.04);
+  transform: translateY(0);
+}
+
+#hud.hud .bubble-action:active {
+  background: #bde6eb;
 }
 
 #hud.hud .bubble-action:focus-visible {
-  outline: 1px solid var(--mood-line, rgba(92, 236, 240, 0.6));
+  outline: 2px solid #15626d;
   outline-offset: 1px;
 }
 
