@@ -3497,14 +3497,27 @@ function setupIpc() {
     doubleClickDelay,
   }));
 
-  ipcMain.handle('state:load', () => {
+  // 同步退出和普通保存使用不同 IPC 通道。仅接收该窗口本次加载后的较新快照。
+  const snapshots = new WeakMap();
+  ipcMain.handle('state:load', (event, options) => {
     const data = { ...store.data };
     delete data.companion;
-    return data;
+    if (!options?.versioned) return data;
+    const session = (snapshots.get(event.sender)?.session || 0) + 1;
+    snapshots.set(event.sender, { session, sequence: 0 });
+    return { data, snapshotSession: session };
   });
-  ipcMain.handle('state:save', (_e, patch) => savePlayerState(patch));
-  ipcMain.on('state:save-sync', (event, patch) => {
-    event.returnValue = savePlayerState(patch);
+  function saveSnapshot(event, patch, version) {
+    if (version) {
+      const current = snapshots.get(event.sender);
+      if (!current || current.session !== version.session || version.sequence <= current.sequence) return true;
+      current.sequence = version.sequence;
+    }
+    return savePlayerState(patch);
+  }
+  ipcMain.handle('state:save', saveSnapshot);
+  ipcMain.on('state:save-sync', (event, patch, version) => {
+    event.returnValue = saveSnapshot(event, patch, version);
   });
 
   // 系统常驻状态：设置页与自动化验证都通过它读取快捷键/自启/托盘的真实状态。

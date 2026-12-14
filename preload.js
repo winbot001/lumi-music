@@ -4,6 +4,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // 关闭时只给最后一次保存使用同步 IPC，确保窗口销毁前主进程已经写完。
 let unloading = false;
+let snapshotSession = 0;
+let snapshotSequence = 0;
 window.addEventListener('beforeunload', () => {
   unloading = true;
   setTimeout(() => { unloading = false; }, 0);
@@ -18,10 +20,21 @@ const on = (channel) => (fn) => {
 contextBridge.exposeInMainWorld('lumi', {
   info: () => ipcRenderer.invoke('app:info'),
 
-  loadState: () => ipcRenderer.invoke('state:load'),
-  saveState: async (patch) => unloading
-    ? ipcRenderer.sendSync('state:save-sync', patch)
-    : ipcRenderer.invoke('state:save', patch),
+  loadState: async () => {
+    const result = await ipcRenderer.invoke('state:load', { versioned: true });
+    if (!result?.snapshotSession) return result;
+    snapshotSession = result.snapshotSession;
+    return result.data;
+  },
+  saveState: async (patch) => {
+    // 设置增量与完整播放器快照独立保存，不能因另一类写入先到而丢失。
+    const version = snapshotSession && Array.isArray(patch?.queue)
+      ? { session: snapshotSession, sequence: ++snapshotSequence }
+      : undefined;
+    return unloading
+      ? ipcRenderer.sendSync('state:save-sync', patch, version)
+      : ipcRenderer.invoke('state:save', patch, version);
+  },
 
   pickFiles: () => ipcRenderer.invoke('library:pick-files'),
   pickFolder: () => ipcRenderer.invoke('library:pick-folder'),

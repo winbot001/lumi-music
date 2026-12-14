@@ -3747,6 +3747,10 @@ async function testCompanionConnection() {
   if (apiKey) patch.apiKey = apiKey;
   try {
     const result = await window.lumi.companionTest(patch);
+    if (result?.reason === 'aborted') {
+      output.textContent = '测试已取消';
+      return;
+    }
     if (edit !== connectionEdit) {
       if (result?.config) renderCompanionStatus(result.config);
       if (result?.autoEnabled) await refreshSystemStatus();
@@ -4576,9 +4580,13 @@ $('#confirmOk').onclick = () => { const fn = confirmCallback; closeConfirm(); if
 confirmModal.addEventListener('cancel', (e) => { e.preventDefault(); closeConfirm(); });
 
 window.addEventListener('keydown', (event) => {
-  if (confirmModal.open || event.defaultPrevented || event.isComposing) return;
+  if (confirmModal.open || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
 
-  if (phase7.barOpen) return;
+  if (phase7.barOpen) {
+    // 卡片内部事件已停止冒泡；点击外部控件后仍能通过 Esc 关闭。
+    if (event.key === 'Escape' && !event.repeat && !isEditableTarget(event.target)) closeCompanionBar();
+    return;
+  }
   if (activePanel && event.key === 'Tab') {
     containPanelFocus(event);
     return;
@@ -4708,7 +4716,7 @@ $('#addFiles').onclick = addFiles;
 $('#addFolder').onclick = addFolder;
 $('#libSearch').oninput = renderLibrary;
 $('#libSearch').onkeydown = (event) => {
-  if (event.key === 'Enter' && !event.isComposing && libVirtual.items.length) {
+  if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && libVirtual.items.length) {
     event.preventDefault();
     playTrack(libVirtual.items[0], libVirtual.items);
   }
@@ -4804,7 +4812,8 @@ function clearLibraryNow() {
   const clearingCurrent = state.current && state.library.some((t) => t.id === state.current.id);
   for (const track of state.library) delete state.liked[track.id];
   state.library = [];
-  state.queue = state.queue.filter((t) => t.kind !== 'local');
+  // 旧曲库条目可能没有 kind，清空后只保留独立的在线项。
+  state.queue = state.queue.filter((t) => t.kind === 'online');
   if (clearingCurrent) releaseCurrentTrack();
   else if (state.current) state.index = state.queue.findIndex((t) => t.id === state.current.id);
   renderLibrary();
@@ -4843,9 +4852,7 @@ function applyTidyResult(result) {
     !!track && (removedIds.has(track.id) || (!!track.path && removedPaths.has(track.path)));
   if (removedIds.size || removedPaths.size) {
     const currentRemoved = isRemoved(state.current);
-    for (const track of state.library) {
-      if (isRemoved(track)) delete state.liked[track.id];
-    }
+    // 整理由主进程保留收藏标记，同一文件重新导入后仍可恢复红心。
     state.library = state.library.filter((track) => !isRemoved(track));
     state.queue = state.queue.filter((track) => !isRemoved(track));
     if (currentRemoved) releaseCurrentTrack();
@@ -4978,7 +4985,7 @@ async function doSearch() {
 $('#onlineSubmit').onclick = doSearch;
 $('#onlineSearch').addEventListener('input', resetSearch);
 $('#onlineSearch').addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && !event.isComposing) doSearch();
+  if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) doSearch();
 });
 $$('#sourceSeg button').forEach((button) => {
   button.onclick = () => {

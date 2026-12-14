@@ -350,3 +350,72 @@ test('导入去重沿用已收藏曲目的旧 id，preload 仅在退出前同步
   assert.deepEqual(saved.queue, [item]);
   assert.equal(saved.liked.legacy, true);
 });
+
+test('播放器退出快照立即写盘，迟到的普通保存不能恢复已清空的队列', async (t) => {
+  const { main, invoke, ipcMain, file } = await boot(t);
+  const window = new EventTarget();
+  let delayedWrite;
+  let delay = false;
+  const electron = {
+    contextBridge: { exposeInMainWorld(name, api) { window[name] = api; } },
+    ipcRenderer: {
+      invoke(name, ...args) {
+        const copy = structuredClone(args);
+        if (!delay || name !== 'state:save') return invoke(name, ...copy);
+        return new Promise((resolve) => { delayedWrite = () => resolve(invoke(name, ...copy)); });
+      },
+      sendSync(name, ...args) {
+        const event = { sender: main.webContents };
+        ipcMain.emit(name, event, ...structuredClone(args));
+        return event.returnValue;
+      },
+    },
+  };
+  const preload = fs.readFileSync(path.join(root, 'preload.js'), 'utf8');
+  compileFunction(preload, ['window', 'require'])(window, () => electron);
+  const source = fs.readFileSync(path.join(root, 'renderer/app.js'), 'utf8');
+  const persistence = source.slice(source.indexOf('let persistTimer ='), source.indexOf('let mediaSessionTrack;'));
+  const timers = new Map();
+  const state = { ...await window.lumi.loadState(), tab: 'library', volume: 0.65 };
+  const mount = compileFunction(persistence + '\nplayerStateReady = true; return persistSoon;',
+    ['window', 'state', 'setTimeout', 'clearTimeout', 'toast']);
+  const persist = mount(window, state, (fn) => {
+    const timer = Symbol();
+    timers.set(timer, fn);
+    return timer;
+  }, (timer) => timers.delete(timer), assert.fail);
+  function flushTimer() {
+    assert.equal(timers.size, 1);
+    const [run] = timers.values();
+    timers.clear();
+    run();
+  }
+  const read = () => JSON.parse(fs.readFileSync(file));
+  const item = { id: 'one', stream: 'mock:one', title: '占位' };
+  Object.assign(state, { library: [item], queue: [item], current: item, muted: false });
+  persist();
+  flushTimer();
+  assert.deepEqual(read().queue, [item]);
+  delay = true;
+  persist();
+  flushTimer();
+  const earlierWrite = delayedWrite;
+  persist();
+  flushTimer();
+  Object.assign(state, { library: [], queue: [], current: null, muted: true });
+  persist();
+  window.dispatchEvent(new Event('beforeunload'));
+  assert.equal(timers.size, 0);
+  assert.deepEqual(read().queue, []);
+  assert.equal(read().lastTrackId, null);
+  assert.equal(read().muted, true);
+  assert.equal(read().volume, 0.65);
+  delayedWrite();
+  assert.deepEqual(read().queue, []);
+  // 重载后新会话不能接收旧会话中尚未送达的另一条消息。
+  const restored = await window.lumi.loadState();
+  assert.deepEqual(restored.queue, []);
+  earlierWrite();
+  assert.deepEqual(read().library, []);
+  assert.equal(read().muted, true);
+});

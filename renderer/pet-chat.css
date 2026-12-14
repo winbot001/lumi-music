@@ -80,10 +80,10 @@
   --chat-muted: #bbc2ca;
   --chat-emphasis: color-mix(in srgb, var(--accent-bright) 16%, var(--chat-surface));
   position: fixed;
-  left: calc((100vw + var(--nav-width)) / 2);
+  left: calc((100vw + var(--sidebar-width)) / 2);
   bottom: 100px;
   z-index: 60;
-  width: min(660px, calc(100vw - var(--nav-width) - 40px));
+  width: min(660px, calc(100vw - var(--sidebar-width) - 40px));
   transform: translateX(-50%);
   transition: opacity 160ms ease, transform 160ms ease;
   color: var(--text-primary);
@@ -384,7 +384,7 @@
 
 @media (max-width: 759px) {
   .companion-bar {
-    bottom: 96px;
+    bottom: 105px;
     left: 50%;
     width: min(600px, calc(100vw - 24px));
   }
@@ -416,10 +416,6 @@
 @media (max-height: 560px) {
   .companion-sources {
     max-height: 68px;
-  }
-
-  .companion-card {
-    max-height: calc(100vh - 212px);
   }
 }
 
