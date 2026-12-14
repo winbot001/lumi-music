@@ -85,6 +85,27 @@ test('失效曲目清理：只移除硬盘上确实不存在的本地条目', ()
   assert.equal(safe.removed.length, 0);
 });
 
+test('整理曲库时保留临时无权限或整盘离线的条目，同一路径只检查一次', () => {
+  const file = path.join(os.tmpdir(), 'sample.mp3');
+  const item = localTrack('sample', file);
+  for (const code of ['EACCES', 'ENOENT']) {
+    let checks = 0;
+    const result = tidy.tidyLibrary({
+      data: { library: [item], queue: [item] },
+      fs: {
+        existsSync: () => false,
+        statSync(target) {
+          if (target === file) checks++;
+          throw Object.assign(new Error(code), { code });
+        },
+      },
+    });
+    assert.deepEqual(result.library, [item]);
+    assert.deepEqual(result.queue, [item]);
+    assert.equal(checks, 1);
+  }
+});
+
 test('封面命名与引用解析：只认本程序生成的缓存', () => {
   assert.equal(tidy.coverKey('lumi://cover/' + COVER_A), COVER_A);
   assert.equal(tidy.coverKey('lumi://cover/cover-a%2Db.png'), 'cover-a-b.png');

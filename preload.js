@@ -2,6 +2,13 @@
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+// 关闭时只给最后一次保存使用同步 IPC，确保窗口销毁前主进程已经写完。
+let unloading = false;
+window.addEventListener('beforeunload', () => {
+  unloading = true;
+  setTimeout(() => { unloading = false; }, 0);
+}, true);
+
 const on = (channel) => (fn) => {
   const handler = (_e, ...args) => fn(...args);
   ipcRenderer.on(channel, handler);
@@ -12,7 +19,9 @@ contextBridge.exposeInMainWorld('lumi', {
   info: () => ipcRenderer.invoke('app:info'),
 
   loadState: () => ipcRenderer.invoke('state:load'),
-  saveState: (patch) => ipcRenderer.invoke('state:save', patch),
+  saveState: async (patch) => unloading
+    ? ipcRenderer.sendSync('state:save-sync', patch)
+    : ipcRenderer.invoke('state:save', patch),
 
   pickFiles: () => ipcRenderer.invoke('library:pick-files'),
   pickFolder: () => ipcRenderer.invoke('library:pick-folder'),

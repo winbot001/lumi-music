@@ -197,7 +197,8 @@ let companionConfig = {
 let companionHistory = [];
 let companionLastRoute = '';
 let companionRequestSeq = 0;
-let companionBusyRequest = 0;
+let companionBusyRequest = null;
+let connectionTest = null;
 let listenMeter = null;
 let companionShortcutRegistered = false;
 // 自动歌词磁盘缓存：首次取词时惰性打开 userData/lyrics-cache.json，避免每次播放都联网。
@@ -594,32 +595,52 @@ function animateWindowBounds(from, to, toCompact, durationMs = 380) {
   });
 }
 
-function hideMainToTray() {
-  stopWindowMorph();
-  stopWindowResize();
-  stopWindowDrag();
-  ensurePet();
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
-  if (petWindow && !petWindow.isDestroyed()) {
-    petWindow.showInactive();
-    raisePet();
-  }
-  startCursorTracking();
-}
-
 function clampBoundsToWorkArea(bounds) {
-  const width = Math.max(RESIZE_MIN.width, Math.round(bounds.width || PLAYER_SIZE.width));
-  const height = Math.max(RESIZE_MIN.height, Math.round(bounds.height || PLAYER_SIZE.height));
+  const width = Math.max(RESIZE_MIN.width, Math.round(Number.isFinite(bounds.width) ? bounds.width : PLAYER_SIZE.width));
+  const height = Math.max(RESIZE_MIN.height, Math.round(Number.isFinite(bounds.height) ? bounds.height : PLAYER_SIZE.height));
+  const left = Number.isFinite(bounds.x) ? Math.round(bounds.x) : 0;
+  const top = Number.isFinite(bounds.y) ? Math.round(bounds.y) : 0;
   const display = screen.getDisplayMatching({
-    x: Math.round(bounds.x || 0),
-    y: Math.round(bounds.y || 0),
+    x: left,
+    y: top,
     width,
     height,
   });
   const area = display.workArea;
-  const x = Math.max(area.x, Math.min(area.x + area.width - width, Math.round(bounds.x || area.x)));
-  const y = Math.max(area.y, Math.min(area.y + area.height - height, Math.round(bounds.y || area.y)));
+  const x = Math.max(area.x, Math.min(area.x + area.width - width, left));
+  const y = Math.max(area.y, Math.min(area.y + area.height - height, top));
   return { x, y, width: Math.min(width, area.width), height: Math.min(height, area.height) };
+}
+
+function fitWindowsToDisplays() {
+  if (quiting || IS_SNAPSHOT || IS_PET_PREVIEW) return;
+  stopWindowMorph();
+  stopWindowResize();
+  stopWindowDrag();
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMaximized() && !mainWindow.isMinimized()) {
+    const current = mainWindow.getBounds();
+    const bounds = maxedBounds ? screen.getDisplayMatching(current).workArea : clampBoundsToWorkArea(current);
+    mainWindow.setBounds(bounds);
+    if (!maxedBounds) store.setDeferred('windowBounds', bounds);
+  }
+  if (petWindowAlive()) {
+    stopPetGlide();
+    petDrag = null;
+    clearPatrolTimer();
+    clearPatrolFrameTimer();
+    petCruise.plan = null;
+    petCruise.phase = petPatrol.PHASES.IDLE;
+    const bounds = currentPetBounds();
+    const area = screen.getDisplayMatching(bounds).workArea;
+    const point = petPhysics.clampWindow(bounds.x, bounds.y, PET_SIZE.width, PET_SIZE.height, area);
+    if (petCruise.machine) {
+      petCruise.machine.setDisplays(patrolDisplays());
+      petCruise.machine.place(point);
+    }
+    applyPetBounds(point);
+    syncPetPatrol();
+  }
+  if (lyricsWindowAlive()) lyricsWindow.setBounds(lyricsBoundsFor(lyricsSize()));
 }
 
 function createMainWindow() {
@@ -676,25 +697,25 @@ function createMainWindow() {
       }
       const pinned = !!store.get('alwaysOnTop', false);
       if (pinned) mainWindow.setAlwaysOnTop(true, 'floating');
-      mainWindow.show();
+      if (!isMini) mainWindow.show();
       if (pinned) setTimeout(raisePet, 60);
       refreshTrayMenu();
     }
   });
   mainWindow.on('show', () => refreshTrayMenu());
   mainWindow.on('hide', () => refreshTrayMenu());
+  mainWindow.on('minimize', () => refreshTrayMenu());
+  mainWindow.on('restore', () => refreshTrayMenu());
 
-  mainWindow.on('resize', () => {
-    if (mainWindow && !isMini && !windowResize && !windowMorph && !maxedBounds && !suppressBoundsPersist) {
+  mainWindow.on('resize', rememberBounds);
+  mainWindow.on('move', rememberBounds);
+
+  function rememberBounds() {
+    if (!mainWindow || isMini || windowResize || windowDrag || windowMorph) return;
+    if (!maxedBounds && !suppressBoundsPersist && !mainWindow.isMaximized() && !mainWindow.isMinimized()) {
       store.setDeferred('windowBounds', mainWindow.getBounds());
     }
-  });
-  mainWindow.on('move', () => {
-    // move 在高 DPI 拖动时会连续触发几十次，落盘必须防抖，否则每次都要同步写整份 JSON。
-    if (mainWindow && !isMini && !windowDrag && !windowMorph && !maxedBounds && !suppressBoundsPersist) {
-      store.setDeferred('windowBounds', mainWindow.getBounds());
-    }
-  });
+  }
 
   mainWindow.on('focus', () => {
     // 播放器每次获得焦点都重新抬升桌宠，避免被 Windows 重新排序后压到下面。
@@ -706,13 +727,15 @@ function createMainWindow() {
     if (!quiting) {
       evt.preventDefault();
       enterMini();
-      mainWindow.webContents.send('app:mode', 'mini');
     }
   });
 
   mainWindow.on('closed', () => {
     stopWindowMorph();
     stopWindowResize();
+    stopWindowDrag();
+    abortCompanion();
+    connectionTest?.abort();
     mainWindow = null;
   });
 }
@@ -779,7 +802,7 @@ function createPetWindow() {
     }
     // The desktop pet is part of the app shell: it lives for as long as the
     // app runs, regardless of whether the player window is open.
-    if (!IS_SNAPSHOT) {
+    if (!IS_SNAPSHOT && !presence.isSuppressed()) {
       petWindow.showInactive();
       startCursorTracking();
       // 窗口真正可见之后再评估巡航，避免把「刚加载」误判成隐藏。
@@ -811,7 +834,7 @@ function createPetWindow() {
   petWindow.on('move', () => {
     if (petWindow && !IS_SNAPSHOT) {
       const b = petWindow.getBounds();
-      // 拖动时 setPosition 约每 45ms 一次，这里只更新内存并延后落盘。
+      // 拖动约每 45ms 一次，这里只更新内存并延后落盘。
       store.setDeferred('petPos', { x: b.x, y: b.y });
       // 非巡航帧期间（用户拖动 / 惯性滑行）同步状态机位置，下一段巡航从这里出发。
       if (petCruise.machine && !petCruise.plan) petCruise.machine.place({ x: b.x, y: b.y });
@@ -884,37 +907,34 @@ function raisePet() {
 }
 
 function enterMini() {
+  stopWindowMorph();
   stopWindowResize();
+  stopWindowDrag();
   ensurePet();
   isMini = true;
   if (mainWindow) mainWindow.hide();
-  if (petWindow) {
+  if (!presence.isSuppressed()) {
     petWindow.showInactive();
     raisePet();
-    petWindow.webContents.send('app:mode', 'mini');
   }
-  startCursorTracking();
+  sendToPet('app:mode', 'mini');
+  sendToMain('app:mode', 'mini');
+  refreshTrayMenu();
 }
 
 function exitMini() {
   isMini = false;
-  if (petWindow) {
-    const b = petWindow.getBounds();
-    store.set('petPos', { x: b.x, y: b.y });
-    // Keep the pet visible while the player is open, and keep the pet above
-    // the player window after it regains focus.
-    petWindow.showInactive();
-    raisePet();
-    petWindow.webContents.send('app:mode', 'normal');
+  sendToPet('app:mode', 'normal');
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (store && !quiting) createMainWindow();
+    return;
   }
-  if (mainWindow) {
-    mainWindow.show();
-    mainWindow.focus();
-    mainWindow.webContents.send('app:mode', 'normal');
-    // Windows 在播放器抢到焦点后可能重排 Z 序，抬升一次宠物保证它仍在最上层。
-    setTimeout(raisePet, 60);
-  }
-  startCursorTracking();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  sendToMain('app:mode', 'normal');
+  refreshTrayMenu();
+  setTimeout(raisePet, 60);
 }
 
 // ---------------------------------------------------------------- cursor tracking
@@ -927,7 +947,8 @@ function startCursorTracking() {
     if (petDrag) {
       const nextX = Math.round(petDrag.winX + p.x - petDrag.startX);
       const nextY = Math.round(petDrag.winY + p.y - petDrag.startY);
-      petWindow.setPosition(nextX, nextY);
+      const size = IS_PET_PREVIEW ? PET_PREVIEW_SIZE : PET_SIZE;
+      petWindow.setBounds({ x: nextX, y: nextY, ...size });
       // 采样最近 ~80ms 的窗口位移，松手时换算成释放速度
       if (petDrag.sampler) petDrag.sampler.push(nextX, nextY, Date.now());
       lastCursor = p;
@@ -1089,13 +1110,13 @@ function runPlayerCommand(action) {
   return true;
 }
 
+function mainVisibleNow() {
+  return !!(mainWindow && !mainWindow.isDestroyed() && !isMini && mainWindow.isVisible() && !mainWindow.isMinimized());
+}
+
 function toggleMainWindow() {
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    createMainWindow();
-    return true;
-  }
-  if (!isMini && mainWindow.isVisible()) {
-    hideMainToTray();
+  if (mainVisibleNow()) {
+    enterMini();
     return false;
   }
   exitMini();
@@ -1121,17 +1142,7 @@ function togglePetVisibility() {
   }
   // 锁屏 / 休眠期间不把桌宠顶到锁屏界面上。
   if (locked) return false;
-  presence.releaseAll();
-  fullscreenUserOverrideUntil = Date.now() + 90 * 1000;
-  petWindow.showInactive();
-  raisePet();
-  startCursorTracking();
-  syncPet();
-  broadcastPetSettings();
-  syncPetPatrol();
-  refreshTrayMenu();
-  broadcastSystemStatus();
-  return true;
+  return forceRestorePet().shouldShow;
 }
 
 function refreshAutoLaunch() {
@@ -1177,10 +1188,19 @@ function applySystemSettings() {
   refreshTrayMenu();
 }
 
-function updateSettings(patch) {
+function changeSettings(patch) {
   const next = systemShell.mergeSettings(settings, patch);
-  if (systemShell.settingsEqual(next, settings)) return systemStatus();
+  if (systemShell.settingsEqual(next, settings)) return false;
+  if (next.companionAiEnabled !== settings.companionAiEnabled) {
+    connectionTest?.abort();
+    if (!next.companionAiEnabled) abortCompanion();
+  }
   settings = next;
+  return true;
+}
+
+function updateSettings(patch) {
+  if (!changeSettings(patch)) return systemStatus();
   if (store) store.set('settings', settings);
   applySystemSettings();
   broadcastSystemStatus();
@@ -1202,12 +1222,7 @@ function presentNotification({ kind = 'system', title = 'Lumi Music', body = '' 
       body: String(body || ''),
       silent: !!(settings.dnd || !settings.notificationsEnabled),
     });
-    notification.on('click', () => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.show();
-        mainWindow.focus();
-      }
-    });
+    notification.on('click', exitMini);
     notification.show();
     return { shown: true, kind, reason: 'ok' };
   } catch (err) {
@@ -1302,7 +1317,7 @@ function syncFocusTicker() {
 function restoreFocusMute() {
   if (!focusMuteApplied) return;
   focusMuteApplied = false;
-  if (lastPlayerState && lastPlayerState.muted) runPlayerCommand('mute-toggle');
+  if (runPlayerCommand('mute-toggle')) lastPlayerState.muted = false;
 }
 
 function onFocusSessionComplete() {
@@ -1346,11 +1361,12 @@ function focusTick() {
 }
 
 function applyFocusMute() {
-  if (!focusTimer) return;
+  if (!focusTimer || focusTimer.getPhase() !== focus.PHASES.FOCUSING) return;
   const config = focusTimer.getConfig();
   if (!config.muteDuringFocus || !lastPlayerState || lastPlayerState.muted || focusMuteApplied) return;
-  focusMuteApplied = true;
-  runPlayerCommand('mute-toggle');
+  // IPC 保序，停止可先于下一次 player:state 回执；只撤销本次实际派发的静音。
+  focusMuteApplied = runPlayerCommand('mute-toggle');
+  if (focusMuteApplied) lastPlayerState.muted = true;
 }
 
 function startFocus(payload) {
@@ -1375,7 +1391,13 @@ function startFocus(payload) {
 
 function pauseFocus() {
   if (!focusTimer) return null;
-  focusTimer.pause(Date.now());
+  if (focusTimer.getPhase() !== focus.PHASES.FOCUSING) return focusStatus();
+  const now = Date.now();
+  if (focusTimer.getSnapshot(now).remainingMs === 0) {
+    focusTick();
+    return focusStatus();
+  }
+  focusTimer.pause(now);
   persistFocus(true);
   syncFocusTicker();
   return broadcastFocusState('pause');
@@ -1383,6 +1405,7 @@ function pauseFocus() {
 
 function resumeFocus() {
   if (!focusTimer) return null;
+  if (focusTimer.getPhase() !== focus.PHASES.PAUSED) return focusStatus();
   focusTimer.resume(Date.now());
   applyFocusMute();
   persistFocus(true);
@@ -1511,7 +1534,8 @@ function showPetForPresence(reason) {
 }
 
 function applyPresenceSuppression(reason) {
-  const result = presence.suppress(reason, { visible: petVisibleNow() });
+  // 首帧尚未到达时桌宠也预定显示，锁屏先于加载完成仍应在解锁后唤醒。
+  const result = presence.suppress(reason, { visible: petWindowAlive() && !IS_SNAPSHOT });
   if (result.shouldHide) hidePetForPresence(reason);
   refreshTrayMenu();
   broadcastSystemStatus();
@@ -1541,18 +1565,7 @@ function handlePowerEvent(type) {
 function forceRestorePet() {
   const result = presence.forceRestore();
   fullscreenUserOverrideUntil = Date.now() + 90 * 1000;
-  ensurePet();
-  if (petWindowAlive()) {
-    try {
-      petWindow.showInactive();
-    } catch {
-      /* ignore */
-    }
-    raisePet();
-    startCursorTracking();
-    syncPet();
-  }
-  sendToPet('pet:presence', { mode: 'wake', reason: 'manual', label: '手动恢复' });
+  if (result.shouldShow) showPetForPresence(presenceGuard.REASONS.MANUAL);
   refreshTrayMenu();
   broadcastSystemStatus();
   return result;
@@ -1896,17 +1909,18 @@ function startFullscreenWatcher() {
     );
     const state = { child, buffer: '' };
     fullscreenWatch = state;
-    child.on('error', () => {
-      // 没有 PowerShell / 被策略拦截：降级成「检测器不可用」，界面只显示说明。
+    const disconnected = () => {
+      if (fullscreenWatch !== state) return;
+      fullscreenWatch = null;
       fullscreenSupported = false;
-      if (fullscreenWatch === state) fullscreenWatch = null;
-    });
-    child.on('exit', () => {
-      if (fullscreenWatch === state) fullscreenWatch = null;
-    });
+      if (presence.has(presenceGuard.REASONS.FULLSCREEN)) releasePresenceSuppression(presenceGuard.REASONS.FULLSCREEN);
+    };
+    child.on('error', disconnected);
+    child.on('exit', disconnected);
     if (child.stdout) {
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk) => {
+        if (fullscreenWatch !== state) return;
         state.buffer += chunk;
         const lines = state.buffer.split(/\r?\n/);
         state.buffer = lines.pop() || '';
@@ -1937,7 +1951,7 @@ function syncFullscreenWatcher() {
     if (presence.has(presenceGuard.REASONS.FULLSCREEN)) releasePresenceSuppression(presenceGuard.REASONS.FULLSCREEN);
     return;
   }
-  startFullscreenWatcher();
+  if (!fullscreenWatch) startFullscreenWatcher();
 }
 
 // ---------------------------------------------------------------- Phase 7 · companion
@@ -1996,7 +2010,7 @@ function companionPublicConfig() {
         enabled: !!settings.companionAiEnabled,
         baseUrl,
         model,
-        apiKey: companionConfig.apiKey,
+        apiKey: modelKeyFor(baseUrl),
         preset: preset.id,
         requiresApiKey: preset.requiresApiKey,
       })
@@ -2017,7 +2031,7 @@ function companionPublicConfig() {
     webSearchEnabled: !!settings.webSearchEnabled,
     webSearchEngine: companionConfig.webSearchEngine,
     webSearchEngines: webSearch.ENGINE_LIST.map((entry) => ({ ...entry })),
-    hasWebSearchKey: !!companionConfig.webSearchKey,
+    hasWebSearchKey: !!currentSearchKey(),
     nativeSearch: !!settings.companionNativeSearch,
     streaming: true,
   };
@@ -2059,6 +2073,16 @@ function decryptSecret(encoded) {
 }
 
 // 密钥只以 safeStorage 密文形式落在 state.json，内存里也不参与任何日志 / 导出。
+// 保留旧配置，但切换服务商或自定义地址时不向其他来源发送旧凭据。
+function modelKeyFor(baseUrl) {
+  if (!baseUrl || !companionConfig.apiKey) return '';
+  return new URL(baseUrl).origin === companionConfig.apiKeyOrigin ? companionConfig.apiKey : '';
+}
+
+function currentSearchKey() {
+  return companionConfig.webSearchKeyEngine === companionConfig.webSearchEngine ? companionConfig.webSearchKey : '';
+}
+
 function loadCompanionConfig() {
   const saved = store ? store.get('companion') : null;
   const raw = saved && typeof saved === 'object' ? saved : {};
@@ -2070,10 +2094,15 @@ function loadCompanionConfig() {
     apiKeyEnc: typeof raw.apiKeyEnc === 'string' ? raw.apiKeyEnc : '',
     apiKey: '',
     webSearchEngine: webSearch.normalizeEngine(raw.webSearchEngine),
+    webSearchKeyEngine: webSearch.normalizeEngine(raw.webSearchKeyEngine || raw.webSearchEngine),
     webSearchKeyEnc: typeof raw.webSearchKeyEnc === 'string' ? raw.webSearchKeyEnc : '',
     webSearchKey: '',
   };
-  if (companionConfig.apiKeyEnc) companionConfig.apiKey = decryptSecret(companionConfig.apiKeyEnc);
+  if (companionConfig.apiKeyEnc) {
+    companionConfig.apiKey = decryptSecret(companionConfig.apiKeyEnc);
+    const originUrl = companion.validateBaseUrl(raw.apiKeyOrigin || raw.baseUrl || preset.baseUrl);
+    companionConfig.apiKeyOrigin = originUrl ? new URL(originUrl).origin : '';
+  }
   if (companionConfig.webSearchKeyEnc) companionConfig.webSearchKey = decryptSecret(companionConfig.webSearchKeyEnc);
 }
 
@@ -2085,13 +2114,19 @@ function persistCompanionConfig() {
     baseUrl: companionConfig.baseUrl,
     model: companionConfig.model,
     apiKeyEnc: companionConfig.apiKeyEnc,
+    apiKeyOrigin: companionConfig.apiKeyOrigin,
     webSearchEngine: companionConfig.webSearchEngine,
+    webSearchKeyEngine: companionConfig.webSearchKeyEngine,
     webSearchKeyEnc: companionConfig.webSearchKeyEnc,
   });
 }
 
 function updateCompanionConfig(patch) {
   const input = patch && typeof patch === 'object' ? patch : {};
+  if (typeof input.baseUrl === 'string' && input.baseUrl.trim() && !companion.validateBaseUrl(input.baseUrl)) {
+    throw new Error('模型地址格式不正确');
+  }
+  connectionTest?.abort();
   if (Object.prototype.hasOwnProperty.call(input, 'preset')) {
     const preset = companion.findPreset(input.preset);
     if (preset) {
@@ -2111,12 +2146,15 @@ function updateCompanionConfig(patch) {
   if (Object.prototype.hasOwnProperty.call(input, 'apiKey')) {
     const key = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
     if (key) {
+      const target = companionConfig.baseUrl || companion.resolvePreset(companionConfig.preset).baseUrl;
+      companionConfig.apiKeyOrigin = target ? new URL(target).origin : '';
       companionConfig.apiKey = key;
       companionConfig.apiKeyEnc = encryptSecret(key);
       companionLastRoute = '';
     } else {
       companionConfig.apiKey = '';
       companionConfig.apiKeyEnc = '';
+      companionConfig.apiKeyOrigin = '';
     }
   }
   if (Object.prototype.hasOwnProperty.call(input, 'webSearchEngine')) {
@@ -2128,6 +2166,7 @@ function updateCompanionConfig(patch) {
   } else if (Object.prototype.hasOwnProperty.call(input, 'webSearchKey')) {
     const key = typeof input.webSearchKey === 'string' ? input.webSearchKey.trim() : '';
     if (key) {
+      companionConfig.webSearchKeyEngine = companionConfig.webSearchEngine;
       companionConfig.webSearchKey = key;
       companionConfig.webSearchKeyEnc = encryptSecret(key);
     } else {
@@ -2244,7 +2283,7 @@ function companionEffectiveConfig() {
   const baseUrl = companionConfig.baseUrl || preset.baseUrl;
   const local = companion.isLocalBaseUrl(baseUrl);
   const requiresApiKey = preset.requiresApiKey !== false && !local;
-  const apiKey = typeof companionConfig.apiKey === 'string' ? companionConfig.apiKey : '';
+  const apiKey = modelKeyFor(baseUrl);
   return {
     preset,
     label: preset.label,
@@ -2385,10 +2424,13 @@ async function askCompanion(text) {
   if (!input) return { ok: false, error: 'empty', reply: '' };
   const context = companionContext();
   const requestId = ++companionRequestSeq;
-  companionBusyRequest = requestId;
+  companionBusyRequest?.controller.abort();
+  const controller = new AbortController();
+  companionBusyRequest = { requestId, controller };
   let result = null;
   try {
     result = await companion.converse(input, context, {
+      signal: controller.signal,
       router: settings.companionAiEnabled ? companionRouter : null,
       modelConfig: companionModelConfig(),
       // 最近 8 轮：扁平 role/content 最多 16 条。
@@ -2396,12 +2438,15 @@ async function askCompanion(text) {
       search: {
         enabled: !!settings.webSearchEnabled,
         engine: companionConfig.webSearchEngine,
-        apiKey: companionConfig.webSearchKey,
+        apiKey: currentSearchKey(),
         fetchImpl: networkFetch,
       },
       nativeSearch: !!settings.companionNativeSearch,
-      onPhase: (phase, payload) => sendCompanionPhase(phase, { ...(payload || {}), requestId }),
+      onPhase: (phase, payload) => {
+        if (!controller.signal.aborted) sendCompanionPhase(phase, { ...(payload || {}), requestId });
+      },
       onDelta: (delta) => {
+        if (controller.signal.aborted) return;
         const data = delta && typeof delta === 'object' ? delta : {};
         sendToMain('companion:delta', {
           requestId,
@@ -2427,9 +2472,8 @@ async function askCompanion(text) {
       reasoning: '',
     };
   } finally {
-    if (companionBusyRequest === requestId) companionBusyRequest = 0;
+    if (companionBusyRequest?.requestId === requestId) companionBusyRequest = null;
   }
-  companionLastRoute = result.reason || '';
   // 降级诊断：把"为什么这次是本地回答"透传给问答卡，绝不静默装傻。
   const effective = companionEffectiveConfig();
   const routeNotice = companion.formatRouteNotice({
@@ -2442,8 +2486,10 @@ async function askCompanion(text) {
   });
   const canEnableAi = !!(routeNotice && routeNotice.action === 'enable-ai');
   // 用户主动停止：保留渲染层已经收到的流式正文，不写历史、不弹气泡、不执行任何动作。
-  if (result.reason === companion.MODEL_REASONS.ABORTED) {
-    sendCompanionPhase('done', { summary: '', sources: 0, aborted: true });
+  if (controller.signal.aborted || result.reason === companion.MODEL_REASONS.ABORTED) {
+    if (requestId === companionRequestSeq && !quiting) {
+      sendCompanionPhase('done', { requestId, summary: '', sources: 0, aborted: true });
+    }
     return {
       ok: true,
       requestId,
@@ -2466,6 +2512,7 @@ async function askCompanion(text) {
     };
   }
   // 所有动作（包括模型标记提取出来的多条）都再过一遍主进程白名单闸门。
+  companionLastRoute = result.reason || '';
   const rawActions = Array.isArray(result.actions) && result.actions.length
     ? result.actions
     : result.action && result.action !== companion.ACTIONS.NONE
@@ -2479,7 +2526,7 @@ async function askCompanion(text) {
   }
   const sources = Array.isArray(result.sources) ? result.sources.slice(0, 5) : [];
   // done 阶段恢复桌宠默认态；气泡只说说一句摘要，完整答案留在播放器问答卡。
-  sendCompanionPhase('done', { summary, sources: sources.length });
+  sendCompanionPhase('done', { requestId, summary, sources: sources.length });
   petSay(summary || result.reply, result.mood);
   return {
     ok: true,
@@ -2507,11 +2554,13 @@ async function askCompanion(text) {
 /** 随时取消正在生成的回答（IPC companion:abort）。 */
 function abortCompanion() {
   if (!companionBusyRequest) return { ok: false, reason: 'idle' };
-  const aborted = companionRouter ? companionRouter.abort() : false;
-  return { ok: aborted, reason: aborted ? 'ok' : 'idle', requestId: companionBusyRequest };
+  const { controller, requestId } = companionBusyRequest;
+  controller.abort();
+  return { ok: true, reason: 'ok', requestId };
 }
 
 function clearCompanionHistory() {
+  abortCompanion();
   companionHistory = [];
   return { ok: true, count: 0 };
 }
@@ -2519,14 +2568,22 @@ function clearCompanionHistory() {
 /** 测试连接：不带任何密钥回显，只返回延迟与归类原因。 */
 async function testCompanionConnection(patch) {
   const input = patch && typeof patch === 'object' ? patch : {};
+  connectionTest?.abort();
   const preset = companion.resolvePreset(input.preset || companionConfig.preset);
-  const baseUrl = companion.validateBaseUrl(input.baseUrl) || companionConfig.baseUrl || preset.baseUrl;
-  const model = (typeof input.model === 'string' && input.model.trim()) || companionConfig.model || preset.model;
-  const apiKey = typeof input.apiKey === 'string' && input.apiKey.trim() ? input.apiKey.trim() : companionConfig.apiKey;
+  const changedPreset = preset.id !== companionConfig.preset;
+  const model = (typeof input.model === 'string' && input.model.trim()) || (!changedPreset && companionConfig.model) || preset.model;
+  const address = typeof input.baseUrl === 'string' ? input.baseUrl.trim() : '';
+  const baseUrl = address ? companion.validateBaseUrl(address) : (!changedPreset && companionConfig.baseUrl) || preset.baseUrl;
+  if (!baseUrl) {
+    return { ok: false, status: 0, latencyMs: 0, reason: 'bad-url', autoEnabled: false, message: '模型地址格式不正确', model };
+  }
+  const apiKey = typeof input.apiKey === 'string' && input.apiKey.trim() ? input.apiKey.trim() : modelKeyFor(baseUrl);
   const started = Date.now();
   if (!companionRouter) {
     return { ok: false, status: 0, latencyMs: 0, reason: 'unavailable', autoEnabled: false, message: '模型路由尚未初始化', model };
   }
+  const controller = new AbortController();
+  connectionTest = controller;
   const result = await companionRouter.complete(
     {
       enabled: true,
@@ -2541,13 +2598,18 @@ async function testCompanionConnection(patch) {
         { role: 'system', content: '你是连接测试助手，只回复「ok」。' },
         { role: 'user', content: '连接测试，请回复 ok' },
       ],
+      signal: controller.signal,
       maxTokens: 24,
       temperature: 0,
       stream: false,
       timeoutMs: 20000,
     }
   );
+  if (connectionTest === controller) connectionTest = null;
   const latencyMs = Date.now() - started;
+  if (controller.signal.aborted) {
+    return { ok: false, latencyMs, status: 0, reason: 'aborted', autoEnabled: false, message: '测试已取消', model };
+  }
   const reasons = {
     unconfigured: '还没填 API Key',
     'bad-url': 'baseUrl 格式不正确',
@@ -2587,6 +2649,7 @@ async function testCompanionConnection(patch) {
   // 测试通过：把这次新填的 baseUrl / model / apiKey 一并安全加密落盘，
   // 免得用户先点测试、忘了再点保存，导致刚填的 Key 只存在于一次请求里。
   const savePatch = {};
+  if (changedPreset) savePatch.preset = preset.id;
   if (typeof input.baseUrl === 'string' && companion.validateBaseUrl(input.baseUrl)) savePatch.baseUrl = input.baseUrl.trim();
   if (typeof input.model === 'string' && input.model.trim()) savePatch.model = input.model.trim();
   if (typeof input.apiKey === 'string' && input.apiKey.trim()) savePatch.apiKey = input.apiKey.trim();
@@ -2618,9 +2681,7 @@ function openCompanionInput() {
     setTimeout(() => sendToMain('companion:open-input', {}), 900);
     return true;
   }
-  if (isMini || !mainWindow.isVisible()) exitMini();
-  mainWindow.show();
-  mainWindow.focus();
+  exitMini();
   return sendToMain('companion:open-input', {});
 }
 
@@ -3183,7 +3244,18 @@ async function runLibraryTidy() {
     };
   }
   if (result && result.ok && result.changed) {
-    store.merge({ library: result.library, queue: result.queue });
+    const patch = { library: result.library };
+    if (Array.isArray(store.get('queue'))) patch.queue = result.queue;
+    if (result.removedIds.includes(store.get('lastTrackId'))) patch.lastTrackId = null;
+    const current = store.get('current');
+    if (current && (result.removedIds.includes(current.id) || result.removedPaths.includes(current.path))) {
+      patch.current = null;
+    }
+    if (!store.merge(patch)) {
+      result.ok = false;
+      result.error = 'save-failed';
+      result.message = '整理结果暂未写入磁盘，退出时会重试。';
+    }
   }
   result.elapsedMs = Date.now() - startedAt;
   result.at = Date.now();
@@ -3235,16 +3307,13 @@ function buildTray() {
 // 托盘菜单覆盖高频操作，并实时反映勾选状态。菜单项变化才重建，避免状态广播把托盘刷爆。
 function refreshTrayMenu() {
   if (!tray) return;
-  const mainVisible = !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !isMini);
+  const mainVisible = mainVisibleNow();
   const petVisible = petWindowAlive() && petWindow.isVisible();
   const summary = currentTrackSummary();
   const template = [
     {
       label: mainVisible ? '隐藏主播放器' : '打开主播放器',
-      click: () => {
-        if (mainVisible) hideMainToTray();
-        else exitMini();
-      },
+      click: toggleMainWindow,
     },
     {
       label: `播放 / 暂停 · ${summary}`,
@@ -3359,7 +3428,6 @@ function refreshTrayMenu() {
     '|sfx:' +
     (settings.sfxEnabled === false ? '0' : '1');
   if (signature === lastTraySignature) return;
-  lastTraySignature = signature;
   try {
     tray.setContextMenu(Menu.buildFromTemplate(template));
     const focusTip =
@@ -3369,6 +3437,7 @@ function refreshTrayMenu() {
     tray.setToolTip(
       (lastPlayerState && lastPlayerState.hasTrack ? `Lumi Music · ${summary}` : 'Lumi Music') + focusTip
     );
+    lastTraySignature = signature;
   } catch (err) {
     // 托盘在部分远程/无 shell 会话中不可用；记录后继续，不影响快捷键与播放。
     console.warn('[tray] menu update failed:', err && err.message ? err.message : err);
@@ -3376,6 +3445,48 @@ function refreshTrayMenu() {
 }
 
 // ---------------------------------------------------------------- ipc
+
+function savePlayerState(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return false;
+  const data = { ...patch };
+  // 密钥配置由独立 IPC 和系统加密接口管理，播放器的旧快照不能覆盖它。
+  delete data.companion;
+  delete data.__proto__;
+  if (data.settings && changeSettings(data.settings)) data.settings = settings;
+  else delete data.settings;
+  if (typeof data.muted === 'boolean') {
+    if (!data.muted) focusMuteApplied = false;
+    if (lastPlayerState.muted !== data.muted && !quiting) {
+      lastPlayerState.muted = data.muted;
+      sendToPet('player:state', lastPlayerState);
+      refreshTrayMenu();
+    }
+    // 专注自动静音是临时状态，重启时保留用户本来的静音选择。
+    if (focusMuteApplied) data.muted = false;
+  }
+  const saved = store.merge(data);
+  if (data.settings && !quiting) {
+    applySystemSettings();
+    broadcastSystemStatus();
+  }
+  return saved;
+}
+
+function localPathKey(file) {
+  const normalized = path.normalize(file);
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+function uniqueAudioFiles(files) {
+  const seen = new Set();
+  return files.filter((file) => {
+    if (typeof file !== 'string' || !AUDIO_EXT.has(path.extname(file).toLowerCase())) return false;
+    const key = localPathKey(file);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 function setupIpc() {
   doubleClickDelay = readWindowsDoubleClickDelay();
@@ -3386,19 +3497,14 @@ function setupIpc() {
     doubleClickDelay,
   }));
 
-  ipcMain.handle('state:load', () => store.data);
-  ipcMain.handle('state:save', (_e, patch) => {
-    if (!patch || typeof patch !== 'object') return true;
-    if (patch.settings && typeof patch.settings === 'object') {
-      // 设置项必须经过白名单合并，脏字段不能落盘；合并后立即重算常驻能力。
-      settings = systemShell.mergeSettings(settings, patch.settings);
-      store.merge({ ...patch, settings });
-      applySystemSettings();
-      broadcastSystemStatus();
-      return true;
-    }
-    store.merge(patch);
-    return true;
+  ipcMain.handle('state:load', () => {
+    const data = { ...store.data };
+    delete data.companion;
+    return data;
+  });
+  ipcMain.handle('state:save', (_e, patch) => savePlayerState(patch));
+  ipcMain.on('state:save-sync', (event, patch) => {
+    event.returnValue = savePlayerState(patch);
   });
 
   // 系统常驻状态：设置页与自动化验证都通过它读取快捷键/自启/托盘的真实状态。
@@ -3527,11 +3633,18 @@ function setupIpc() {
         /* skip unreadable */
       }
     }
-    return out;
+    return uniqueAudioFiles(out);
   });
 
   ipcMain.handle('library:read-meta', async (_e, files) => {
-    const arr = Array.isArray(files) ? files : [];
+    const arr = uniqueAudioFiles(Array.isArray(files) ? files : []);
+    const known = new Map();
+    const library = store.get('library');
+    if (Array.isArray(library)) {
+      for (const track of library) {
+        if (track?.id && typeof track.path === 'string') known.set(localPathKey(track.path), track.id);
+      }
+    }
     const results = [];
     for (const f of arr) {
       try {
@@ -3552,7 +3665,7 @@ function setupIpc() {
           coverUrl = 'lumi://cover/' + name;
         }
         results.push({
-          id: 'local-' + crypto.createHash('sha1').update(f).digest('hex').slice(0, 12),
+          id: known.get(localPathKey(f)) || 'local-' + crypto.createHash('sha1').update(f).digest('hex').slice(0, 12),
           kind: 'local',
           path: f,
           stream: 'lumi://file/' + encodeURIComponent(f).replace(/%2F/gi, '/'),
@@ -3599,7 +3712,7 @@ function setupIpc() {
   ipcMain.handle('lyrics:fetch', (_e, payload) => fetchLyricsForTrack(payload));
   ipcMain.handle('lyrics:ai-generate', (_e, payload) => generateLyricsWithAi(payload));
 
-  ipcMain.handle('win:minimize', () => hideMainToTray());
+  ipcMain.handle('win:minimize', () => enterMini());
   ipcMain.handle('win:close', () => mainWindow && mainWindow.close());
   ipcMain.handle('win:enter-mini', () => enterMini());
   ipcMain.handle('win:exit-mini', () => exitMini());
@@ -3692,8 +3805,15 @@ function setupIpc() {
 
   // 播放器状态 -> 宠物（通过主进程做中转，宠物窗口始终同步）
   ipcMain.on('player:state', (_e, state) => {
+    if (!state || typeof state !== 'object' || Array.isArray(state)) return;
     const previousPlaying = !!(lastPlayerState && lastPlayerState.playing);
-    lastPlayerState = state || lastPlayerState;
+    lastPlayerState = state;
+    if (state.muted === false) focusMuteApplied = false;
+    if (focusRestoreInfo.pendingMute) {
+      focusRestoreInfo.pendingMute = false;
+      applyFocusMute();
+    }
+    if (!lastPlayerState.playing) lastBeat = null;
     // Phase 7：今日听歌时长由主进程按播放态累计，供「我今天听了多久」回答。
     if (listenMeter) {
       try {
@@ -3712,7 +3832,7 @@ function setupIpc() {
         /* ignore */
       }
     }
-    if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('player:state', state);
+    sendToPet('player:state', state);
 
     // 切歌通知由通知策略器统一门控（免打扰 / 总开关 / 焦点抑制 / 冷却）。
     const key = trackNotificationKey(lastPlayerState);
@@ -3730,8 +3850,9 @@ function setupIpc() {
   });
 
   ipcMain.on('player:beat', (_e, beat) => {
+    if (!lastPlayerState.playing) return;
     lastBeat = beat;
-    if (petWindow && !petWindow.isDestroyed()) petWindow.webContents.send('player:beat', beat);
+    sendToPet('player:beat', beat);
   });
 
   ipcMain.on('pet:command', (_e, cmd) => {
@@ -4057,13 +4178,7 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (isMini) exitMini();
-    if (mainWindow) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
-  });
+  app.on('second-instance', exitMini);
 
   app.whenReady().then(async () => {
     const dir = userDir();
@@ -4107,6 +4222,7 @@ if (!gotLock) {
       const restored = focusTimer.restore(persistedFocus, Date.now());
       focusRestoreInfo = {
         restored: true,
+        pendingMute: focusTimer.getPhase() === focus.PHASES.FOCUSING,
         expired: !!restored.expired,
         expiredPhase: restored.expiredPhase || '',
         noticed: false,
@@ -4118,6 +4234,8 @@ if (!gotLock) {
     registerProtocol();
     setupIpc();
     setupPowerMonitor();
+    screen.on('display-removed', fitWindowsToDisplays);
+    screen.on('display-metrics-changed', fitWindowsToDisplays);
     createMainWindow();
     ensurePet();
 
@@ -4141,9 +4259,7 @@ if (!gotLock) {
     refreshTrayMenu();
     broadcastSystemStatus();
 
-    app.on('activate', () => {
-      if (mainWindow) mainWindow.show();
-    });
+    app.on('activate', exitMini);
   });
 
   app.on('will-quit', () => {
@@ -4162,6 +4278,11 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     quiting = true;
+    abortCompanion();
+    connectionTest?.abort();
+    screen.removeListener('display-removed', fitWindowsToDisplays);
+    screen.removeListener('display-metrics-changed', fitWindowsToDisplays);
+    stopWindowMorph();
     // 记录本次收工小时，供第二天的 next_day 引语使用。
     if (petMemory) {
       try {

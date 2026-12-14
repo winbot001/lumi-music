@@ -994,6 +994,62 @@ test('companion: SSE 多字节中文跨 chunk 不会被 TextDecoder 截断', asy
 
 // ---------------------------------------------------------------- DeepSeek UX 修复
 
+test('companion: 异常帧、截断 SSE 和坏 JSON 不把残片当成成功回复', async () => {
+  const config = { enabled: true, baseUrl: 'http://localhost/v1' };
+  const partial = 'data: {"choices":[{"delta":{"content":"半句"}}]}\n\n';
+  for (const body of [partial, partial + 'data: {"error":{"message":"error"}}\n\ndata: [DONE]\n\n']) {
+    const router = createModelRouter({ fetchImpl: async () => sseResponse([body]) });
+    const result = await router.complete(config, { stream: true });
+    assert.equal(result.reason, 'parse');
+    assert.equal(result.text, '');
+  }
+  const router = createModelRouter({ fetchImpl: async () => new Response('{') });
+  assert.equal((await router.complete(config)).reason, 'parse');
+});
+
+test('companion: DONE 立即回收流，忽略尾随帧，取消后立即重试隔离结果', async () => {
+  const config = { enabled: true, baseUrl: 'http://localhost/v1' };
+  const frame = 'data: {"choices":[{"delta":{"content":"样本"}}]}\n\n';
+  let cancelled = false;
+  let resolveOld;
+  const old = new Promise((resolve) => { resolveOld = resolve; });
+  const stream = new ReadableStream({
+    start(controller) { controller.enqueue(frame + 'data: [DONE]\n\n' + frame); },
+    cancel() { cancelled = true; },
+  });
+  let count = 0;
+  const router = createModelRouter({
+    fetchImpl: () => ++count === 1 ? old : { ok: true, body: stream },
+  });
+  const pending = router.complete(config);
+  router.abort();
+  const retry = router.complete(config, { stream: true });
+  resolveOld(Response.json({ choices: [{ message: { content: '迟到' } }] }));
+  assert.equal((await pending).reason, 'aborted');
+  assert.equal((await retry).text, '样本');
+  assert.equal(cancelled, true);
+});
+
+test('companion: 搜索阶段停止中断并发请求，不进入模型阶段', async () => {
+  const controller = new AbortController();
+  const pending = [];
+  let calls = 0;
+  const answer = converse('解释一下蓝天的成因', CTX, {
+    signal: controller.signal,
+    router: { complete() { calls++; } },
+    search: {
+      enabled: true, force: true,
+      fetchImpl: (_url, { signal }) => new Promise((resolve) => pending.push({ signal, resolve })),
+    },
+  });
+  controller.abort();
+  assert.ok(pending.length > 0);
+  for (const request of pending) request.resolve({ ok: false, status: 503 });
+  assert.equal((await answer).reason, 'aborted');
+  assert.ok(pending.every((request) => request.signal.aborted));
+  assert.equal(calls, 0);
+});
+
 test('companion: 自动启用判定 — 保存不自动开，测试连接通过才自动开', () => {
   // 1. 只是保存配置（即使这次填了新 Key / 切了免 Key 预设）：绝不自动开启。
   assert.equal(
