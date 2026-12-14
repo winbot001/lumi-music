@@ -3,102 +3,100 @@
 )
 
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot\portable.ps1"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$distRoot = Join-Path $projectRoot 'dist'
+$version = (Get-Content -Raw -Encoding UTF8 -LiteralPath "$projectRoot\package.json" | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid package version' }
+$cert = Get-LumiSigner
 
-$projectRoot = [System.IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot)).TrimEnd('\')
-$distRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot "dist")).TrimEnd('\')
-$outputDir = [System.IO.Path]::GetFullPath((Join-Path $distRoot "Lumi Music")).TrimEnd('\')
-
-function Assert-PathInside([string]$Path, [string]$Parent) {
-  $prefix = $Parent.TrimEnd('\') + '\'
-  if (-not $Path.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw "Refusing to modify a path outside the project: $Path"
+if (!$ElectronDist) {
+  $ElectronDist = "$projectRoot\node_modules\electron\dist"
+  if (!(Test-Path -LiteralPath "$ElectronDist\electron.exe")) {
+    $ElectronDist = 'F:\VS_t\winbots-completion\apps\desktop\node_modules\electron\dist'
   }
 }
-
-Assert-PathInside $distRoot $projectRoot
-Assert-PathInside $outputDir $projectRoot
-
-if (-not $ElectronDist) {
-  $candidates = @(
-    (Join-Path $projectRoot "node_modules\electron\dist"),
-    "F:\VS_t\winbots-completion\apps\desktop\node_modules\electron\dist"
-  )
-  $ElectronDist = $candidates |
-    Where-Object { Test-Path -LiteralPath (Join-Path $_ "electron.exe") } |
-    Select-Object -First 1
+$ElectronDist = (Resolve-Path -LiteralPath $ElectronDist).Path
+# Pinned to electron-v37.10.3-win32-x64.zip (npm electron/checksums.json).
+$sourceHash = '8D205E25B40DA3ADA4A08C92F32BFBD8E8D38EDB4BFE443DEEA77FC9DE685BAC'
+$rcedit = "$projectRoot\tools\rcedit-x64.exe"
+if (!(Test-Path -LiteralPath $rcedit)) {
+  $rcedit = "$env:LOCALAPPDATA\electron-builder\Cache\winCodeSign\winCodeSign-2.6.0\rcedit-x64.exe"
+}
+if ((Get-FileHash -LiteralPath $rcedit).Hash -ne 'AB53500D556FD824636621BCA7DBECD8583BA181891C3E9EFDCF16B72A28B0CD') {
+  throw 'Expected winCodeSign 2.6.0 rcedit-x64.exe'
 }
 
-if (-not $ElectronDist -or -not (Test-Path -LiteralPath (Join-Path $ElectronDist "electron.exe"))) {
-  throw "Electron runtime was not found. Install dependencies with npm install, or pass -ElectronDist <electron dist folder>."
+$stage = Join-Path $projectRoot ('.agent-progress\portable-' + [guid]::NewGuid())
+$outputDir = Join-Path $stage 'Lumi Music'
+New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+Write-Host "Staging in $stage"
+$files = @{}
+function Copy-Payload($Source, $Name) {
+  $target = Join-Path $outputDir $Name
+  $files[$Name] = (Get-FileHash -LiteralPath $Source).Hash
+  [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
+  Copy-Item -LiteralPath $Source -Destination $target
 }
 
-$ElectronDist = [System.IO.Path]::GetFullPath($ElectronDist).TrimEnd('\')
-
-Write-Host "Building Lumi Music..."
-if (Test-Path -LiteralPath $outputDir) {
-  Remove-Item -LiteralPath $outputDir -Recurse -Force
+# Hash the complete runtime manifest (UTF-8, ordinal "path SHA256" rows, LF).
+# Only the Electron sample app is omitted from the upstream archive.
+Copy-Payload "$ElectronDist\electron.exe" 'Lumi Music.exe'
+if ($files['Lumi Music.exe'] -ne $sourceHash) { throw 'Expected original Electron 37.10.3 x64' }
+$runtime = Get-ChildItem -LiteralPath $ElectronDist -File -Force | Where-Object Name -ne 'electron.exe'
+foreach ($item in $runtime) { Copy-Payload $item.FullName $item.Name }
+foreach ($item in Get-ChildItem -LiteralPath "$ElectronDist\locales" -File -Force) {
+  Copy-Payload $item.FullName "locales\$($item.Name)"
 }
-New-Item -ItemType Directory -Path $outputDir | Out-Null
-
-Get-ChildItem -LiteralPath $ElectronDist -Force |
-  Copy-Item -Destination $outputDir -Recurse -Force
-
-$runtimeResources = Join-Path $outputDir "resources"
-New-Item -ItemType Directory -Path $runtimeResources -Force | Out-Null
-$defaultApp = Join-Path $runtimeResources "default_app.asar"
-if (Test-Path -LiteralPath $defaultApp) {
-  Remove-Item -LiteralPath $defaultApp -Force
+[string[]]$rows = foreach ($name in $files.Keys) {
+  if ($name -eq 'Lumi Music.exe') { "electron.exe $sourceHash" }
+  else { "$name $($files[$name])" }
 }
-
-$appDir = Join-Path $runtimeResources "app"
-New-Item -ItemType Directory -Path $appDir -Force | Out-Null
-foreach ($item in @("lib", "renderer", "main.js", "preload.js", "package.json")) {
-  Copy-Item -LiteralPath (Join-Path $projectRoot $item) -Destination $appDir -Recurse -Force
+[Array]::Sort($rows, [StringComparer]::Ordinal)
+$sha = [Security.Cryptography.SHA256]::Create()
+$manifest = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($rows -join "`n")))
+$sha.Dispose()
+if ([BitConverter]::ToString($manifest).Replace('-', '') -ne '87D8DD0AD6653D58142D2C8A6130C0DB66977FABC041B12AA911861FBD4BBB63') {
+  throw 'Electron runtime files differ from the pinned 37.10.3 x64 distribution'
 }
-# Phase 7 全屏/会议抑制由主进程调用 tools/fullscreen-watch.ps1，漏打会让抑制静默失效。
-$toolsSrc = Join-Path $projectRoot "tools\fullscreen-watch.ps1"
-if (Test-Path -LiteralPath $toolsSrc) {
-  $toolsDst = Join-Path $appDir "tools"
-  New-Item -ItemType Directory -Path $toolsDst -Force | Out-Null
-  Copy-Item -LiteralPath $toolsSrc -Destination $toolsDst -Force
-} else {
-  Write-Warning "tools\fullscreen-watch.ps1 not found; fullscreen suppression will degrade silently."
+# Never recurse into untracked profiles, previews or test output.
+$appFiles = git -C $projectRoot ls-files -- lib renderer assets ':!assets/preview'
+if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate tracked application resources' }
+foreach ($required in @('assets/icon.ico','renderer/index.html','renderer/app.js','renderer/pet.html',
+    'renderer/pet.js','renderer/lyrics.html','renderer/lyrics.js','lib/store.js')) {
+  if ($appFiles -notcontains $required) { throw "Missing resource: $required" }
 }
-$assetsDst = Join-Path $appDir "assets"
-New-Item -ItemType Directory -Path $assetsDst | Out-Null
-Get-ChildItem -LiteralPath (Join-Path $projectRoot "assets") -Force |
-  Where-Object { $_.Name -ne "preview" } |
-  Copy-Item -Destination $assetsDst -Recurse -Force
-
-$exe = Join-Path $outputDir "Lumi Music.exe"
-Move-Item -LiteralPath (Join-Path $outputDir "electron.exe") -Destination $exe -Force
-
-$iconIco = Join-Path $projectRoot "assets\icon.ico"
-$rceditCandidates = @(
-  (Join-Path $projectRoot "tools\rcedit-x64.exe")
-)
-$cacheRoot = Join-Path $env:LOCALAPPDATA "electron-builder\Cache\winCodeSign"
-if (Test-Path -LiteralPath $cacheRoot) {
-  $rceditCandidates += (Get-ChildItem -LiteralPath $cacheRoot -Recurse -Filter "rcedit-x64.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
-}
-$rcedit = $rceditCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-if ($rcedit -and (Test-Path -LiteralPath $iconIco)) {
-  & $rcedit $exe --set-icon $iconIco --set-version-string ProductName "Lumi Music" --set-version-string FileDescription "Lumi Music" --set-version-string OriginalFilename "Lumi Music.exe" --set-file-version 2.0.0 --set-product-version 2.0.0
-  if ($LASTEXITCODE -ne 0) {
-    throw "rcedit failed with exit code $LASTEXITCODE"
+foreach ($item in $appFiles + @('main.js','preload.js','package.json','tools/fullscreen-watch.ps1')) {
+  $name = $item.Replace('/', '\')
+  if ($name -notmatch '^(lib\\[\w-]+\.js|renderer\\[\w-]+\.(js|css|html)|assets\\(covers\\demo-\d+\.svg|icon(-64)?\.png|tray\.png|icon\.ico)|main\.js|preload\.js|package\.json|tools\\fullscreen-watch\.ps1)$') {
+    throw "Unexpected application file: $name"
   }
-  Write-Host "Stamped exe icon & metadata via: $rcedit"
-} else {
-  Write-Warning "rcedit-x64.exe or assets\icon.ico not found; executable keeps default Electron icon."
+  Copy-Payload "$projectRoot\$name" "resources\app\$name"
 }
+
+$exe = Join-Path $outputDir 'Lumi Music.exe'
+
+if ((Get-FileHash -LiteralPath $exe).Hash -ne $sourceHash) { throw 'Expected original Electron 37.10.3 x64' }
+Write-Host "Original Electron SHA256 $sourceHash"
+& $rcedit $exe --set-icon "$outputDir\resources\app\assets\icon.ico" --set-version-string ProductName "Lumi Music" --set-version-string FileDescription "Lumi Music" --set-version-string OriginalFilename "Lumi Music.exe" --set-file-version $version --set-product-version $version
+if ($LASTEXITCODE -ne 0) { throw "rcedit failed: $LASTEXITCODE" }
+
+# Any PE resource change must precede signing.
+$signature = Set-AuthenticodeSignature -LiteralPath $exe -Certificate $cert -HashAlgorithm SHA256
+if ($signature.Status -ne 'Valid') { throw $signature.StatusMessage }
+$signedHash = (Get-FileHash -LiteralPath $exe).Hash
+$files['Lumi Music.exe'] = $signedHash
+Write-LumiShortcut "$outputDir\启动 Lumi Music.lnk"
 
 $readme = @(
-  'Lumi Music v2.0.0（Windows 绿色免安装版）',
+  "Lumi Music v$version（Windows 绿色免安装版）",
   '',
   '【启动方法】',
   '1. 请先将整个压缩包完整解压到本地文件夹（不要在压缩包内直接双击）。',
-  '2. 双击“Lumi Music.exe”即可启动。',
-  '3. 若 Windows 首次弹出安全提示，点击“更多信息 -> 仍要运行”即可。',
+  '2. 双击「Lumi Music.exe」启动，也可使用同目录「启动 Lumi Music」快捷方式。',
+  '3. 请保留整个文件夹结构。快捷方式图标来自 resources\app\assets\icon.ico。',
+  "4. 签名主体为 $($cert.Subject)。自签证书仅在已信任它的系统上有效，Windows 仍可能显示安全提示。",
   '',
   '【导入音乐】',
   '- 直接把音乐文件或文件夹拖进窗口，或在设置页「曲库管理」里选择目录导入。',
@@ -137,5 +135,33 @@ $readme = @(
   '- 想彻底移除：直接删除程序文件夹即可，本地音乐文件不受影响。'
 )
 Set-Content -LiteralPath (Join-Path $outputDir "使用说明.txt") -Value $readme -Encoding UTF8
+foreach ($name in @('启动 Lumi Music.lnk','使用说明.txt')) {
+  $files[$name] = (Get-FileHash -LiteralPath "$outputDir\$name").Hash
+}
+Assert-LumiPackage $outputDir $files $cert $version $signedHash
 
-Write-Host "Done: $exe"
+$zipName = "Lumi-Music-v$version-win-portable.zip"
+$zip = Join-Path $stage $zipName
+[IO.Compression.ZipFile]::CreateFromDirectory($outputDir, $zip, 'Optimal', $true, [Text.Encoding]::UTF8)
+$check = Join-Path $stage 'unpacked'
+[IO.Compression.ZipFile]::ExtractToDirectory($zip, $check, [Text.Encoding]::UTF8)
+Assert-LumiPackage "$check\Lumi Music" $files $cert $version $signedHash
+
+# Only publish after both copies pass. Keep previous outputs for recovery.
+[IO.Directory]::CreateDirectory($distRoot) | Out-Null
+$backup = Join-Path $stage 'previous'
+[IO.Directory]::CreateDirectory($backup) | Out-Null
+$oldDir = Join-Path $distRoot 'Lumi Music'
+$oldZip = Join-Path $distRoot $zipName
+try {
+  if (Test-Path -LiteralPath $oldDir) { [IO.Directory]::Move($oldDir, "$backup\Lumi Music") }
+  if (Test-Path -LiteralPath $oldZip) { [IO.File]::Move($oldZip, "$backup\$zipName") }
+  [IO.Directory]::Move($outputDir, $oldDir)
+  [IO.File]::Move($zip, $oldZip)
+} catch {
+  if (!(Test-Path -LiteralPath $outputDir)) { [IO.Directory]::Move($oldDir, $outputDir) }
+  if (Test-Path -LiteralPath "$backup\Lumi Music") { [IO.Directory]::Move("$backup\Lumi Music", $oldDir) }
+  if (Test-Path -LiteralPath "$backup\$zipName") { [IO.File]::Move("$backup\$zipName", $oldZip) }
+  throw
+}
+Write-Host "Done: $oldZip"

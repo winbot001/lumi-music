@@ -1146,6 +1146,8 @@ function togglePetVisibility() {
 }
 
 function refreshAutoLaunch() {
+  // 打包后的离屏验收也不能修改用户的系统登录项。
+  if (IS_SNAPSHOT) return autoLaunchState;
   // 开发态（!app.isPackaged）只持久化开关，不写 Windows 注册表 / macOS 登录项。
   autoLaunchState = systemShell.applyAutoLaunch({
     app,
