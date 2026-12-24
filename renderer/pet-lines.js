@@ -61,7 +61,7 @@
       label: '久置唤醒',
     },
     interact: {
-      subs: ['hover', 'head', 'antenna', 'core', 'arm', 'longpress', 'dizzy', 'stare_avoid', 'wooden_fish', 'typing_work', 'sweeping_tidy', 'charging_sip'],
+      subs: ['hover', 'head', 'antenna', 'core', 'arm', 'longpress', 'dizzy', 'stare_avoid', 'wooden_fish', 'charging_sip'],
       mood: 'idle',
       label: '悬停 / 部位触摸',
     },
@@ -347,18 +347,6 @@
         '木鱼不响，人先静下来。',
         '功德 +1，我记着数。',
         '别急，跟着这个节奏慢慢敲。',
-      ],
-      typing_work: [
-        '键盘敲得再响，也改不了 bug。',
-        '我在打字，看起来像在工作。',
-        '假装很忙，也是一种忙。',
-        '代码写得慢，但确实在写。',
-      ],
-      sweeping_tidy: [
-        '地上的碎屑，我扫干净。',
-        '扫完这一遍，就当今天重新开始。',
-        '扫帚一挥，桌面清爽。',
-        '灰尘归位，歌单也归位。',
       ],
       charging_sip: [
         '先歇会儿，充点电。',

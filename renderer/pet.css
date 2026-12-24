@@ -2161,15 +2161,11 @@ body.preview .debug-panel {
 }
 
 body.stance-wooden_fish #propLayer,
-body.stance-typing_work #propLayer,
-body.stance-sweeping_tidy #propLayer,
 body.stance-charging_sip #propLayer {
   display: inline;
 }
 
 body.stance-wooden_fish #propLayer .prop-wooden-fish,
-body.stance-typing_work #propLayer .prop-typing,
-body.stance-sweeping_tidy #propLayer .prop-sweeping,
 body.stance-charging_sip #propLayer .prop-charging {
   display: inline;
 }
@@ -2346,202 +2342,7 @@ body.freeze #propLayer * {
   }
 }
 
-/* --- 2) 打字工作 -------------------------------------------------- */
-
-.holo-halo ellipse {
-  fill: rgba(86, 230, 236, 0.1);
-  stroke: rgba(110, 244, 246, 0.28);
-  stroke-width: 0.8;
-  animation: prop-holo-halo 3.6s ease-in-out infinite;
-}
-
-.holo-board {
-  animation: prop-holo-float 3.4s ease-in-out infinite;
-}
-
-.holo-deck {
-  fill: url(#holoPanelGrad);
-}
-
-.holo-edge {
-  fill: none;
-  stroke: rgba(140, 250, 253, 0.78);
-  stroke-width: 1.2;
-}
-
-.holo-screen-line {
-  stroke: rgba(143, 251, 255, 0.5);
-  stroke-width: 0.7;
-  stroke-linecap: round;
-}
-
-.holo-keys .key {
-  fill: #8ffbff;
-  opacity: 0.5;
-  animation: prop-key-glow 1.9s ease-in-out infinite;
-}
-
-.holo-keys .key:nth-child(2n) {
-  animation-delay: 0.22s;
-}
-
-.holo-keys .key:nth-child(3n) {
-  animation-delay: 0.44s;
-}
-
-.holo-keys .key:nth-child(5n) {
-  animation-delay: 0.66s;
-}
-
-.holo-beam {
-  fill: url(#holoBeamGrad);
-  opacity: 0.35;
-  animation: prop-holo-beam 2.6s ease-in-out infinite;
-}
-
-.holo-cursor rect {
-  fill: #8ffbff;
-  opacity: 0.9;
-  animation: prop-holo-cursor 1.1s steps(1, end) infinite;
-}
-
-@keyframes prop-holo-float {
-  0%,
-  100% {
-    transform: rotate(-7deg) translateY(0);
-  }
-  50% {
-    transform: rotate(-7deg) translateY(-1.6px);
-  }
-}
-
-@keyframes prop-holo-halo {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
-    opacity: 0.85;
-  }
-}
-
-@keyframes prop-key-glow {
-  0%,
-  100% {
-    opacity: 0.32;
-  }
-  42% {
-    opacity: 0.95;
-  }
-}
-
-@keyframes prop-holo-beam {
-  0%,
-  100% {
-    opacity: 0.18;
-  }
-  50% {
-    opacity: 0.48;
-  }
-}
-
-@keyframes prop-holo-cursor {
-  0%,
-  48% {
-    opacity: 0.95;
-  }
-  49%,
-  100% {
-    opacity: 0.12;
-  }
-}
-
-/* --- 3) 扫地整理 -------------------------------------------------- */
-
-.broom-rig {
-  transform-box: view-box;
-  transform-origin: 196px 236px;
-  animation: prop-broom-sweep 2.6s ease-in-out infinite;
-}
-
-.broom-shaft {
-  fill: none;
-  stroke: url(#broomGrad);
-  stroke-width: 4.2;
-  stroke-linecap: round;
-}
-
-.broom-grip {
-  fill: none;
-  stroke: rgba(143, 251, 255, 0.6);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-}
-
-.broom-plate {
-  fill: #3d4954;
-  stroke: #8d9aa6;
-  stroke-width: 0.8;
-}
-
-.broom-fiber {
-  fill: none;
-  stroke: #c8d6e2;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  opacity: 0.9;
-}
-
-.broom-static {
-  fill: #8ffbff;
-  opacity: 0.7;
-}
-
-.dust {
-  fill: url(#dustGrad);
-  opacity: 0;
-}
-
-.dust-1 {
-  animation: prop-dust 2.6s ease-out infinite;
-}
-
-.dust-2 {
-  animation: prop-dust 2.6s ease-out 0.7s infinite;
-}
-
-.dust-3 {
-  animation: prop-dust 2.6s ease-out 1.5s infinite;
-}
-
-@keyframes prop-broom-sweep {
-  0%,
-  100% {
-    transform: rotate(-6deg);
-  }
-  44% {
-    transform: rotate(7deg);
-  }
-  62% {
-    transform: rotate(3deg);
-  }
-}
-
-@keyframes prop-dust {
-  0% {
-    opacity: 0;
-    transform: translate(0, 0) scale(0.7);
-  }
-  22% {
-    opacity: 0.95;
-  }
-  100% {
-    opacity: 0;
-    transform: translate(-8px, -8px) scale(0.4);
-  }
-}
-
-/* --- 4) 捧杯休息 -------------------------------------------------- */
+/* --- 2) 捧杯休息 -------------------------------------------------- */
 
 .cup-glow {
   fill: url(#cupGlowGrad);
@@ -2750,3 +2551,16 @@ body.companion-thinking .core-halo {
     animation: none;
   }
 }
+
+/* Silent one-shot performance stage; hit area and OS window remain stationary. */
+.pet-action-video {
+  position: absolute; left: -4px; bottom: 0; width: 96px; height: 96px;
+  display: none; pointer-events: none; object-fit: contain;
+  border-radius: 16px; z-index: 4; background: transparent;
+  box-shadow: 0 2px 7px rgba(20,40,50,.22);
+}
+body.video-action-active .pet-action-video { display: block; }
+body[data-video-action="dance"] .pet-action-video,
+body[data-video-action="kungfu"] .pet-action-video { border-radius: 0; box-shadow: none; }
+body.video-action-active .lean-layer,
+body.video-action-active .pet-shadow { visibility: hidden; }

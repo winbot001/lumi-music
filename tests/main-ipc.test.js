@@ -80,8 +80,12 @@ async function boot(t, initial = {}) {
       this.emit('hide');
     }
   }
+  const dialog={showMessageBox:async()=>({response:0})};
+  const publicWeb={calls:[],readPublicPage:async url=>{publicWeb.calls.push(url);return {ok:true,title:'Synthetic page',text:url.includes('next')?'Synthetic next text':'Synthetic first text',links:[{url:'https://example.net/next',label:'Next'}]};}};
+  const desktopCapturer={getSources:async()=>[{id:'window:1234:0',name:'Synthetic editor'}]};
+  const windowHelper={calls:[],invoke:async req=>{windowHelper.calls.push({mode:req.mode,handle:req.handle,detail:req.detail});return req.mode==='inspect'?{ok:true,reason:'controls-read',controls:[{kind:'TabItem',name:'Synthetic tab',enabled:true,selectable:true,controlId:'42,7',selected:false},{kind:'Button',name:'Do not invoke',enabled:true}]}:req.mode==='select-tab'?{ok:true,reason:'tab-selected-confirmed'}:{ok:true,reason:'foreground-confirmed'};}};
   const electron = {
-    app, ipcMain, powerMonitor, screen, net, BrowserWindow: Window,
+    app, ipcMain, powerMonitor, screen, net, dialog, desktopCapturer, BrowserWindow: Window,
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
     Tray: class { constructor() { return tray; } },
     Menu: { buildFromTemplate: (items) => items },
@@ -99,6 +103,8 @@ async function boot(t, initial = {}) {
       require(name) {
         if (name === 'electron') return electron;
         if (name === 'node:child_process') return {};
+        if (name === './lib/agent-web-read') return publicWeb;
+        if (name === './lib/agent-window-tools') return {...localRequire(name),invokeWindowsHelper:windowHelper.invoke};
         if (name === './lib/online') return load(localRequire.resolve(name));
         if (name === './lib/metadata') return { readTrackMetaAsync: async () => ({ title: '样本', size: 1 }) };
         return localRequire(name);
@@ -121,7 +127,7 @@ async function boot(t, initial = {}) {
   main.emit('ready-to-show');
   for (const win of windows) win.webContents.emit('did-finish-load');
   const invoke = (name, ...args) => handlers.get(name)({ sender: main.webContents }, ...args);
-  return { app, ipcMain, invoke, main, pet, powerMonitor, screen, display, tray, shortcuts, net, file };
+  return { app, ipcMain, invoke, main, pet, powerMonitor, screen, display, tray, shortcuts, net, dialog, windowHelper, publicWeb, file };
 }
 
 test('快捷键收起桌宠后，最小化、恢复、重载及锁屏期间都遵守可见性守卫', async (t) => {
@@ -321,6 +327,9 @@ test('导入去重沿用已收藏曲目的旧 id，preload 仅在退出前同步
   const window = new EventTarget();
   let bridge;
   let syncWrites = 0;
+  const dialog={showMessageBox:async()=>({response:0})};
+  const desktopCapturer={getSources:async()=>[{id:'window:1234:0',name:'Synthetic editor'}]};
+  const windowHelper={calls:[],invoke:async req=>{windowHelper.calls.push({mode:req.mode,handle:req.handle,detail:req.detail});return req.mode==='inspect'?{ok:true,reason:'controls-read',controls:[{kind:'TabItem',name:'Synthetic tab',enabled:true,selectable:true,controlId:'42,7',selected:false},{kind:'Button',name:'Do not invoke',enabled:true}]}:req.mode==='select-tab'?{ok:true,reason:'tab-selected-confirmed'}:{ok:true,reason:'foreground-confirmed'};}};
   const electron = {
     contextBridge: { exposeInMainWorld(_name, api) { bridge = api; } },
     ipcRenderer: {
@@ -356,6 +365,9 @@ test('播放器退出快照立即写盘，迟到的普通保存不能恢复已�
   const window = new EventTarget();
   let delayedWrite;
   let delay = false;
+  const dialog={showMessageBox:async()=>({response:0})};
+  const desktopCapturer={getSources:async()=>[{id:'window:1234:0',name:'Synthetic editor'}]};
+  const windowHelper={calls:[],invoke:async req=>{windowHelper.calls.push({mode:req.mode,handle:req.handle,detail:req.detail});return req.mode==='inspect'?{ok:true,reason:'controls-read',controls:[{kind:'TabItem',name:'Synthetic tab',enabled:true,selectable:true,controlId:'42,7',selected:false},{kind:'Button',name:'Do not invoke',enabled:true}]}:req.mode==='select-tab'?{ok:true,reason:'tab-selected-confirmed'}:{ok:true,reason:'foreground-confirmed'};}};
   const electron = {
     contextBridge: { exposeInMainWorld(name, api) { window[name] = api; } },
     ipcRenderer: {
@@ -418,4 +430,290 @@ test('播放器退出快照立即写盘，迟到的普通保存不能恢复已�
   earlierWrite();
   assert.deepEqual(read().library, []);
   assert.equal(read().muted, true);
+});
+
+function bindAgentRenderer(main, ipcMain) {
+  // Exercise the real renderer action verifier with an isolated fake audio state.
+  const { createExecutor } = require('../renderer/agent-player-actions');
+  const state = { volume: 0.6, audioVolume: 0.6, muted: false, audioMuted: false };
+  const executor = createExecutor({
+    snapshot: () => ({ ...state }),
+    readQuery: (query) => query === 'volume' ? { volume: state.audioVolume, muted: state.audioMuted } : query === 'next' ? { kind: 'known', title: 'Next Track', artist: 'Test Artist', path: 'private' } : query === 'queue-count' ? { count: 2 } : null,
+    operations: {
+      'volume-up': (delta) => { state.volume = state.audioVolume = Number((state.volume + delta).toFixed(2)); },
+      'volume-down': (delta) => { state.volume = state.audioVolume = Number((state.volume + delta).toFixed(2)); },
+      'volume-set': (value) => { state.volume = state.audioVolume = value; },
+    },
+  });
+  const send = main.webContents.send;
+  main.webContents.send = (channel, payload) => {
+    send(channel, payload);
+    if (channel === 'agent:player-command') {
+      executor.execute(payload).then((ack) => ipcMain.emit('agent:player-result', { sender: main.webContents }, ack));
+    }
+  };
+  return state;
+}
+
+test('AI 伴侣的相对音量命令确实送往播放器并校验真实回执', async (t) => {
+  const { invoke, main, ipcMain } = await boot(t);
+  const state = bindAgentRenderer(main, ipcMain);
+  ipcMain.emit('player:state', {}, { playing: true, hasTrack: true, title: '样本', volume: 0.6 });
+  const louder = await invoke('companion:ask', '声音大一点');
+  assert.equal(louder.action, 'volume-up');
+  assert.equal(louder.actionReceipts[0].status, 'completed');
+  assert.equal(louder.actionReceipts[0].reason, 'renderer-confirmed');
+  assert.equal(state.audioVolume, 0.65);
+  assert.ok(main.events.some(([channel, data]) => channel === 'agent:player-command' && data.action === 'volume-up' && data.args.delta === 0.05));
+  const quieter = await invoke('companion:ask', '太吵了，调小点');
+  assert.equal(quieter.action, 'volume-down');
+  assert.equal(quieter.actionReceipts[0].status, 'completed');
+  assert.equal(state.audioVolume, 0.6);
+});
+
+test('Agent 只在播放器回执后确认，播放器不可用时不报告已执行', async (t) => {
+  const { invoke, main, ipcMain } = await boot(t);
+  bindAgentRenderer(main, ipcMain);
+  const accepted = await invoke('companion:ask', '声音大一点');
+  assert.equal(accepted.actionReceipts[0].status, 'completed');
+  main.isDestroyed = () => true;
+  const failed = await invoke('companion:ask', '声音大一点');
+  assert.equal(failed.action, 'none');
+  assert.equal(failed.actionReceipts[0].status, 'failed');
+  assert.match(failed.reply, /未能执行/);
+});
+
+test('Agent 播放器指令等待期间允许取消，迟到/伪造回执不能完成请求', async (t) => {
+  const { invoke, main, ipcMain } = await boot(t);
+  const request = invoke('companion:ask', '声音大一点');
+  await new Promise(setImmediate);
+  const command = main.events.find(([channel]) => channel === 'agent:player-command')[1];
+  ipcMain.emit('agent:player-result', { sender: {} }, { id: command.id, ok: true });
+  const cancelled = await invoke('companion:abort');
+  assert.equal(cancelled.ok, true);
+  const response = await request;
+  assert.equal(response.aborted, true);
+  assert.equal(response.actionReceipts[0].status, 'cancelled');
+  ipcMain.emit('agent:player-result', { sender: main.webContents }, { id: command.id, ok: true });
+  assert.equal((await invoke('companion:abort')).ok, false);
+});
+
+test('Agent 拒绝带否定语气的高影响曲库整理，只接受明确用户命令', async (t) => {
+  const { invoke, main } = await boot(t);
+  const denied = await invoke('companion:ask', '不要整理曲库');
+  assert.equal(denied.action, 'none');
+  assert.equal(denied.actionReceipts[0].reason, 'explicit-user-intent-required');
+  assert.match(denied.reply, /未执行/);
+  assert.equal(main.events.some(([event]) => event === 'library:tidied'), false);
+  const allowed = await invoke('companion:ask', '整理曲库');
+  assert.equal(allowed.action, 'library-tidy');
+  assert.equal(allowed.actionReceipts[0].status, 'dispatched');
+  assert.ok(main.events.some(([event]) => event === 'library:tidied'));
+});
+
+test('模型自己提出整理曲库不能代表用户授权', async (t) => {
+  const { invoke, main, net } = await boot(t);
+  await invoke('companion:update-config', { preset: 'ollama', forceEnable: true });
+  net.fetch = async () => Response.json({ choices: [{ message: { content: '我来整理。 [[ACTION:{"action":"library-tidy"}]]' } }] });
+  const result = await invoke('companion:ask', '解释一下天空为什么是蓝色');
+  assert.equal(result.action, 'none');
+  assert.ok(result.actionReceipts.some((receipt) => receipt.reason === 'explicit-user-intent-required'));
+  assert.equal(main.events.some(([event]) => event === 'library:tidied'), false);
+});
+
+test('真实播放器查询绕开模型且不会把下一首问题当成切歌', async (t) => {
+  const { invoke, main, ipcMain, net } = await boot(t);
+  bindAgentRenderer(main, ipcMain);
+  await invoke('companion:update-config', { preset: 'ollama', forceEnable: true });
+  let calls = 0;
+  net.fetch = async () => { calls++; throw new Error('should not fetch'); };
+  const next = await invoke('companion:ask', '下一首是什么歌？');
+  assert.equal(next.route, 'live-player-query');
+  assert.equal(next.queryReceipt.status, 'completed');
+  assert.deepEqual(next.queryReceipt.data, { kind: 'known', title: 'Next Track', artist: 'Test Artist' });
+  assert.match(next.reply, /Next Track/);
+  assert.deepEqual(next.actions, []);
+  assert.equal(main.events.some(([name, payload]) => name === 'agent:player-command' && payload.action === 'next'), false);
+  const volume = await invoke('companion:ask', '现在音量多少');
+  assert.match(volume.reply, /60%/);
+  const queue = await invoke('companion:ask', '队列有几首');
+  assert.match(queue.reply, /2 首/);
+  assert.equal(calls, 0);
+});
+
+test('明确记住/查看/忘记走本地记忆，不发送模型或写入模型历史', async (t) => {
+  const { invoke, net, file } = await boot(t);
+  await invoke('companion:update-config', { preset: 'ollama', forceEnable: true });
+  let calls = 0;
+  net.fetch = async () => { calls++; throw new Error('unexpected model call'); };
+  let answer = await invoke('companion:ask', '记住我喜欢爵士乐');
+  assert.equal(answer.route,'local-memory');
+  assert.match(answer.reply,/已经在本地记下/);
+  const records = await invoke('agent-memory:list');
+  assert.equal(records.entries.length,1);
+  assert.equal(records.entries[0].text,'我喜欢爵士乐');
+  answer = await invoke('companion:ask', '查看记忆');
+  assert.match(answer.reply,/我喜欢爵士乐/);
+  answer = await invoke('companion:ask', '记住我的密码是测试');
+  assert.match(answer.reply,/不会/);
+  assert.equal((await invoke('agent-memory:list')).entries.length,1);
+  answer = await invoke('companion:ask', '忘记：我喜欢爵士乐');
+  assert.match(answer.reply,/已从本地/);
+  assert.equal((await invoke('agent-memory:list')).entries.length,0);
+  const persisted = JSON.parse(fs.readFileSync(path.join(path.dirname(file),'agent-memory.json'),'utf8'));
+  assert.deepEqual(persisted.entries,[]);
+  assert.equal(calls,0);
+});
+
+test('明确本地提醒创建和取消不调用模型，不触发任意系统操作', async (t) => {
+  const { invoke, net, file } = await boot(t);
+  await invoke('companion:update-config', { preset: 'ollama', forceEnable: true });
+  let fetchCalls = 0;
+  net.fetch = async () => { fetchCalls++; throw new Error('unexpected model call'); };
+  const created = await invoke('companion:ask', '10分钟后提醒我喝水');
+  assert.equal(created.route,'local-task');
+  assert.match(created.reply,/已安排本地提醒/);
+  const tasks = await invoke('agent-tasks:list');
+  assert.equal(tasks.tasks.length,1);
+  assert.equal(tasks.tasks[0].status,'pending');
+  assert.equal(tasks.tasks[0].text,'喝水');
+  const listed = await invoke('companion:ask', '查看提醒');
+  assert.match(listed.reply,/喝水/);
+  const cancelled = await invoke('companion:ask', '取消提醒：喝水');
+  assert.match(cancelled.reply,/已取消/);
+  const persisted = JSON.parse(fs.readFileSync(path.join(path.dirname(file),'agent-tasks.json'),'utf8'));
+  assert.equal(persisted.tasks[0].status,'cancelled');
+  assert.equal(fetchCalls,0);
+});
+
+test('voice input default denies recording; enabled custom service returns a draft only', async (t) => {
+  const {invoke, net, main}=await boot(t);
+  assert.equal((await invoke('voice:status')).enabled,false);
+  assert.equal((await invoke('voice:begin')).ok,false);
+  await invoke('companion:update-config',{preset:'ollama',baseUrl:'http://127.0.0.1:11434/v1',model:'text-only-fixture'});
+  await invoke('system:update-settings',{voiceInputEnabled:true});
+  assert.equal((await invoke('voice:status')).available,false);
+  const config=await invoke('voice:update-provider',{preset:'custom',baseUrl:'http://127.0.0.1:8000/v1',model:'fixture-whisper'});
+  assert.equal(config.ok,true);assert.equal(config.config.configured,true);
+  assert.equal((await invoke('voice:status')).enabled,false);
+  await invoke('state:save',{settings:{voiceInputEnabled:true}});
+  assert.equal((await invoke('voice:status')).enabled,false);
+  assert.equal((await invoke('companion:get-config')).model,'text-only-fixture');
+  assert.equal((await invoke('state:load')).voiceProvider,undefined);
+  await invoke('state:save',{voiceProvider:{preset:'custom',baseUrl:'https://bad.invalid',apiKey:'never-save'}});
+  assert.equal((await invoke('voice:get-provider')).config.baseUrl,'http://127.0.0.1:8000/v1');
+  await invoke('system:update-settings',{voiceInputEnabled:true});
+  const status=await invoke('voice:status');
+  assert.equal(status.enabled,true);
+  assert.equal(status.available,true);
+  assert.equal(status.origin,'http://127.0.0.1:8000');
+  const ticket=await invoke('voice:begin');
+  assert.equal(ticket.ok,true);
+  assert.equal(await invoke('voice:recording',ticket.id),true);
+  // Changing the text model does not cancel an independently bound recording.
+  await invoke('companion:update-config',{preset:'ollama',model:'different-text-only-fixture'});
+  assert.equal((await invoke('voice:status')).origin,'http://127.0.0.1:8000');
+  let calls=0;
+  net.fetch=async(url,req)=>{
+    calls++;
+    assert.equal(url,'http://127.0.0.1:8000/v1/audio/transcriptions');
+    assert.equal(req.body.get('model'),'fixture-whisper');
+    return Response.json({text:'下一首'});
+  };
+  assert.equal(calls,0);
+  const result=await invoke('voice:transcribe',{id:ticket.id,mime:'audio/webm',audio:new Uint8Array([1,2,3])});
+  assert.equal(result.ok,true);
+  assert.equal(result.text,'下一首');
+  assert.equal(calls,1);
+  assert.equal(main.events.some(([event])=>event==='agent:player-command'),false);
+  assert.equal((await invoke('voice:transcribe',{id:ticket.id,mime:'audio/webm',audio:new Uint8Array([1])})).ok,false);
+  assert.equal(calls,1);
+});
+
+test('model proposed plan is validated and waits for explicit local approval',async t=>{
+ const {invoke,net,main,ipcMain}=await boot(t);bindAgentRenderer(main,ipcMain);
+ await invoke('companion:update-config',{preset:'ollama',forceEnable:true});
+ const before=(await invoke('companion:ask','现在音量是多少')).queryReceipt.data.volume;
+ let seen=0;net.fetch=async()=>{seen++;return Response.json({choices:[{message:{content:JSON.stringify({steps:[{tool:'player-action',args:{action:'volume-set',args:{volume:.7}}},{tool:'player-query',args:{query:'volume'}}]})}}]});};
+ const p=await invoke('companion:ask','规划任务：改善音量的体验');
+ assert.equal(p.plan.state,'awaiting-confirmation');assert.equal(p.plan.source,'model');assert.equal(seen,1);
+ assert.equal((await invoke('companion:ask','现在音量是多少')).queryReceipt.data.volume,before);
+ const r=await invoke('companion:ask','确认计划 '+p.plan.id);assert.equal(r.plan.state,'completed');
+ assert.equal((await invoke('companion:ask','现在音量是多少')).queryReceipt.data.volume,70);
+ net.fetch=async()=>Response.json({choices:[{message:{content:'{"steps":[{"tool":"shell","args":{"command":"whoami"}}]}'}}]});
+ const blocked=await invoke('companion:ask','规划任务：处理复杂操作');assert.equal(blocked.plan,null);
+ assert.match(blocked.reply,/unknown-tool/);
+});
+test('vision analysis sends screenshot only after native consent and does not execute returned action markers',async t=>{
+ const {invoke,net,dialog,main}=await boot(t);
+ await invoke('companion:update-config',{preset:'ollama',forceEnable:true});
+ const png=Buffer.alloc(33);Buffer.from([137,80,78,71,13,10,26,10]).copy(png);png.writeUInt32BE(13,8);png.write('IHDR',12);png.writeUInt32BE(10,16);png.writeUInt32BE(10,20);
+ const image='data:image/png;base64,'+png.toString('base64');let calls=0;
+ net.fetch=async(_url,req)=>{calls++;const body=JSON.parse(req.body);assert.equal(body.messages[1].content[1].image_url.url,image);return Response.json({choices:[{message:{content:'观察结果 [[ACTION:{"action":"next"}]]'}}]});};
+ const rejected=await invoke('agent-eyes:analyze',{image,question:'describe'});assert.equal(rejected.ok,false);assert.equal(calls,0);
+ dialog.showMessageBox=async(_owner,opts)=>{assert.match(opts.message,/截图/);assert.match(opts.message,/127\.0\.0\.1|localhost/);assert.equal(opts.defaultId,0);return {response:1};};
+ const eventCount=main.events.filter(([c])=>c==='agent:player-command').length;
+ const accepted=await invoke('agent-eyes:analyze',{image,question:'describe'});
+ assert.equal(accepted.ok,true);assert.equal(calls,1);assert.match(accepted.text,/观察结果/);
+ assert.equal(main.events.filter(([c])=>c==='agent:player-command').length,eventCount);
+});
+
+test('startup visibility fallback restores only unintended hidden player and tray reopen preserves state',async t=>{
+ const {invoke,main,app}=await boot(t,{volume:.6});
+ main.hide();main.webContents.emit('did-finish-load');
+ await new Promise(r=>setTimeout(r,850));
+ assert.equal(main.isVisible(),true);
+ await invoke('win:enter-mini');main.webContents.emit('did-finish-load');
+ await new Promise(r=>setTimeout(r,850));
+ assert.equal(main.isVisible(),false);
+ app.emit('second-instance');assert.equal(main.isVisible(),true);
+ const saved=await invoke('state:load');assert.equal(saved.volume,.6);
+});
+
+test('cross-app tab navigation uses fresh selected window and native confirmation, one-time',async t=>{
+ const {invoke,dialog,windowHelper}=await boot(t);
+ const listed=await invoke('agent-eyes:list');assert.equal(listed.ok,true);assert.equal(listed.windows[0].id,'window:1234:0');
+ const controls=await invoke('agent-eyes:inspect','window:1234:0');assert.equal(controls.ok,true);assert.equal(controls.controls[0].kind,'TabItem');assert.equal(windowHelper.calls.length,1);
+ const denied=await invoke('agent-eyes:select-tab',{id:'window:1234:0',controlId:'button-id'});assert.equal(denied.ok,false);assert.equal(windowHelper.calls.length,1);
+ const cancelled=await invoke('agent-eyes:select-tab',{id:'window:1234:0',controlId:'42,7'});assert.equal(cancelled.ok,false);assert.equal(windowHelper.calls.length,1);
+ dialog.showMessageBox=async(_win,opts)=>{assert.match(opts.message,/Synthetic editor/);assert.match(opts.message,/Synthetic tab/);assert.equal(opts.defaultId,0);return {response:1};};
+ const accepted=await invoke('agent-eyes:select-tab',{id:'window:1234:0',controlId:'42,7'});assert.equal(accepted.ok,true);
+ assert.equal(windowHelper.calls.length,2);assert.equal(windowHelper.calls[1].mode,'select-tab');assert.deepEqual(windowHelper.calls[1].detail,{controlId:'42,7',name:'Synthetic tab'});
+ const replay=await invoke('agent-eyes:select-tab',{id:'window:1234:0',controlId:'42,7'});assert.equal(replay.ok,false);
+});
+
+test('public web chain plus explicit excerpt analysis uses real IPC and does not execute model markers',async t=>{
+ const {invoke,net,main,dialog,publicWeb}=await boot(t);
+ const p=await invoke('companion:ask','读取网页 https://example.com/');assert.equal(p.plan.state,'awaiting-confirmation');assert.equal(publicWeb.calls.length,0);
+ const read=await invoke('companion:ask','确认计划 '+p.plan.id);assert.equal(read.plan.state,'completed');assert.deepEqual(publicWeb.calls,['https://example.com/']);
+ const listed=await invoke('companion:ask','查看当前网页链接');assert.match(listed.reply,/https:\/\/example.net\/next/);
+ const follow=await invoke('companion:ask','读取第 1 个网页链接');assert.equal(follow.plan.state,'awaiting-confirmation');assert.equal(publicWeb.calls.length,1);
+ const next=await invoke('companion:ask','确认计划 '+follow.plan.id);assert.equal(next.plan.state,'completed');assert.deepEqual(publicWeb.calls,['https://example.com/','https://example.net/next']);
+ await invoke('companion:update-config',{preset:'ollama',forceEnable:true});let calls=0;
+ net.fetch=async(_url,req)=>{calls++;const body=JSON.parse(req.body);assert.match(body.messages[1].content,/Synthetic next text/);assert.doesNotMatch(body.messages[1].content,/https:\/\/example.net/);return Response.json({choices:[{message:{content:'分析结果 [[ACTION:{"action":"next"}]]'}}]});};
+ const rejected=await invoke('companion:ask','分析当前网页：总结');assert.match(rejected.reply,/未发送/);assert.equal(calls,0);
+ dialog.showMessageBox=async(_win,opts)=>{assert.match(opts.message,/127\.0\.0\.1|localhost/);assert.match(opts.detail,/Synthetic next text/);return {response:1};};
+ const actionsBefore=main.events.filter(([c])=>c==='agent:player-command').length;
+ const analyzed=await invoke('companion:ask','分析当前网页：总结');assert.equal(analyzed.route,'local-data-analysis');assert.match(analyzed.reply,/分析结果/);assert.equal(calls,1);
+ assert.equal(main.events.filter(([c])=>c==='agent:player-command').length,actionsBefore);
+});
+
+test('result-driven webpage-to-draft workflow uses separate read, model consent, and actual file confirmation',async t=>{
+ const {invoke,net,dialog,publicWeb,file}=await boot(t);
+ const workspace=path.join(path.dirname(file),'qa-workspace');fs.mkdirSync(workspace);
+ dialog.showOpenDialog=async()=>({canceled:false,filePaths:[workspace]});
+ await invoke('companion:ask','选择工作目录');await invoke('companion:update-config',{preset:'ollama',forceEnable:true});
+ const p=await invoke('companion:ask','工作流：摘要网页 https://example.com/ → note.md');
+ assert.equal(p.workflow.state,'awaiting-read-confirmation');assert.equal(publicWeb.calls.length,0);assert.equal(fs.existsSync(path.join(workspace,'note.md')),false);
+ const read=await invoke('companion:ask','确认计划 '+p.plan.id);assert.equal(read.workflow.state,'ready-analysis');assert.equal(publicWeb.calls.length,1);assert.equal(fs.existsSync(path.join(workspace,'note.md')),false);
+ let calls=0;net.fetch=async(_url,req)=>{calls++;const body=JSON.parse(req.body);assert.match(body.messages[1].content,/Synthetic first text/);return Response.json({choices:[{message:{content:'摘要第一行\n摘要第二行'}}]});};
+ const denied=await invoke('companion:ask','继续工作流');assert.equal(denied.workflow.state,'ready-analysis');assert.equal(calls,0);assert.equal(fs.existsSync(path.join(workspace,'note.md')),false);
+ dialog.showMessageBox=async()=>({response:1});
+ const draft=await invoke('companion:ask','继续工作流');assert.equal(draft.workflow.state,'awaiting-save-confirmation');assert.equal(draft.plan.steps[0].tool,'file-create');assert.equal(calls,1);assert.equal(fs.existsSync(path.join(workspace,'note.md')),false);
+ assert.match(draft.plan.steps[0].label,/摘要第一行\\n摘要第二行/);
+ const saved=await invoke('companion:ask','确认计划 '+draft.plan.id);assert.equal(saved.workflow.state,'completed');assert.equal(fs.readFileSync(path.join(workspace,'note.md'),'utf8'),'摘要第一行\n摘要第二行');
+ const p2=await invoke('companion:ask','工作流：摘要网页 https://example.com/ → cancelled.md');
+ await invoke('companion:ask','确认计划 '+p2.plan.id);const d2=await invoke('companion:ask','继续工作流');
+ const cancelled=await invoke('companion:ask','取消工作流');assert.equal(cancelled.workflow.state,'cancelled');
+ await invoke('companion:ask','确认计划 '+d2.plan.id);assert.equal(fs.existsSync(path.join(workspace,'cancelled.md')),false);
 });

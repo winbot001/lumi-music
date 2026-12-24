@@ -16,6 +16,7 @@
 
 (() => {
   const LIB = window.LumiMotionLibrary;
+  const PERF_UP = window.__lumiPerformanceV2 === true;
   const DIRECTOR_FACTORY = window.LumiMotionDirector;
   if (!LIB || !DIRECTOR_FACTORY) {
     // 库缺失时保持静默：桌宠表现层不得影响播放器控制。
@@ -77,6 +78,9 @@
   const VISOR_MODES = ['auto', 'eq', 'wave', 'radar', 'ring', 'glyph', 'off'];
   const EQ_BASE = [0.3, 0.52, 0.78, 0.5, 0.34];
 
+  let companionPhase = '';
+  let videoPerformanceActive = false;
+  const PHASE_MOODS = { listening:'listen', thinking:'thinking', searching:'curious', executing:'focus' };
   const animationTargets = new Map();
   const actionTimers = new Set();
   const director = DIRECTOR_FACTORY.createDirector({ library: LIB, now: () => clock() });
@@ -148,6 +152,7 @@
 
   function defaultMood() {
     if (state.mode === 'sleep') return 'sleep';
+    if (PERF_UP && PHASE_MOODS[companionPhase] && !state.stanceLock && !state.activity) return PHASE_MOODS[companionPhase];
     const stance = stanceData();
     if (stance.mood && stance.mood !== 'deep_sleep') return stance.mood;
     if (state.mode === 'dance') return 'focus';
@@ -167,6 +172,21 @@
         /* animation already finished */
       }
     }
+    const isPerformanceSequence = PERF_UP && !!state.sequence;
+    if (PERF_UP && Array.isArray(frames) && frames.length > 1) {
+      const first = frames[0], last = frames[frames.length - 1];
+      if (isPerformanceSequence && frames.length === 2) {
+        // Eyes lead, head follows, shoulder/elbow/antenna resolve with inertia.
+        const delay = target === eyes ? 0 : target === head ? .045 : target === petSvg ? .025 :
+          target === antenna ? .14 : [forearmL,forearmR].includes(target) ? .13 :
+          [armL,armR,shoulderRigL,shoulderRigR].includes(target) ? .08 : .035;
+        frames = delay ? [{...first,offset:0},{...first,offset:delay,easing:'cubic-bezier(.30,0,.30,1)'},{...last,offset:1}] :
+          [{...first,offset:0,easing:'cubic-bezier(.30,0,.30,1)'},{...last,offset:1}];
+      } else if (state.atom) {
+        frames = frames.map((frame,i)=>({...frame,easing:i===frames.length-1?'linear':'cubic-bezier(.31,.12,.27,.98)'}));
+      }
+      easing='linear';
+    }
     const animation = target.animate(frames, { duration, easing, fill: 'both' });
     animationTargets.set(target, animation);
     return animation.finished
@@ -174,6 +194,9 @@
         /* a newer gesture replaced this one */
       })
       .finally(() => {
+        // A theatre beat must persist until the next beat. Legacy cancelled at every
+        // keyframe boundary and visibly snapped to the default pose during holds.
+        if (isPerformanceSequence && state.sequence && animationTargets.get(target) === animation && animation.playState === 'finished') return;
         if (animationTargets.get(target) === animation) {
           animationTargets.delete(target);
           try {
@@ -224,7 +247,8 @@
   }
 
   function moveIdle() {
-    return !state.paused && !state.snapLock && !document.hidden && state.mode !== 'sleep';
+    return !state.paused && !state.snapLock && !document.hidden && state.mode !== 'sleep' &&
+      (!PERF_UP || (!companionPhase && !state.speaking && !videoPerformanceActive));
   }
 
   // ------------------------------------------------------------- pose vars
@@ -399,7 +423,7 @@
     const lateral = atom.mirror === 'lateral' ? params.mirror : 1;
     const swapSides = atom.mirror === 'side' && params.mirror === -1;
     const easing = atom.easing || 'cubic-bezier(0.22, 0.8, 0.36, 1)';
-    setMood(atom.mood || defaultMood(), Math.max(260, duration * 0.82));
+    setMood(atom.mood || defaultMood(), Math.max(260, duration * (PERF_UP ? .94 : .82)));
 
     if (atom.head) {
       animate(
@@ -643,11 +667,11 @@
       target.arms.L = target.arms.R;
       target.arms.R = swapT;
     }
-    if (seq.mood) setMood(seq.mood, Math.max(500, seq.duration * 0.5));
+    if (seq.mood) setMood(seq.mood, PERF_UP ? 0 : Math.max(500, seq.duration * 0.5));
 
     for (const step of seq.steps) {
       afterAction(token, step.at, () => {
-        if (step.mood) setMood(step.mood, (step.dur || 800) + 260);
+        if (step.mood) setMood(step.mood, PERF_UP ? 0 : (step.dur || 800) + 260);
         if (step.core) {
           const temp = LIB.coreTemp(step.core.temperature);
           setVar('--stance-core-tint', temp.tint);
@@ -673,6 +697,7 @@
     }
 
     afterAction(token, seq.duration + 30, () => {
+      if (PERF_UP) cancelAnimations();
       if (seq.endStance && LIB.STANCES[seq.endStance]) {
         applyStance(seq.endStance, { keepMood: true });
       }
@@ -738,6 +763,7 @@
   function beginAction(duration, force = false) {
     if (!force && (!moveIdle() || reduceMotion)) return null;
     if (!force && clock() < state.busyUntil) return null;
+    if (PERF_UP && force) cancelAnimations();
     actionToken += 1;
     clearActionTimers();
     state.busyUntil = clock() + duration;
@@ -747,6 +773,7 @@
   function finishMood(token, mood = defaultMood(), delay = 0) {
     afterAction(token, delay, () => {
       state.busyUntil = 0;
+      if(PERF_UP)state.atom=null;
       setMood(mood);
     });
   }
@@ -766,7 +793,7 @@
     if (!visorDisplay) return 'off';
     if (state.mode === 'sleep' || state.paused || document.hidden) return 'off';
     if (state.visorMode !== 'auto') return state.visorMode;
-    if (state.speaking) return 'wave';
+    if (state.speaking) return PERF_UP ? 'off' : 'wave';
     if (state.mood === 'dizzy' || state.mood === 'starry' || state.mood === 'drowsy') return 'glyph';
     if (state.sequence === 'signal_hunt') return 'radar';
     if (state.activity === 'charging_sip') return 'ring';
@@ -865,11 +892,17 @@
   }
 
   // Phase 3 台词钩子：说话时切 wave 声波面罩，并让胸口核心轻微律动。
-  function setSpeaking(on) {
-    const next = !!on;
-    if (next === state.speaking) return next;
-    state.speaking = next;
-    body.classList.toggle('speaking', next);
+  const speakingOwners=new Set();
+  function setSpeaking(on,owner='bubble') {
+    if(on)speakingOwners.add(owner);else speakingOwners.delete(owner);
+    const next=speakingOwners.size>0;
+    body.classList.toggle('speaking',next);
+    if(next===state.speaking)return next;
+    state.speaking=next;
+    if(PERF_UP){
+      if(next){clearIdleTimer();}
+      else if(moveIdle())scheduleDirector(1400);
+    }
     applyVisorMode();
     return next;
   }
@@ -912,7 +945,7 @@
   // ------------------------------------------------------------- part reactions
 
   function partReactionAllowed() {
-    return state.mode !== 'sleep' && !state.paused && !reduceMotion && !document.hidden;
+    return state.mode !== 'sleep' && !state.paused && !reduceMotion && !document.hidden && (!PERF_UP||(!companionPhase&&!state.speaking&&!videoPerformanceActive&&!state.stanceLock));
   }
 
   // 摸头：眯眼开心 + 天线舒缓摆动
@@ -1124,6 +1157,7 @@
 
   // 甩晕：mood-dizzy + 面罩 glyph 晕眩环
   function dizzy(duration = 2000) {
+    if(PERF_UP&&(companionPhase||state.speaking||videoPerformanceActive||state.stanceLock))return false;
     if (state.paused || reduceMotion || document.hidden) return false;
     const ms = Number.isFinite(duration) && duration > 0 ? duration : 2000;
     state.dizzyUntil = clock() + ms;
@@ -1146,18 +1180,12 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   const ACTIVITY_TICK_MS = 420;
   const ACTIVITY_TAIL_MS = 700;
   const WOODFISH_INTERVAL_MS = 2000;
-  const SWEEP_INTERVAL_MS = 2600;
-  const TYPE_INTERVAL_MS = 640;
   const ACTIVITY_DEFAULT_DWELL_MS = 16000;
 
   let activityTimer = 0;
   let activityToken = 0;
   let activityUntil = 0;
   let lastWoodTapAt = -Infinity;
-  let lastTypeTapAt = -Infinity;
-  let lastSweepAt = -Infinity;
-  let lastTypeNodAt = 0;
-  let typeSide = 'L';
   let fishTapTimer = 0;
 
   function sfx(name) {
@@ -1201,16 +1229,10 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
       stopActivity({ reason: 'timeout' });
       return;
     }
-    if (!state.paused && !document.hidden && !reduceMotion && state.mode !== 'sleep') {
+    if (!state.paused && !document.hidden && !reduceMotion && state.mode !== 'sleep' &&
+        (!PERF_UP || (!companionPhase && !state.speaking && !videoPerformanceActive))) {
       if (state.activity === 'wooden_fish') {
         if (now - lastWoodTapAt >= WOODFISH_INTERVAL_MS - ACTIVITY_TICK_MS / 2) tapWoodenFish({ auto: true });
-      } else if (state.activity === 'typing_work') {
-        typingTap(now);
-      } else if (state.activity === 'sweeping_tidy') {
-        if (now - lastSweepAt >= SWEEP_INTERVAL_MS) {
-          lastSweepAt = now;
-          sfx('sweep_whoosh');
-        }
       }
     }
     activityTimer = window.setTimeout(() => activityTick(token), ACTIVITY_TICK_MS);
@@ -1228,50 +1250,6 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
     fishTapTimer = window.setTimeout(() => fish.classList.remove('is-tapping'), 300);
   }
 
-  // 打字：双前臂交替小幅轻敲（仍在 ARM_LIMITS 安全带内），偶尔停一下点头思考。
-  function typingTap(now) {
-    if (now - lastTypeTapAt < TYPE_INTERVAL_MS) return;
-    lastTypeTapAt = now;
-    const stance = stanceData();
-    if (stance.id !== 'typing_work') return;
-    typeSide = typeSide === 'L' ? 'R' : 'L';
-    const side = typeSide;
-    const base = LIB.clampPose(side, stance.arms[side]);
-    const nudge = LIB.clampArmPose(side, {
-      lift: base.lift - 2,
-      fold: base.fold + 6,
-      shrug: base.shrug,
-    });
-    animate(
-      side === 'L' ? forearmL : forearmR,
-      [
-        { transform: forearmTransform(side, base.fold) },
-        { transform: forearmTransform(side, nudge.fold), offset: 0.32 },
-        { transform: forearmTransform(side, base.fold) },
-      ],
-      300,
-      'ease-out'
-    );
-    sfx('type_tap');
-    if (!lastTypeNodAt) lastTypeNodAt = now;
-    if (now - lastTypeNodAt > 8200) {
-      // 停顿思考：轻轻点一下头，不动手臂。
-      lastTypeNodAt = now;
-      animate(
-        head,
-        [
-          { transform: `rotate(${stance.head.tilt}deg) translateY(${stance.head.rise}px)` },
-          {
-            transform: `rotate(${(stance.head.tilt + 3).toFixed(2)}deg) translateY(${(stance.head.rise + 4).toFixed(2)}px)`,
-            offset: 0.4,
-          },
-          { transform: `rotate(${stance.head.tilt}deg) translateY(${stance.head.rise}px)` },
-        ],
-        720,
-        'ease-in-out'
-      );
-    }
-  }
 
   /**
    * 手敲木鱼：手动点击与 2s 自动节拍共用同一条路径。
@@ -1308,7 +1286,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
 
   /**
    * 进入 / 切换生活化活动。
-   * @param {string} name wooden_fish | typing_work | sweeping_tidy | charging_sip | stop
+   * @param {string} name wooden_fish | charging_sip | stop
    * @param {{auto?: boolean, dwellMs?: number, lockStance?: boolean, force?: boolean}} [options]
    */
   function setActivity(name, options = {}) {
@@ -1331,9 +1309,6 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
     if (state.mode === 'sleep') state.mode = 'awake';
     // 木鱼从"进入后 2s"开始自动敲，避免刚坐下就抢一拍；手动点击仍然即时。
     lastWoodTapAt = clock();
-    lastTypeTapAt = -Infinity;
-    lastSweepAt = -Infinity;
-    lastTypeNodAt = 0;
     // 显式指令（对话 / 调试栏 / 番茄钟）常驻到喊停；导演自动进入的到点收场。
     activityUntil = auto ? clock() + Math.max(4000, Number(options.dwellMs) || ACTIVITY_DEFAULT_DWELL_MS) : 0;
     state.stanceLock = auto ? state.stanceLock && options.lockStance === true : options.lockStance !== false;
@@ -1435,6 +1410,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   // ------------------------------------------------------------- public state transitions
 
   function sleep() {
+    if(PERF_UP){companionPhase='';body.classList.remove('companion-searching','companion-thinking','companion-listening','companion-executing');}
     state.snapLock = false;
     state.tracking = false;
     state.stanceLock = false;
@@ -1462,6 +1438,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   }
 
   function play() {
+    if(PERF_UP&&(companionPhase||state.speaking||videoPerformanceActive||state.stanceLock)){state.mode='dance';return;}
     state.snapLock = false;
     state.stanceLock = false;
     state.mode = 'dance';
@@ -1474,6 +1451,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   }
 
   function pause() {
+    if(PERF_UP&&(companionPhase||state.speaking||videoPerformanceActive||state.stanceLock)){state.mode='awake';return;}
     state.snapLock = false;
     state.stanceLock = false;
     state.mode = 'awake';
@@ -1486,6 +1464,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   }
 
   function hover() {
+    if (PERF_UP && (companionPhase || state.speaking || videoPerformanceActive || state.stanceLock)) return;
     if (state.mode === 'sleep') return;
     state.snapLock = false;
     state.mode = 'hover';
@@ -1499,6 +1478,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   }
 
   function leave() {
+    if (PERF_UP && (companionPhase || state.speaking || videoPerformanceActive || state.stanceLock)) { state.tracking=false; return; }
     state.tracking = false;
     if (state.mode === 'hover') {
       state.mode = 'awake';
@@ -1516,6 +1496,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   // Cursor resting on Lumi: hold a steady pose and let the renderer's
   // head-look variables do all the movement. No idle gestures, no sway.
   function track() {
+    if (PERF_UP && (companionPhase || state.speaking || videoPerformanceActive || state.stanceLock)) return;
     if (state.mode === 'sleep') return;
     state.tracking = true;
     state.snapLock = false;
@@ -1525,6 +1506,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   }
 
   function interact() {
+    if(PERF_UP&&(companionPhase||state.speaking||videoPerformanceActive||state.stanceLock))return;
     const now = clock();
     if (now < state.overheatUntil) {
       // 过热冷却期间继续戳只得到闹别扭反馈，不打断 overheat_poke 剧场。
@@ -1612,7 +1594,8 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   }
 
   function beat(strength = 0.6, meta = null) {
-    if (state.mode !== 'dance' || state.paused || document.hidden) return;
+    if (state.mode !== 'dance' || state.paused || document.hidden ||
+        (PERF_UP && (companionPhase || state.speaking || videoPerformanceActive || state.stanceLock))) return;
     // 先按稳定分档切 vibe_*（内置 4000ms 防抖），再渲染色一次节拍。
     if (meta && meta.tier) applyTier(meta.tier);
     beatCount += 1;
@@ -1884,6 +1867,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
    * @returns {boolean} 是否真的做了一次跟唱
    */
   function singAlong(options = {}) {
+    if(PERF_UP&&(companionPhase||state.speaking||videoPerformanceActive||state.stanceLock))return false;
     if (reduceMotion) return false;
     if (state.paused || document.hidden) return false;
     // 剧场（Sequence）进行中绝不插队，避免把多步表演打断成半截。
@@ -1914,16 +1898,74 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   //  - searching：curious_scan + 面罩 radar 扫描线，直观看到“正在全网查资料”
   //  - thinking ：mood-thinking + 胸口核心轻脉动（CSS 负责脉动）
   //  - done     ：恢复当前模式默认姿态与面罩，交回导演
-  let companionPhase = '';
+  // Phase state is initialized before any scheduler can run.
+
+  function setVideoPerformanceActive(on) {
+    const next=!!on;
+    if(next===videoPerformanceActive)return next;
+    videoPerformanceActive=next;
+    if(next){clearIdleTimer();cancelActions();clearActivityTimer();}
+    else {
+      if(companionPhase&&!state.stanceLock&&!state.activity&&!state.paused&&!document.hidden){
+        const pending=companionPhase;companionPhase='';setCompanionPhase(pending);
+      }
+      if(state.activity&&!state.paused&&!document.hidden)startActivityLoop();
+      if(moveIdle()&&!state.stanceLock&&!state.activity){applyStance(defaultRestStance(),{keepMood:true});setMood(defaultMood());scheduleDirector(1800);}
+    }
+    return next;
+  }
 
   function setCompanionPhase(phase) {
+    if(PERF_UP){
+      const raw=typeof phase==='string'?phase.trim().toLowerCase():'';
+      const id=Object.prototype.hasOwnProperty.call(PHASE_MOODS,raw)?raw:'';
+      if(id===companionPhase)return true;
+      companionPhase=id;
+      body.classList.remove('companion-searching','companion-thinking','companion-listening','companion-executing');
+      if(id)body.classList.add('companion-'+id);
+      clearIdleTimer();
+      if(state.stanceLock||state.activity||state.paused||state.snapLock||document.hidden||videoPerformanceActive){
+        // Focus, user-selected props, explicit pause and a hidden pet retain their ownership.
+        if(!id)setVisorMode('auto');
+        if(!id&&moveIdle())scheduleDirector(1800);
+        return true;
+      }
+      cancelActions();clearActivityTimer();
+      if(!id){
+        setVisorMode('auto');
+        if(state.mode!=='sleep'){applyStance(defaultRestStance(),{keepMood:true});setMood(defaultMood());}
+        if(moveIdle())scheduleDirector(1400);
+        return true;
+      }
+      if(state.mode==='sleep'){state.mode='awake';stopMatrix();}
+      const stance=id==='searching'?'curious_scan':'focus_quiet';
+      applyStance(stance,{force:true,keepMood:true});
+      setMood(PHASE_MOODS[id]);
+      setVisorMode(id==='searching'?'radar':'auto');
+      const entry={listening:'listenTilt',thinking:'ponder',searching:'lookAround',executing:'quickNod'}[id];
+      // Actual phase transitions, never repeatedly replay a gesture for streaming updates.
+      if(!reduceMotion&&!speakingOwners.has('audio')){
+        playAtom(entry,{force:true,params:{speed:1,intensity:.85,mirror:1}});
+        setMood(PHASE_MOODS[id]);
+      }
+      return true;
+    }
     const id = typeof phase === 'string' ? phase.trim().toLowerCase() : '';
-    body.classList.remove('companion-searching', 'companion-thinking');
+    body.classList.remove('companion-searching', 'companion-thinking', 'companion-listening', 'companion-executing');
     // 专注、手动活动和进行中的小剧场保留原姿态，只提示对话阶段。
     if (state.stanceLock || state.activity || state.sequence) {
-      companionPhase = id === 'searching' || id === 'thinking' ? id : '';
+      companionPhase = ['searching','thinking','listening','executing'].includes(id) ? id : '';
       if (companionPhase) body.classList.add('companion-' + companionPhase);
       else setVisorMode('auto');
+      return true;
+    }
+    if (id === 'listening') {
+      if (state.mode === 'sleep') state.mode = 'awake';
+      body.classList.add('companion-listening');
+      applyStance('focus_quiet', { force: true, keepMood: true });
+      setMood('listen');
+      setVisorMode('auto');
+      companionPhase = 'listening';
       return true;
     }
     if (id === 'searching') {
@@ -1934,6 +1976,15 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
       setMood('curious');
       setVisorMode('radar');
       companionPhase = 'searching';
+      return true;
+    }
+    if (id === 'executing') {
+      if (state.mode === 'sleep') state.mode = 'awake';
+      body.classList.add('companion-executing');
+      applyStance('curious_scan', { force: true, keepMood: true });
+      setMood('curious');
+      setVisorMode('radar');
+      companionPhase = 'executing';
       return true;
     }
     if (id === 'thinking') {
@@ -1994,6 +2045,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
     singAlong,
     // Phase 8：对话 searching / thinking / done 阶段演出
     setCompanionPhase,
+    setVideoPerformanceActive,
     getCompanionPhase() {
       return { phase: companionPhase, stance: state.stance, visor: visorDisplay ? visorDisplay.dataset.mode : 'off' };
     },

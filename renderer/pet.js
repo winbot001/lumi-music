@@ -766,7 +766,8 @@
     if (!button || controls.hidden) return;
     clearPendingClick();
     const command = button.dataset.cmd;
-    if (command === 'toggle') togglePlayback();
+    if(command==='voice-stop')voiceOutput.stop('explicit-stop');
+    else if (command === 'toggle') togglePlayback();
     else if (command === 'open') openPlayer();
     else if (command === 'chat') {
       hideControls();
@@ -817,6 +818,7 @@
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      voiceOutput.stop('hidden');
       cancelPress();
       hideControls();
       pauseTransientMotion();
@@ -1104,6 +1106,7 @@
     setClass('tracking', false);
     setClass('hud-on', false);
     body.classList.add('presence-asleep');
+    voiceOutput.stop('presence-suppressed');
     cancelPress();
     hideControls();
     setPatrolHold('hover', false);
@@ -1144,7 +1147,7 @@
 
   // ------------------------------------------------------------- Phase 7 · 对话回应（气泡 + 口型 + 语音）
 
-  let speechVoices = [];
+  let speechVoices = [], voiceOutputName='';
   function refreshVoices() {
     try {
       speechVoices = window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function'
@@ -1161,39 +1164,78 @@
     /* 某些平台没有 voiceschanged */
   }
 
-  function pickChineseVoice() {
+  function pickChineseVoice(name=voiceOutputName,strict=false) {
     if (!speechVoices.length) refreshVoices();
-    if (!speechVoices.length) return null;
-    const zh = speechVoices.filter((voice) => /^zh/i.test(String(voice.lang || '')));
-    if (!zh.length) return null;
-    return zh.find((voice) => /xiaoxiao|xiaoyi|huihui|yaoyao|tingting|mei|female/i.test(String(voice.name || ''))) || zh[0];
+    return window.LumiVoiceOutput.selectLocalChineseVoice(speechVoices,name,strict);
   }
 
   // 系统没有可用语音 / 免打扰 / 专注 / 深夜时一律静默：主进程已经把前三类算好，
   // 这里补最后一层"系统是否真的有语音"的判断，任何异常都不出声也不报错。
-  function speakCompanionLine(text, plan) {
-    const voicePlan = plan && typeof plan === 'object' ? plan : {};
-    if (!voicePlan.speak) return false;
-    if (state.snapLock || document.hidden) return false;
-    if (typeof window.speechSynthesis === 'undefined') return false;
-    const sentence = String(voicePlan.text || text || '').trim();
-    if (!sentence) return false;
-    const voice = pickChineseVoice();
-    if (!voice) return false;
-    try {
-      const utter = new SpeechSynthesisUtterance(sentence.slice(0, 90));
-      utter.voice = voice;
-      utter.lang = 'zh-CN';
-      utter.rate = 0.92;
-      utter.pitch = 1.06;
-      utter.volume = 0.9;
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utter);
-      return true;
-    } catch {
-      return false;
+  let voiceInputActive=false;
+  // Real output events own the mouth. Text typing owns only its light cue.
+  let mouthOwner=0, mouthTimer=0;
+  function clearMouth(){
+    window.clearTimeout(mouthTimer);mouthTimer=0;mouthOwner=0;
+    body.classList.remove('voice-mouth-active');body.dataset.speechShape='rest';
+  }
+  function applyVoiceMouth(status){
+    clearMouth();
+    if(status.state==='speaking'&&!document.hidden&&!body.classList.contains('presence-asleep')){
+      mouthOwner=status.id;body.dataset.speechShape='small';body.classList.add('voice-mouth-active');
     }
   }
+  function applyVoiceBoundary(event){
+    if(event.id!==mouthOwner||!mouthOwner||reduceMotion||document.hidden||
+      !body.classList.contains('voice-mouth-active'))return;
+    window.clearTimeout(mouthTimer);
+    body.dataset.speechShape=['rest','small','open'].includes(event.shape)?event.shape:'small';
+    // Return to steady voice-active posture; no fabricated continuous phoneme cycle.
+    mouthTimer=window.setTimeout(()=>{
+      if(mouthOwner===event.id&&body.classList.contains('voice-mouth-active'))body.dataset.speechShape='small';
+    },135);
+  }
+  const voiceOutput=window.LumiVoiceOutput.createVoiceOutput({
+    canSpeak:request=>!state.snapLock&&!document.hidden&&!body.classList.contains('presence-asleep')&&
+      (state.voiceEnabled||request?.mode==='audition')&&!p5.suppressDnd&&!p5.suppressFocus&&!voiceInputActive,
+    adapter:{
+      speak:(sentence,voice,events,prosody)=>{
+        const utter=new SpeechSynthesisUtterance(sentence);utter.voice=voice;utter.lang='zh-CN';utter.rate=prosody.rate;utter.pitch=prosody.pitch;utter.volume=prosody.volume;
+        utter.onstart=events.start;utter.onend=events.end;utter.onerror=events.error;
+        utter.onboundary=event=>events.boundary({charIndex:event.charIndex,name:event.name});
+        window.speechSynthesis.speak(utter);
+      },
+      cancel:()=>window.speechSynthesis?.cancel()
+    },
+    notifyBoundary:applyVoiceBoundary,
+    notify:status=>{
+      applyVoiceMouth(status);
+      const active=status.state==='queued'||status.state==='speaking';
+      const stop=controls.querySelector('[data-cmd="voice-stop"]');if(stop)stop.hidden=!active;
+      body.classList.toggle('voice-output-active',active);
+      motion('setSpeaking',status.state==='speaking','audio');
+      window.lumi.petVoiceState?.(status);
+    }
+  });
+  function speakCompanionLine(text, plan, mood) {
+    const voicePlan=plan&&typeof plan==='object'?plan:{};
+    if(!voicePlan.speak||typeof window.speechSynthesis==='undefined')return false;
+    const voice=pickChineseVoice();
+    if(!voice)return false;
+    return voiceOutput.start(String(voicePlan.text||text||''),voice,{mood});
+  }
+  window.lumi.onPetVoicePreview?.((payload)=>{
+    if(!Number.isSafeInteger(payload?.id))return;
+    const localVoice=pickChineseVoice(typeof payload.name==='string'?payload.name:'',true);
+    if(!localVoice||typeof window.speechSynthesis==='undefined'){
+      window.lumi.petVoicePreviewResult?.({id:payload.id,reason:'unavailable'});return;
+    }
+    // Fixed sample, no arbitrary renderer text. Only a direct user audition request
+    // may speak even when automatic reply speech is disabled.
+    const started=voiceOutput.start('你好，我是 Lumi。今天想听点什么呢？',localVoice,{mode:'audition',mood:'calm'});
+    window.lumi.petVoicePreviewResult?.({id:payload.id,reason:started?'started':'suppressed'});
+  });
+  window.lumi.onPetVoiceStop?.(()=>{if(!voiceOutput.stop('explicit-stop'))window.lumi.petVoiceState?.({state:'idle'});});
+  window.addEventListener('beforeunload',()=>voiceOutput.stop('closed'));
 
   function replyMoodToBubble(mood) {
     if (mood === 'happy') return 'happy';
@@ -1206,17 +1248,21 @@
       if (!payload || typeof payload.text !== 'string' || !payload.text.trim()) return;
       if (state.snapLock || body.classList.contains('presence-asleep')) return;
       const text = payload.text.trim();
-      // 气泡自带打字机与"说话口型"（lumiMotion.setSpeaking），这里只补一个回应小动作。
-      const shown = window.lumiBubble && typeof window.lumiBubble.show === 'function'
-        ? window.lumiBubble.show({ text, mood: replyMoodToBubble(payload.mood), scene: 'companion' }, { holdMs: 6400, allowSleeping: true })
-        : false;
-      if (!shown) showTrackBubble(text, 6000);
       const debug = motion('getDebugState');
-      const busy = !!(debug && (debug.sequence || debug.busy));
-      if (!busy && !document.hidden) {
-        motion('playAtom', payload.mood === 'happy' ? 'happyPulse' : 'quickNod', { params: { intensity: 0.7 } });
+      const phase = motion('getCompanionPhase')?.phase;
+      if (!debug?.busy && !debug?.sequence && !phase && !p5.suppressDnd && !p5.suppressFocus &&
+          !voiceInputActive && !document.hidden && !body.classList.contains('video-action-active') &&
+          voiceOutput.status()==='idle' && !reduceMotion) {
+        motion('playAtom',payload.mood==='happy'?'happyPulse':'quickNod',{params:{intensity:0.78}});
       }
-      speakCompanionLine(text, payload.voice);
+      // 气泡自带打字机与"说话口型"（lumiMotion.setSpeaking），这里只补一个回应小动作。
+      if (!payload.quietBubble) {
+        const shown = window.lumiBubble && typeof window.lumiBubble.show === 'function'
+          ? window.lumiBubble.show({ text, mood: replyMoodToBubble(payload.mood), scene: 'companion' }, { holdMs: 6400, allowSleeping: true })
+          : false;
+        if (!shown) showTrackBubble(text, 6000);
+      }
+      speakCompanionLine(text, payload.voice, payload.mood);
       broadcastPetEvent({ type: 'companion_reply', part: 'body', source: payload.source || 'local' });
     });
   }
@@ -1229,7 +1275,7 @@
     window.lumi.onPetCompanionPhase((payload) => {
       if (!payload || typeof payload !== 'object' || state.snapLock) return;
       const phase = String(payload.phase || '');
-      if (phase !== 'searching' && phase !== 'thinking' && phase !== 'done') return;
+      if (phase !== 'searching' && phase !== 'thinking' && phase !== 'executing' && phase !== 'done') return;
       const id = payload.requestId;
       if (Number.isSafeInteger(id)) {
         if (id < latestRequestId || (id === latestRequestId && finished)) return;
@@ -1242,9 +1288,31 @@
         window.lumiMotion.setCompanionPhase(phase);
       }
       if (phase === 'searching') setStatus('正在全网查资料…');
+      else if (phase === 'executing') setStatus(typeof payload.summary==='string'?payload.summary.slice(0,40):'执行计划中…');
       else if (phase === 'thinking') setStatus('思考中…');
       else setStatus(state.playing ? '在听歌' : '待机中');
       broadcastPetEvent({ type: 'companion_phase', part: 'body', phase });
+    });
+  }
+
+  // Dedicated voice state: do not pretend the pet is listening unless a
+  // user-triggered microphone session was authorized by the main process.
+  if (typeof window.lumi.onVoicePhase === 'function') {
+    let voiceId = '';
+    window.lumi.onVoicePhase((payload) => {
+      if(!payload?.id||state.snapLock)return;
+      const asleep=body.classList.contains('presence-asleep');
+      if(payload.phase==='listening'){
+        voiceId=payload.id;voiceInputActive=true;voiceOutput.stop('voice-input');
+        if(asleep)return;
+        if(!state.awake)wakeUp(true);
+        motion('setCompanionPhase','listening');setStatus('正在听你说话…');
+      }else if(payload.id===voiceId&&payload.phase==='transcribing'){
+        if(!asleep){motion('setCompanionPhase','thinking');setStatus('正在转写语音…');}
+      }else if(payload.id===voiceId&&['done','cancelled','error'].includes(payload.phase)){
+        voiceId='';voiceInputActive=false;
+        if(!asleep){motion('setCompanionPhase','done');setStatus(state.playing?'播放中':'待机中');}
+      }
     });
   }
 
@@ -1702,6 +1770,7 @@
 
   function applySpeechSuppression() {
     const on = p5.suppressFocus || p5.suppressDnd;
+    if(on||!state.voiceEnabled)voiceOutput.stop(on?'suppressed':'disabled');
     const reason = p5.suppressFocus ? 'focus' : p5.suppressDnd ? 'dnd' : 'manual';
     try {
       window.lumiSpeech?.setSuppressProactive?.(on, reason);
@@ -1827,6 +1896,7 @@
       p5.suppressDnd = !!(settings && settings.dnd);
       // Phase 7：语音开关与桌面歌词状态下发给桌宠，气泡/口型据此决定是否朗读。
       state.voiceEnabled = !!(settings && settings.voiceEnabled);
+      if(typeof settings?.voiceOutputName==='string')voiceOutputName=settings.voiceOutputName;
       body.classList.toggle('voice-enabled', state.voiceEnabled);
       applySpeechSuppression();
     });
@@ -2641,8 +2711,6 @@
 
   const ACTIVITY_META = [
     ['wooden_fish', '敲木鱼'],
-    ['typing_work', '打字工作'],
-    ['sweeping_tidy', '扫地整理'],
     ['charging_sip', '捧杯休息'],
   ];
 
@@ -2795,21 +2863,13 @@
       woodenfish: 'wooden_fish',
       woodfish: 'wooden_fish',
       fish: 'wooden_fish',
-      typing_work: 'typing_work',
-      typing: 'typing_work',
-      typingwork: 'typing_work',
-      code: 'typing_work',
-      sweeping_tidy: 'sweeping_tidy',
-      sweeping: 'sweeping_tidy',
-      sweep: 'sweeping_tidy',
-      sweepingtidy: 'sweeping_tidy',
-      library_tidy: 'sweeping_tidy',
       charging_sip: 'charging_sip',
       charging: 'charging_sip',
       sip: 'charging_sip',
       charging_sip_: 'charging_sip',
       stop: '',
       none: '',
+      auto: '',
       idle: '',
       activity_stop: '',
       activitystop: '',
@@ -2825,7 +2885,7 @@
           ? payload.activity || payload.action || payload.name || payload.id || ''
           : '';
     const name = normalizeActivityName(raw);
-    if (name === null) return false;
+    if (name === null) { if (window.LumiPetVideoActions.isAction(raw)) stopPackActivity(); return false; }
     if (!name) return stopPackActivity();
     return startPackActivity(name);
   }
@@ -2868,12 +2928,7 @@
       }, 160);
       return;
     }
-    if (phase === 'focusing') {
-      if (packA.focusTyping && (event === 'start' || previous !== 'focusing')) {
-        startPackActivity('typing_work', { lockStance: true });
-      }
-      return;
-    }
+    if (phase === 'focusing') return;
   }
 
   try {
@@ -2893,7 +2948,7 @@
     if (!isPreview || !debugPanel) return;
     const columns = debugPanel.querySelectorAll('.dbg-col');
     if (!columns.length) return;
-    const section = debugSection('生活活动（4）');
+    const section = debugSection('生活活动（2）');
     for (const [id, label] of ACTIVITY_META) {
       const btn = debugButton(label, '', () => {
         motion('setDirectorAuto', false);
@@ -2944,7 +2999,7 @@
     setSfx: (patch) => applySfxSettings(patch || {}),
     setDnd: (value) => applySfxSettings({ dnd: value }),
     setFocusTyping: (value) => {
-      packA.focusTyping = !!value;
+      packA.focusTyping = false;
       return packA.focusTyping;
     },
     mountDebugPanel: () => mountActivityDebugPanel(),
@@ -3016,18 +3071,12 @@
 
   const PBP_ACTIVITY_CLASSES = [
     'activity-wooden-fish',
-    'activity-typing-work',
-    'activity-sweeping-tidy',
     'activity-charging-sip',
   ];
 
   const PBP_ACTIVITY_NAMES = {
     'wooden-fish': 'wooden_fish',
     wooden_fish: 'wooden_fish',
-    'typing-work': 'typing_work',
-    typing_work: 'typing_work',
-    'sweeping-tidy': 'sweeping_tidy',
-    sweeping_tidy: 'sweeping_tidy',
     'charging-sip': 'charging_sip',
     charging_sip: 'charging_sip',
     stop: 'auto',
@@ -3196,13 +3245,81 @@
       const sfxOn = !!(settings && settings.sfxEnabled);
       body.classList.toggle('sfx-enabled', sfxOn);
       body.dataset.sfx = sfxOn ? '1' : '0';
-      body.dataset.patrolEnabled = settings && settings.patrolEnabled === false ? '0' : '1';
+      body.dataset.patrolEnabled = '0';
     });
   } catch {
     /* preload missing */
   }
 
   // 验证扶手：CDP / 验收截图可以固定姿态，不影响真实状态机。
+  // Local, silent video performances: no desktop window movement.
+  const videoActions = window.LumiPetVideoActions;
+  const videoPlayer = videoActions.createPlayer({
+    video: document.getElementById('petActionVideo'),
+    body,
+    canPlay: (manual) => !document.hidden && !state.snapLock && !state.dragging &&
+      !voiceInputActive && voiceOutput.status() === "idle" && !p5.suppressDnd && !p5.suppressFocus &&
+      !body.classList.contains('presence-asleep') &&
+      (manual || (!reduceMotion && !p6.nightMode && !body.classList.contains('sleeping') &&
+        (!currentActivityName() || currentActivityName() === 'charging_sip'))),
+    wake: () => { if (!state.awake) wakeUp(true); },
+    onActive:active=>motion('setVideoPerformanceActive',active),
+  });
+  let motionPlaying = false, motionPlayerSeen = false, motionFocus = 'idle', motionFocusSeen = false;
+  let motionCompanionBusy = false, motionVoiceBusy = false;
+  let autoEpoch = 0;
+  const automatic = (event, delay) => {
+    const epoch = autoEpoch;
+    window.setTimeout(() => {
+      if (epoch !== autoEpoch || motionCompanionBusy || motionVoiceBusy || voiceInputActive) return;
+      if (event.kind === 'music-start' && !motionPlaying) return;
+      videoPlayer.trigger(event);
+    }, delay);
+  };
+  const cancelVideo = () => { autoEpoch++; videoPlayer.stop(); };
+  window.lumi.onState?.((payload) => {
+    const playing = !!payload?.playing;
+    if (motionPlayerSeen && playing && !motionPlaying) automatic({kind:'music-start'}, 2400);
+    if (!playing && motionPlaying) videoPlayer.cancelFamily('dance');
+    motionPlayerSeen = true;
+    motionPlaying = playing;
+  });
+  window.lumi.onFocusState?.((payload) => {
+    if (motionFocusSeen && motionFocus === 'focusing' && payload?.event === 'complete')
+      automatic({kind:'focus-complete'}, 6400);
+    motionFocusSeen = true;
+    motionFocus = String(payload?.phase || 'idle');
+    if (motionFocus === 'focusing') cancelVideo();
+  });
+  window.lumi.onPetMotionEvent?.((event) => automatic(event, 7600));
+  window.lumi.onPetActivity?.((payload) => {
+    const name = payload?.activity || '';
+    if (videoActions.isAction(name)) {
+      autoEpoch++;
+      if (!motionCompanionBusy && !motionVoiceBusy) videoPlayer.trigger({kind:'manual',action:name});
+    } else cancelVideo();
+  });
+  window.lumi.onPetCompanionPhase?.((payload) => {
+    motionCompanionBusy = ['thinking','searching','executing'].includes(payload?.phase);
+    if (motionCompanionBusy) cancelVideo();
+  });
+  window.lumi.onVoicePhase?.((payload) => {
+    motionVoiceBusy = ['listening','transcribing'].includes(payload?.phase);
+    if (motionVoiceBusy) cancelVideo();
+  });
+  window.lumi.onPetSettings?.((settings) => { if (settings?.dnd) cancelVideo(); });
+  window.lumi.onPetSay?.(() => { if (voiceOutput.status() !== 'idle') cancelVideo(); });
+  window.addEventListener('pagehide', cancelVideo);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelVideo(); });
+  motionQuery?.addEventListener?.('change', () => { if (reduceMotion) cancelVideo(); });
+  petWrap.addEventListener('pointerdown', cancelVideo, {capture:true});
+  const videoObserver = new MutationObserver(() => {
+    const active = videoPlayer.getState();
+    if (active && (body.classList.contains('presence-asleep') || body.classList.contains('dragging') || (!active.manual && p6.nightMode))) cancelVideo();
+  });
+  videoObserver.observe(body,{attributes:true,attributeFilter:['class']});
+  window.lumiPetVideo = { getState: videoPlayer.getState, stop: cancelVideo,
+    preview: (name) => isPreview && videoPlayer.trigger({kind:'manual',action:name}) };
   window.lumiPetPatrol = {
     applyState: (payload) => applyPatrolState(payload || {}),
     applyActivity: (payload) => applyPetActivity(payload || {}),

@@ -1,0 +1,121 @@
+/* Lumi Music 2.1 – material tokens are independent from album palettes.
+   Only three large surfaces use adjustable blur, with the pre-blurred cover
+   kept intact. Legacy Classic remains the exact visual baseline. */
+:root[data-material] {
+  --glass-sidebar: rgba(16, 18, 22, var(--material-pane-alpha));
+  --glass-dock: rgba(22, 24, 29, var(--material-dock-alpha));
+  --glass-border: rgba(255, 255, 255, var(--material-border-alpha));
+  --glass-border-strong: rgba(255, 255, 255, calc(var(--material-border-alpha) + .08));
+}
+:root[data-material] .sidebar {
+  backdrop-filter: blur(var(--material-blur)) saturate(1.28);
+}
+:root[data-material] .player-dock {
+  border-color: rgba(255,255,255,var(--material-border-alpha));
+  backdrop-filter: blur(var(--material-blur)) saturate(1.4);
+}
+:root[data-material] .queue-panel {
+  background: rgba(18,20,26,var(--material-drawer-alpha));
+  border-left-color: rgba(255,255,255,var(--material-border-alpha));
+  backdrop-filter: blur(var(--material-blur)) saturate(1.35);
+}
+:root[data-material]:not([data-material="classic"]) .ambient-cover.ready {
+  opacity: var(--material-cover-opacity);
+}
+:root[data-material="aurora"] .ambient {
+  background:
+    radial-gradient(ellipse at 22% 3%, color-mix(in srgb, var(--c2) 36%, transparent) 0%, transparent 58%),
+    linear-gradient(145deg, color-mix(in srgb, var(--c1) 25%, rgba(10,15,21,.35)), rgba(9,14,20,var(--material-wash-alpha)) 68%, color-mix(in srgb, var(--c2) 24%, rgba(10,12,16,.60)));
+}
+:root[data-material="midnight"] .ambient {
+  background: linear-gradient(140deg, rgba(10,14,20,.82), rgba(6,9,13,.92) 65%, color-mix(in srgb,var(--c2) 12%,#0b1019));
+}
+:root[data-material="crystal"] .app { background: #15252d; }
+:root[data-material="crystal"] .ambient {
+  background: linear-gradient(132deg, rgba(18,35,43,.38), rgba(8,16,23,var(--material-wash-alpha)) 65%, rgba(16,28,38,.42));
+}
+:root[data-material="crystal"][data-native-material="acrylic"],
+:root[data-material="crystal"][data-native-material="acrylic"] body,
+:root[data-material="crystal"][data-native-material="acrylic"] .app {
+  background: transparent;
+}
+:root[data-material="crystal"][data-native-material="acrylic"] .ambient {
+  /* Keep sufficient contrast with arbitrary wallpapers behind the window. */
+  background: linear-gradient(135deg, rgba(8,16,23,.68), rgba(8,16,23,.76) 55%, rgba(12,25,31,.69));
+}
+:root[data-material]:not([data-material="classic"]) .player-dock {
+  background: linear-gradient(160deg, rgba(255,255,255,.08),transparent 65%), var(--glass-dock);
+  box-shadow: 0 8px 32px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.10);
+}
+.material-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.material-card {
+  min-width:0; text-align:left; border:1px solid rgba(255,255,255,.12);
+  background:rgba(255,255,255,.035); border-radius:12px; padding:9px;
+  display:flex; flex-direction:column; gap:5px; color:var(--text-secondary);
+}
+.material-card[aria-pressed="true"] { color:white; outline:1px solid var(--accent-bright); background:rgba(255,255,255,.08); }
+.material-card b { color:inherit; font-size:13px; }
+.material-card small { color:var(--text-tertiary); font-size:11px; line-height:1.4; }
+.material-sample { display:block; height:44px; overflow:hidden; border-radius:7px; border:1px solid rgba(255,255,255,.16); position:relative; }
+.material-sample::after { content:""; position:absolute; left:12%; top:16%; bottom:16%; width:44%; border-radius:6px; background:rgba(255,255,255,.16); border:1px solid rgba(255,255,255,.22); box-shadow:0 4px 12px rgba(0,0,0,.22); }
+.material-card[data-material-mode="classic"] .material-sample { background:linear-gradient(130deg,#151e24,#18222a); }
+.material-card[data-material-mode="crystal"] .material-sample { background:linear-gradient(135deg,#7291ae,#28536c 40%,#daad83); }
+.material-card[data-material-mode="aurora"] .material-sample { background:linear-gradient(130deg,var(--c1),var(--c2) 45%,var(--c3)); }
+.material-card[data-material-mode="midnight"] .material-sample { background:linear-gradient(135deg,#0b111a,#1b2738); }
+.material-controls { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; border-radius:12px; background:rgba(0,0,0,.14); padding:12px; }
+.material-control { min-width:0; display:grid; gap:7px; }
+.material-control span { font-size:12px; display:flex; justify-content:space-between; gap:5px; }
+.material-control input { width:100%; margin:2px 0; accent-color:var(--accent-bright); min-height:22px; }
+.material-note { color:var(--text-tertiary); font-size:12px; line-height:1.5; }
+@media (max-width:759px) {
+  .material-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .material-controls { grid-template-columns:1fr; gap:8px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  :root[data-material] .ambient, :root[data-material] .ambient-cover { transition:none; }
+}
+
+/* 2.1: compact, explicitly labeled product-form switch. Shared views and
+   player transport remain intact when switching between music/workbench/pet. */
+.form-switcher { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px;
+  border:1px solid var(--glass-border); border-radius:12px; background:rgba(0,0,0,.12); padding:4px; }
+.form-switcher button { min-width:0; padding:8px 2px; border-radius:8px; display:flex; flex-direction:column; gap:4px;
+  align-items:center; justify-content:center; color:var(--text-secondary); font-size:11px; white-space:nowrap; }
+.form-switcher button svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.form-switcher button[aria-pressed="true"] { color:white; background:color-mix(in srgb, var(--accent-bright) 22%, rgba(255,255,255,.08)); box-shadow:inset 0 1px 0 rgba(255,255,255,.14); }
+.form-switcher button:hover { color:white; }
+body[data-product-form="workbench"] .view-page .page-head { position:relative; }
+body[data-product-form="workbench"] .view-page .page-title-row::before { content:"工作台"; font-size:10px; font-weight:600;
+  color:var(--accent-text); border:1px solid var(--glass-border); background:rgba(255,255,255,.04); padding:3px 7px; border-radius:7px; }
+@media (max-height:600px) { .sidebar { overflow-y:auto; } .sidebar-foot { margin-top:16px; } }
+
+/* Explicit local AI memory — content is displayed as text, not trusted markup. */
+.agent-memory-form { display:flex; align-items:center; gap:8px; min-width:0; }
+.agent-memory-form input { min-width:0; flex:1; border:1px solid var(--glass-border); border-radius:10px; background:rgba(0,0,0,.17); padding:10px 12px; }
+.agent-memory-form .page-add { flex:none; }
+.agent-memory-filter { display:flex; gap:8px; align-items:center; margin:7px 0; }
+.agent-memory-filter input,.agent-memory-filter select,.agent-memory-edit textarea { min-width:0; border:1px solid var(--glass-border); border-radius:8px; background:rgba(0,0,0,.17); color:var(--text-primary); padding:8px 10px; font:inherit; }
+.agent-memory-filter input { flex:1; }
+.agent-memory-edit { display:grid; gap:7px; border:1px solid var(--glass-border); padding:12px; border-radius:10px; margin:8px 0; }
+.agent-memory-edit[hidden]{display:none!important}
+.agent-memory-edit textarea { width:100%; box-sizing:border-box; resize:vertical; user-select:text; }
+.agent-memory-actions { display:flex; gap:5px; flex-wrap:wrap; justify-content:flex-end; flex:none; }
+.agent-memory-list { display:grid; gap:7px; }
+.agent-memory-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 11px; border:1px solid var(--glass-border); border-radius:10px; background:rgba(255,255,255,.04); min-width:0; }
+.agent-memory-row > div { min-width:0; }
+.agent-memory-row small { color:var(--text-tertiary); font-size:11px; }
+.agent-memory-row p { font-size:13px; color:var(--text-primary); word-break:break-word; margin-top:3px; }
+.agent-memory-row button { flex:none; }
+
+.agent-task-form { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; }
+.agent-task-form input { min-width:0; border:1px solid var(--glass-border); border-radius:10px; background:rgba(0,0,0,.17); padding:9px 10px; }
+.agent-task-delay { display:flex; align-items:center; gap:5px; font-size:12px; color:var(--text-secondary); }
+.agent-task-delay input { width:76px; }
+.agent-task-actions { display:flex; gap:6px; flex:none; }
+@media (max-width:759px) { .agent-task-form { grid-template-columns:1fr auto; } .agent-task-form > input { grid-column:1/-1; } .agent-task-actions { flex-direction:column; } }
+
+/* Explicit recording affordance; never hide an active/cancelable recording. */
+.companion-bar .companion-bar-voice { border:1px solid var(--glass-border); white-space:nowrap; }
+.companion-bar .companion-bar-voice[aria-pressed="true"] { color:#fff;background:rgba(225,100,100,.25);border-color:#f5a0a0; }
+.companion-bar .companion-bar-voice-cancel[hidden] { display:none; }
+.companion-bar-card.is-voice-active .companion-bar-web { display:none; }

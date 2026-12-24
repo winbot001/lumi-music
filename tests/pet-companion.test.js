@@ -704,10 +704,11 @@ test('companion: DeepSeek 是第一个预设，Ollama 免 Key，目录可一键�
   assert.equal(MODEL_PRESETS[0].requiresApiKey, true);
 
   const ids = MODEL_PRESETS.map((preset) => preset.id);
-  assert.deepEqual(ids, ['deepseek', 'qwen', 'kimi', 'openai', 'ollama', 'custom']);
-  const qwen = resolvePreset('qwen');
-  assert.equal(qwen.baseUrl, 'https://dashscope.aliyuncs.com/compatible-mode/v1');
-  assert.equal(qwen.model, 'qwen-plus');
+  assert.deepEqual(ids, ['deepseek', 'kimi', 'openai', 'ollama', 'custom']);
+  const retired = resolvePreset('qwen');
+  assert.equal(retired.id, 'deepseek');
+  assert.equal(retired.baseUrl, 'https://api.deepseek.com/v1');
+  assert.equal(resolvePreset('ollama').model, 'llama3.1:8b');
   assert.equal(resolvePreset('ollama').requiresApiKey, false);
   assert.equal(resolvePreset('ollama').baseUrl, 'http://127.0.0.1:11434/v1');
   assert.equal(resolvePreset('kimi').model, 'moonshot-v1-8k');
@@ -1266,4 +1267,11 @@ test('companion: 系统 Prompt 区分详实问答与口语闲聊，保留动作�
   // 旧的“说话短、口语化”一刀切约束必须移除。
   assert.equal(system.includes('说话短、口语化'), false);
   assert.equal(system.includes('雨巷收音机'), true);
+});
+
+test('retired cloud preset is not offered, explicit custom provider stays possible',()=>{
+ const {isRetiredPreset,findPreset,resolvePreset}=require('../lib/pet-companion');
+ assert.equal(isRetiredPreset(' QWEN '),true);assert.equal(findPreset('qwen'),null);
+ assert.equal(isRetiredPreset('custom'),false);assert.equal(resolvePreset('custom').id,'custom');
+ assert.equal(resolvePreset('qwen').id,'deepseek');
 });

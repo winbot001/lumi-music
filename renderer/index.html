@@ -7,9 +7,10 @@
       content="default-src 'self'; img-src 'self' data: https: file:; media-src 'self' file: https: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Lumi Music</title>
+    <title>Lumi Music Agent Performance Lab</title>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="pet-chat.css" />
+    <link rel="stylesheet" href="material-theme.css" />
   </head>
   <body>
     <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -71,7 +72,7 @@
             </div>
             <div class="brand">
               <span class="brand-dot"></span>
-              <span class="brand-name">Lumi</span>
+              <span class="brand-name">Lumi Agent</span>
             </div>
             <button class="icon-btn drawer-close-btn" data-close-menu aria-label="关闭导航" type="button">
               <svg><use href="#i-close" /></svg>
@@ -80,7 +81,12 @@
 
           <div class="drawer-resize drawer-resize-left" data-resize-drawer="nav" title="拖动调整边栏宽度" aria-hidden="true"></div>
 
-          <div class="side-section-label">探索</div>
+          <div class="form-switcher" role="group" aria-label="Lumi 三种使用形态">
+            <button type="button" data-product-form="space" aria-pressed="true" title="音乐空间 · 沉浸播放"><svg aria-hidden="true"><use href="#i-disc" /></svg><span>音乐</span></button>
+            <button type="button" data-product-form="workbench" aria-pressed="false" title="音乐工作台 · 曲库管理"><svg aria-hidden="true"><use href="#i-library" /></svg><span>工作台</span></button>
+            <button type="button" data-product-form="companion" aria-pressed="false" title="AI 桌面伴侣 · 独立桌宠"><svg aria-hidden="true"><use href="#i-robot" /></svg><span>伴侣</span></button>
+          </div>
+          <div id="productFormLabel" class="side-section-label">音乐空间</div>
           <nav id="tabs" class="side-nav">
             <button class="tab active" data-tab="now" type="button">
               <span class="tab-icon"><svg><use href="#i-disc" /></svg></span>
@@ -336,8 +342,31 @@
                     <button type="button" data-category="player" aria-pressed="true">播放器</button>
                     <button type="button" data-category="system" aria-pressed="false">窗口与专注</button>
                     <button type="button" data-category="pet" aria-pressed="false">桌宠</button>
-                    <button type="button" data-category="ai" aria-pressed="false">AI 与搜索</button>
+  <button type="button" data-category="agent" aria-pressed="false">任务中心</button>
+                                    <button type="button" data-category="ai" aria-pressed="false">AI 与搜索</button>
                   </div>
+                </div>
+
+                <div class="settings-group" data-section="player">
+                  <div class="settings-group-head">
+                    <div>
+                      <h3>界面材质 · Glass Edition</h3>
+                      <p id="materialStatus" class="settings-group-sub" role="status" aria-live="polite">流光玻璃</p>
+                    </div>
+                    <button id="resetMaterial" class="skin-auto-btn" type="button">恢复预设</button>
+                  </div>
+                  <div class="material-grid" role="group" aria-label="玻璃材质预设">
+                    <button class="material-card" data-material-mode="classic" aria-pressed="false" type="button"><span class="material-sample" aria-hidden="true"></span><b>经典</b><small>2.0 深色基准</small></button>
+                    <button class="material-card" data-material-mode="crystal" aria-pressed="false" type="button"><span class="material-sample" aria-hidden="true"></span><b>水晶玻璃</b><small>系统亚克力优先</small></button>
+                    <button class="material-card" data-material-mode="aurora" aria-pressed="true" type="button"><span class="material-sample" aria-hidden="true"></span><b>流光玻璃</b><small>随专辑封面流光</small></button>
+                    <button class="material-card" data-material-mode="midnight" aria-pressed="false" type="button"><span class="material-sample" aria-hidden="true"></span><b>暗夜玻璃</b><small>低亮度少干扰</small></button>
+                  </div>
+                  <div class="material-controls">
+                    <label class="material-control"><span>面板不透明度 <output id="materialOpacityValue">34%</output></span><input id="materialOpacity" type="range" min="20" max="80" step="1" value="34"></label>
+                    <label class="material-control"><span>模糊强度 <output id="materialBlurValue">24px</output></span><input id="materialBlur" type="range" min="0" max="40" step="1" value="24"></label>
+                    <label class="material-control"><span>边缘高光 <output id="materialEdgeValue">22%</output></span><input id="materialEdge" type="range" min="8" max="45" step="1" value="22"></label>
+                  </div>
+                  <p class="material-note">材质与配色独立组合。系统背景材质是否透出桌面取决于 Windows 合成设置；不支持时保持可读的模拟效果。</p>
                 </div>
 
                 <div class="settings-group" data-section="player">
@@ -608,11 +637,6 @@
                       <span><b>桌面宠物 Lumi 模式</b><small>隐藏主窗，让桌面机器人随音乐节拍陪伴听歌</small></span>
                       <span class="setting-value">进入</span>
                     </button>
-                    <button class="setting-row" data-system-toggle="patrolEnabled" type="button" aria-pressed="true">
-                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
-                      <span><b>桌面漫步</b><small>允许桌宠闲暇时沿屏幕底部来回穿梭巡航，鼠标靠近与专注时自动停步</small></span>
-                      <span class="switch" aria-hidden="true"></span>
-                    </button>
                     <button class="setting-row" data-system-toggle="sfxEnabled" type="button" aria-pressed="true">
                       <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
                       <span><b>机器人轻拟声音效</b><small>摸头、敲木鱼、专注完成时播放极轻提示音（免打扰与深夜自动静默）</small></span>
@@ -623,6 +647,18 @@
                       <span><b>语音朗读桌宠台词</b><small>用系统自带语音念短句（优先中文、语速柔和）；免打扰 / 专注 / 深夜自动静默</small></span>
                       <span class="switch" aria-hidden="true"></span>
                     </button>
+                    <div class="settings-inline-row voice-output-panel" aria-label="本机中文朗读音色">
+                      <div class="settings-inline-meta">
+                        <b>朗读音色 · 本机输出</b>
+                        <small>独立于文字模型及语音转写。试听为手动单次，不开启自动朗读。</small>
+                        <label class="voice-output-field"><span>中文声音</span><select id="voiceOutputName" aria-label="中文朗读音色"><option value="">自动推荐</option></select></label>
+                        <small id="voiceOutputStatus" aria-live="polite">正在检测本地中文音色…</small>
+                      </div>
+                      <div class="voice-output-actions">
+                        <button id="voiceOutputPreview" class="skin-auto-btn" type="button">试听</button>
+                        <button id="voiceOutputStop" class="skin-auto-btn" type="button" hidden>停止</button>
+                      </div>
+                    </div>
                     <button class="setting-row" data-system-toggle="fullscreenSuppress" type="button" aria-pressed="true">
                       <span class="setting-icon"><svg><use href="#i-expand" /></svg></span>
                       <span><b>全屏应用时自动隐藏桌宠</b><small>全屏游戏 / 会议 / 投屏时自动让路；锁屏与休眠时桌宠立刻深睡</small></span>
@@ -642,7 +678,7 @@
                 <div id="settingsMemoryGroup" data-section="pet" class="settings-group settings-memory-group">
                   <div class="settings-group-head">
                     <div>
-                      <h3>记忆与隐私</h3>
+                      <h3>听歌记忆与隐私</h3>
                       <p class="settings-group-sub">Lumi 记得的东西全部保存在本机 userData/pet-memory.json，不出网、无遥测，可随时导出或清空。</p>
                     </div>
                     <span class="count-chip">仅本地</span>
@@ -687,11 +723,11 @@
                   <div class="settings-inline-row memory-actions-row">
                     <div class="settings-inline-meta">
                       <b>数据自主</b>
-                      <small>导出一份可读 JSON，或清空全部记忆并恢复初始关系度</small>
+                      <small>导出一份可读 JSON，或清空听歌记忆并恢复初始关系度</small>
                     </div>
                     <div class="memory-actions">
                       <button id="btnMemoryExport" class="skin-auto-btn" type="button">导出记忆 JSON</button>
-                      <button id="btnMemoryClear" class="skin-auto-btn memory-danger-btn" type="button">清空全部记忆</button>
+                      <button id="btnMemoryClear" class="skin-auto-btn memory-danger-btn" type="button">清空听歌记忆</button>
                     </div>
                   </div>
 
@@ -702,6 +738,88 @@
                       <button id="btnMemoryClearConfirm" class="confirm-btn danger" type="button">确认清空</button>
                     </div>
                   </div>
+                </div>
+
+                <div id="settingsAgentMemoryGroup" data-section="pet" class="settings-group">
+                  <div class="settings-group-head">
+                    <div><h3>长期事实与偏好</h3><p class="settings-group-sub">只保存你明确要求记住的内容，不自动采集对话、不上传模型。</p></div>
+                    <span id="agentMemoryCount" class="count-chip">0 条</span>
+                  </div>
+                  <form id="agentMemoryForm" class="agent-memory-form">
+                    <input id="agentMemoryInput" type="text" aria-label="需要记住的事实或偏好" maxlength="160" placeholder="例如：我喜欢爵士乐" autocomplete="off" />
+                    <button class="page-add accent-primary" type="submit">记住</button>
+                  </form>
+                  <p id="agentMemoryStatus" class="settings-note" role="status" aria-live="polite">你也可以在对话中说「记住我喜欢爵士乐」「查看记忆」「忘记：我喜欢爵士乐」。</p>
+                  <div class="agent-memory-filter"><input id="agentMemorySearch" type="search" aria-label="搜索已保存记忆" placeholder="搜索本地记忆" maxlength="80" autocomplete="off" /><select id="agentMemoryKind" aria-label="按记忆类型筛选"><option value="all">全部</option><option value="fact">事实</option><option value="preference">偏好</option></select></div>
+                  <form id="agentMemoryEditForm" class="agent-memory-edit" hidden>
+                    <strong>更正这条记忆</strong>
+                    <label for="agentMemoryEditOriginal">当前内容（不会直接修改）</label><textarea id="agentMemoryEditOriginal" rows="2" readonly></textarea>
+                    <label for="agentMemoryEditText">更正后的内容（最多 160 字）</label><textarea id="agentMemoryEditText" maxlength="160" rows="3" required autocomplete="off"></textarea>
+                    <p class="settings-note">保存后只在本地替换这条记忆；旧文本不会从历史备份中自动恢复。</p>
+                    <div class="agent-capability-actions"><button id="agentMemoryEditSave" class="skin-auto-btn accent-primary" type="submit">保存更正</button><button id="agentMemoryEditCancel" class="skin-auto-btn" type="button">取消</button></div>
+                  </form>
+                  <div id="agentMemoryList" class="agent-memory-list"></div>
+                  <div class="agent-capability-actions">
+                    <button id="agentMemoryExport" class="skin-auto-btn" type="button">导出明确记忆</button>
+                    <button id="agentMemoryImport" class="skin-auto-btn" type="button">导入记忆</button>
+                  </div>
+                  <p class="settings-note">仅迁移明确记忆，不包含历史对话、习惯记录、密钥或曲库。导出文件是本地明文，请妥善保管；可手动选择旧版 agent-memory.json 迁移，导入需预览确认，不覆盖原记忆。</p>
+                  <div id="agentMemoryImportPreview" class="agent-memory-list" hidden>
+                    <strong>待合并的记忆</strong>
+                    <p id="agentMemoryImportSummary" class="settings-note"></p>
+                    <div id="agentMemoryImportItems" class="agent-memory-list"></div>
+                    <div class="agent-capability-actions">
+                      <button id="agentMemoryImportConfirm" class="skin-auto-btn accent-primary" type="button">确认合并</button>
+                      <button id="agentMemoryImportCancel" class="skin-auto-btn" type="button">取消导入</button>
+                    </div>
+                  </div>
+                  <p class="settings-note">密码、密钥、验证码等不能作为长期记忆保存。每条记忆均可编辑或单独删除，最多 50 条。</p>
+                </div>
+
+                <div id="settingsAgentOverviewGroup" data-section="agent" class="settings-group">
+                  <div class="settings-group-head">
+                    <div><h3>智能体任务中心</h3><p class="settings-group-sub">查看 Lumi 正在监控和执行的任务、最近结果，并随时取消。停止程序后不会后台执行。</p></div>
+                    <span id="agentOverviewCount" class="count-chip" aria-live="polite">读取中</span>
+                  </div>
+                  <div class="agent-overview-toolbar">
+                    <span id="agentOverviewNotifications" class="settings-note">正在读取通知状态</span>
+                    <div class="agent-capability-actions">
+                      <button id="agentOverviewPause" class="skin-auto-btn" type="button" data-capability-action="pause" aria-pressed="false" disabled>暂停后台检查</button>
+                      <button id="agentOverviewStopAll" class="skin-auto-btn memory-danger-btn" type="button">停止智能体</button>
+                      <button id="agentOverviewRefresh" class="skin-auto-btn" type="button">刷新状态</button>
+                    </div>
+                  </div>
+                  <p id="agentOverviewStatus" class="settings-note" role="status" aria-live="polite"></p>
+                  <p id="agentRuntimeStatus" class="settings-note"></p>
+                  <h4>五项能力与权限</h4>
+                  <div id="agentCapabilityGrid" class="agent-capability-grid" aria-label="五项能力与权限状态"></div>
+                  <details id="agentPresetDetails" class="agent-presets-panel">
+                    <summary>常用计划预设 <span id="agentPresetCount" class="count-chip">0 条</span></summary>
+                    <p class="settings-note">保存当前计划中的安全本地步骤，之后可重新预览并确认执行；预设不会自动执行。</p>
+                    <form id="agentPresetForm" class="agent-memory-form">
+                      <input id="agentPresetName" type="text" maxlength="32" aria-label="计划预设名称" placeholder="例如：工作模式" autocomplete="off" />
+                      <button type="submit" class="page-add accent-primary">保存当前计划</button>
+                    </form>
+                    <div id="agentPresetList" class="agent-memory-list"></div>
+                  </details>
+                  <h4>监控与定时检查</h4>
+                  <div id="agentOverviewList" class="agent-memory-list"></div>
+                  <h4>执行计划与最近记录</h4>
+                  <div id="agentOverviewPlans" class="agent-memory-list"></div>
+                  <p class="settings-note">在对话中输入「监控文件变化 note.txt」、「每隔 60 分钟检查网页变化 https://example.com/」或「每天 09:30 检查电脑状态」或「当音量超过 80% 时提醒我」或「每天 22:00 确保音量不高于 30%」来安排。新计划需单独确认。</p>
+                </div>
+                <div id="settingsAgentTasksGroup" data-section="agent" class="settings-group">
+                  <div class="settings-group-head">
+                    <div><h3>主动提醒与任务</h3><p class="settings-group-sub">只运行你明确创建的本地提醒；到期记录持久保存，免打扰时延迟通知。</p></div>
+                    <span id="agentTaskCount" class="count-chip">0 条</span>
+                  </div>
+                  <form id="agentTaskForm" class="agent-task-form">
+                    <input id="agentTaskText" type="text" aria-label="提醒内容" maxlength="160" placeholder="例如：起来活动一下" autocomplete="off" />
+                    <label class="agent-task-delay"><input id="agentTaskMinutes" type="number" min="1" max="10080" step="1" value="10" aria-label="延迟分钟数" /> 分钟后</label>
+                    <button class="page-add accent-primary" type="submit">添加</button>
+                  </form>
+                  <p id="agentTaskStatus" class="settings-note" role="status" aria-live="polite">也可以直接说「10分钟后提醒我喝水」。应用退出时不会通知，下次启动处理到期记录。</p>
+                  <div id="agentTaskList" class="agent-memory-list"></div>
                 </div>
 
                 <!-- Phase 7 · 桌面歌词独立窗与在场抑制 -->
@@ -741,7 +859,6 @@
 
                   <div id="companionPresets" class="companion-preset-bar" role="group" aria-label="模型预设">
                     <button class="companion-preset is-active" data-companion-preset="deepseek" type="button">DeepSeek</button>
-                    <button class="companion-preset" data-companion-preset="qwen" type="button">通义千问</button>
                     <button class="companion-preset" data-companion-preset="kimi" type="button">Kimi</button>
                     <button class="companion-preset" data-companion-preset="openai" type="button">OpenAI</button>
                     <button class="companion-preset" data-companion-preset="ollama" type="button">Ollama</button>
@@ -788,6 +905,8 @@
                       <button id="btnCompanionSave" class="skin-auto-btn" type="button">保存配置</button>
                       <button id="btnCompanionClearKey" class="skin-auto-btn memory-danger-btn" type="button">清空密钥</button>
                       <button id="btnCompanionAsk" class="skin-auto-btn" type="button">跟 Lumi 说一句</button>
+                      <button id="btnAgentGuide" class="skin-auto-btn" type="button">智能体能力指南</button>
+                      <button id="btnAgentEyes" class="skin-auto-btn" type="button">观察窗口一次</button>
                     </div>
                   </div>
 
@@ -799,7 +918,7 @@
                     </button>
                     <button class="setting-row" data-system-toggle="companionNativeSearch" type="button" aria-pressed="false">
                       <span class="setting-icon"><svg><use href="#i-search" /></svg></span>
-                      <span><b>透传模型原生联网参数</b><small>通义千问等支持 enable_search 的兼容端点会带上原生联网参数；DeepSeek 不支持则保持关闭</small></span>
+                      <span><b>透传模型原生联网参数</b><small>支持 enable_search 的自定义兼容端点会带上原生联网参数；DeepSeek 不支持则保持关闭</small></span>
                       <span class="switch" aria-hidden="true"></span>
                     </button>
                   </div>
@@ -819,7 +938,47 @@
                     </label>
                   </div>
 
-                  <p id="companionVoiceHint" class="settings-note">语音朗读可在桌宠设置中开启。</p>
+                  <p id="companionVoiceHint" class="settings-note">语音朗读使用本机系统语音，可在桌宠设置中开启；下方转写服务独立于文字模型。</p>
+                  <div class="settings-inline-row">
+                    <div class="settings-inline-meta">
+                      <b>独立语音转写服务</b>
+                      <small>文字模型保持原配置。语音密钥单独加密和绑定服务地址，不复用文字模型密钥。</small>
+                    </div>
+                  </div>
+                  <div class="settings-field-grid">
+                    <label class="settings-field">
+                      <span>语音服务</span>
+                      <select id="voiceServicePreset"><option value="windows">Windows 本机中文（离线）</option><option value="openai">OpenAI</option><option value="custom">自定义兼容 / 本地转写</option></select>
+                    </label>
+                    <label class="settings-field">
+                      <span>语音模型</span>
+                      <input id="voiceServiceModel" type="text" spellcheck="false" autocomplete="off" placeholder="gpt-transcribe" />
+                    </label>
+                    <label class="settings-field settings-field-wide">
+                      <span>转写服务地址</span>
+                      <input id="voiceServiceBaseUrl" type="url" spellcheck="false" autocomplete="off" placeholder="https://api.openai.com/v1" />
+                    </label>
+                    <label class="settings-field settings-field-wide">
+                      <span>语音专用 API 密钥</span>
+                      <input id="voiceServiceApiKey" type="password" spellcheck="false" autocomplete="off" placeholder="单独保存；本地服务可留空" />
+                    </label>
+                  </div>
+                  <div class="settings-inline-row memory-actions-row">
+                    <div class="settings-inline-meta">
+                      <b>转写配置状态</b>
+                      <small id="voiceServiceConfigStatus" aria-live="polite">尚未配置。保存不会录音或发起网络请求。</small>
+                    </div>
+                    <div class="memory-actions">
+                      <button id="btnVoiceServiceSave" class="skin-auto-btn" type="button">保存语音配置</button>
+                      <button id="btnVoiceServiceClear" class="skin-auto-btn memory-danger-btn" type="button">清空语音密钥</button>
+                    </div>
+                  </div>
+                  <button class="setting-row" data-system-toggle="voiceInputEnabled" type="button" aria-pressed="false">
+                    <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
+                    <span><b>按键语音输入（默认关闭）</b><small>每次手动录音并确认转写才处理音频。本机 Windows 中文识别离线运行；选用云服务可能产生 API 费用。不自动发送文字指令、不持续监听。</small></span>
+                    <span class="switch" aria-hidden="true"></span>
+                  </button>
+                  <p id="voiceProviderStatus" class="settings-note">语音输入需要支持转写的服务；未配置时保持文字输入。</p>
                 </div>
               </div>
             </section>
@@ -963,29 +1122,81 @@
     </div>
 
     <!-- Phase 8 · 可展开流式问答卡 + 极简输入条（固定 body，不受 .app 裁切影响） -->
-    <div id="companionBar" class="companion-bar" role="dialog" aria-label="跟 Lumi 说一句" hidden>
+    <div id="companionBar" class="companion-bar" role="region" aria-label="Lumi 对话" hidden>
       <div id="companionCard" class="companion-card" hidden>
         <div class="companion-card-head">
           <div class="companion-card-title">
-            <span id="companionCardBadge" class="companion-card-badge">离线本地大脑</span>
+            <span class="companion-chat-title">Lumi</span><span id="companionCardBadge" class="companion-card-badge" hidden></span>
             <span id="companionCardPhase" class="companion-card-phase" role="status"></span>
           </div>
           <div class="companion-card-actions">
-            <button id="companionCopy" class="companion-card-action" type="button">复制</button>
+            <button id="companionSpeechStop" class="companion-card-action" type="button" hidden aria-label="停止朗读">停止朗读</button>
+          <button id="companionCopy" class="companion-card-action" type="button" hidden>复制回答</button>
             <button id="companionNewChat" class="companion-card-action" type="button">新对话</button>
-            <button id="companionCollapse" class="companion-card-action" type="button">收起</button>
+            <button id="companionCollapse" class="companion-card-action" type="button" hidden>收起</button>
           </div>
         </div>
-        <div id="companionCardNotice" class="companion-card-notice" role="status" aria-live="polite" data-tone="info" hidden>
+        <div class="companion-sessionbar"><label for="companionSessionSelect">会话</label><select id="companionSessionSelect" aria-label="切换聊天会话"><option value="">新对话</option></select><button type="button" id="companionSessionResume" class="companion-card-action" hidden>预览暂存任务</button><details id="companionSessionDetails"><summary>历史设置</summary><div class="companion-session-options"><button type="button" id="companionSessionSave" class="companion-card-action">开启本地历史</button><button type="button" id="companionSessionDelete" class="companion-card-action">删除此会话</button><p id="companionSessionStatus" role="status">默认仅本次运行。切换会话撤销旧确认；可暂存安全本地计划，已完成及定时任务不受影响。</p></div></details></div>
+        <div id="companionTimeline" class="companion-timeline" tabindex="0" aria-label="聊天记录"><div id="companionHistory"></div><div id="companionWelcome" class="companion-welcome"><strong>你好，我是 Lumi</strong><span>想聊聊什么？</span></div><div id="companionCurrent" class="companion-turn" hidden><div id="companionCardNotice" class="companion-card-notice" role="status" aria-live="polite" data-tone="info" hidden>
           <span id="companionCardNoticeText" class="companion-card-notice-text"></span>
           <button id="companionCardNoticeAction" class="companion-card-notice-action" type="button" hidden></button>
         </div>
         <div class="companion-question">
           <span id="companionQuestion"></span>
-          <button type="button" id="companionLatest" class="companion-card-action" hidden>回到底部</button>
+
         </div>
         <div id="companionCardBody" class="companion-card-body" role="region" aria-label="Lumi 的回答" tabindex="0"></div>
-        <div id="companionSources" class="companion-sources" hidden></div>
+        <div id="companionAgentControls" class="companion-agent-controls" role="group" aria-label="智能体确认操作" hidden></div>
+        <section id="companionEyesPanel" class="companion-eyes-panel" aria-label="一次性窗口观察" hidden>
+          <div class="companion-eyes-header"><strong>观察窗口 · 一次性</strong><button id="agentEyesClose" type="button" class="companion-card-action">关闭观察</button></div>
+          <label for="agentEyesSelect">选择要观察的窗口</label>
+          <select id="agentEyesSelect"><option value="">请选择一个窗口</option></select>
+          <div class="companion-agent-controls"><button id="agentEyesCapture" type="button" class="companion-card-action agent-confirm-action agent-confirm-primary" disabled>截取此窗口一次</button><button id="agentEyesInspect" type="button" class="companion-card-action agent-confirm-action" disabled>读取控件标题</button><button id="agentEyesFocus" type="button" class="companion-card-action agent-confirm-action" disabled>切换至窗口</button><button id="agentEyesRefresh" type="button" class="companion-card-action agent-confirm-action">重新选择</button></div>
+          <div id="agentEyesTabsGroup" hidden>
+            <label for="agentEyesTabs">可安全切换的页签</label>
+            <select id="agentEyesTabs"></select>
+            <button id="agentEyesTabSelect" class="companion-card-action agent-confirm-action" type="button" disabled>切换此页签（需确认）</button>
+          </div>
+          <div id="agentEyesCheckboxGroup" hidden>
+            <label for="agentEyesCheckboxes">可设置的显示选项（仅已知普通复选项）</label>
+            <select id="agentEyesCheckboxes"></select>
+            <label for="agentEyesCheckboxTarget">目标状态</label>
+            <select id="agentEyesCheckboxTarget"><option value="">选择目标状态</option><option value="on">开启</option><option value="off">关闭</option></select>
+            <button id="agentEyesCheckboxSet" class="companion-card-action agent-confirm-action" type="button" disabled>确认设置状态</button>
+          </div>
+          <p id="agentEyesStatus" class="agent-eye-note" role="status">不在后台录屏，不捕获音频。</p>
+          <img id="agentEyesPreview" alt="所选窗口的一次性截图" hidden />
+          <section id="agentEyesOcrPanel" class="agent-ocr-panel" aria-label="本地文字识别" hidden>
+            <label for="agentEyesOcrLang">识别语言</label>
+            <select id="agentEyesOcrLang"><option value="zh-Hans-CN">简体中文（含常见英文）</option><option value="en-US">英文</option></select>
+            <button id="agentEyesOcr" class="companion-card-action agent-confirm-action" type="button" disabled>本地文字识别</button>
+            <button id="agentEyesOcrCopy" class="companion-card-action agent-confirm-action" type="button" hidden>复制文字</button>
+            <button id="agentEyesOcrClear" class="companion-card-action" type="button" hidden>清空文字</button>
+            <p id="agentEyesOcrStatus" class="agent-eye-note" role="status">仅本机识别当前预览，不上传或存入聊天。每张截图识别一次；换语言请重新截取。</p>
+            <pre id="agentEyesOcrText" class="agent-receipt-text" hidden></pre>
+            <section id="agentOcrAnalysis" class="agent-ocr-analysis" hidden>
+              <label for="agentOcrQuestion">文字分析问题（可选）</label>
+              <input id="agentOcrQuestion" maxlength="500" placeholder="例如：帮我总结这段文字" />
+              <button type="button" id="agentOcrReviewSelection" class="companion-card-action">分析选中文字（需确认）</button>
+              <button type="button" id="agentOcrReviewAll" class="companion-card-action">分析全部文字（需确认）</button>
+              <div id="agentOcrReview" hidden>
+                <p id="agentOcrDestination" class="agent-eye-note"></p>
+                <label for="agentOcrReviewedText">本次发送的准确原文</label><textarea id="agentOcrReviewedText" readonly rows="5"></textarea>
+                <label for="agentOcrReviewedQuestion">本次发送的问题</label><textarea id="agentOcrReviewedQuestion" readonly rows="2"></textarea>
+                <button type="button" id="agentOcrSend" class="companion-card-action agent-confirm-action">确认仅此一次发送</button>
+                <button type="button" id="agentOcrCancel" class="companion-card-action">取消</button>
+              </div>
+              <p id="agentOcrAnalysisStatus" class="agent-eye-note" role="status"></p>
+              <div id="agentOcrResult" hidden><label for="agentOcrAnswer">只读建议（可编辑，不自动执行）</label><textarea id="agentOcrAnswer" rows="5" maxlength="3000"></textarea><button id="agentOcrAnswerCopy" class="companion-card-action" type="button">复制建议</button></div>
+            </section>
+          </section>
+          <label for="agentEyesQuestion">可选分析问题（截图仍未上传）</label>
+          <input id="agentEyesQuestion" type="text" maxlength="200" placeholder="例如：这个窗口显示了什么？" />
+          <button id="agentEyesAnalyze" class="companion-card-action agent-confirm-action" type="button" disabled>分析当前截图（需确认发送）</button>
+          <p id="agentEyesAnswer" class="agent-receipt-text" aria-live="polite"></p>
+        </section>
+
+        <div id="companionSources" class="companion-sources" hidden></div></div></div><button type="button" id="companionLatest" class="companion-card-action companion-latest" hidden>回到最新消息</button>
       </div>
       <div class="companion-bar-card">
         <span class="companion-bar-face" aria-hidden="true">
@@ -997,12 +1208,14 @@
           aria-label="给 Lumi 的消息"
           class="companion-bar-input"
           type="text"
-          maxlength="220"
+          maxlength="1000"
           placeholder="跟 Lumi 说一句…"
           autocomplete="off"
           spellcheck="false"
         />
         <button id="companionWebToggle" class="companion-bar-web is-on" type="button" aria-pressed="true" title="联网搜索开关（同步设置项）"><svg aria-hidden="true"><use href="#i-globe"/></svg>联网</button>
+        <button id="companionVoice" class="companion-bar-voice" type="button" title="手动语音输入" aria-label="手动语音输入" aria-pressed="false">语音</button>
+        <button id="companionVoiceCancel" class="companion-bar-voice-cancel" type="button" aria-label="取消录音或转写" hidden>取消</button>
         <button id="companionSend" class="companion-bar-send" type="button" title="发送（Enter）">发送</button>
         <button id="companionClose" class="companion-bar-close" type="button" title="关闭（Esc）" aria-label="关闭对话输入">
           <svg><use href="#i-close" /></svg>
@@ -1013,6 +1226,12 @@
     <script src="color-utils.js"></script>
     <script src="beat-energy.js"></script>
     <script src="player-ui-logic.js"></script>
+    <script src="agent-player-actions.js"></script>
+    <script src="material-theme.js"></script>
+    <script src="product-forms.js"></script>
+    <script src="voice-input.js"></script>
+    <script src="voice-output.js"></script>
+    <script src="agent-eyes-ui.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

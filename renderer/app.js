@@ -11,6 +11,9 @@ audio.crossOrigin = 'anonymous';
 const textRepair = window.LumiTextRepair || null;
 // Phase 9：歌词回退 / 同步滚动 / 常听曲目匹配的可测纯逻辑。
 const playerUi = window.LumiPlayerUi || null;
+const materialTheme = window.LumiMaterialTheme || null;
+const productForms = window.LumiProductForms || null;
+let voiceCapture = null;
 
 const state = {
   library: [],
@@ -30,6 +33,8 @@ const state = {
   visualMode: 'cover', // 'cover' | 'vinyl'
   libLayout: 'grid', // 'grid' | 'list'
   skinMode: 'auto', // 'auto' | '0'..'7'
+  materialTheme: materialTheme ? materialTheme.select(materialTheme.DEFAULT) : null,
+  productForm: productForms ? productForms.initialize('now') : null,
   activeSkinIdx: 0,
   queueOpen: false,
   immersiveOpen: false,
@@ -51,10 +56,11 @@ const state = {
     notifyFocus: true,
     notifyLateNight: true,
     // 包 B：桌面漫步与轻拟声音效默认开启，与 lib/system-shell.js 的 DEFAULT_SETTINGS 一致。
-    patrolEnabled: true,
+    patrolEnabled: false,
     sfxEnabled: true,
     // Phase 8：联网搜索默认开启，模型原生联网参数默认关闭。
     voiceEnabled: false,
+    voiceInputEnabled: false,
     companionAiEnabled: false,
     webSearchEnabled: true,
     companionNativeSearch: false,
@@ -560,6 +566,71 @@ function selectSkin(mode) {
   syncSkinPickerUI();
   drawSpectrumFrame(!state.playing);
   persistSoon();
+}
+
+let materialRequest = 0;
+const materialFields = [
+  { key: 'opacity', input: '#materialOpacity', output: '#materialOpacityValue', unit: '%' },
+  { key: 'blur', input: '#materialBlur', output: '#materialBlurValue', unit: 'px' },
+  { key: 'edge', input: '#materialEdge', output: '#materialEdgeValue', unit: '%' },
+];
+
+function syncMaterialControls() {
+  if (!materialTheme) return;
+  const value = state.materialTheme;
+  const root = document.documentElement;
+  root.dataset.material = value.mode;
+  for (const [key, token] of Object.entries(materialTheme.tokens(value))) root.style.setProperty(key, token);
+  for (const button of $$('[data-material-mode]')) {
+    const selected = button.dataset.materialMode === value.mode;
+    button.setAttribute('aria-pressed', String(selected));
+  }
+  for (const { key, input, output, unit } of materialFields) {
+    if ($(input)) $(input).value = String(value[key]);
+    if ($(output)) $(output).textContent = value[key] + unit;
+  }
+  if ($('#materialStatus')) {
+    const native = root.dataset.nativeMaterial === 'acrylic' && value.mode === 'crystal';
+    $('#materialStatus').textContent = materialTheme.PRESETS[value.mode].label
+      + (value.mode === 'crystal' ? native ? ' · 已请求系统亚克力' : ' · 可读模拟材质' : '');
+  }
+}
+
+async function chooseMaterial(mode, restore = false) {
+  if (!materialTheme) return;
+  const root = document.documentElement;
+  const request = ++materialRequest;
+  state.materialTheme = restore ? materialTheme.normalize(state.materialTheme) : materialTheme.select(mode);
+  delete root.dataset.nativeMaterial;
+  syncMaterialControls();
+  if (!restore) persistSoon();
+  if (typeof window.lumi.setWindowMaterial !== 'function') return;
+  try {
+    const result = await window.lumi.setWindowMaterial(state.materialTheme.mode);
+    if (request !== materialRequest) return;
+    if (state.materialTheme.mode === 'crystal' && result?.nativeRequested === true && result.material === 'acrylic') {
+      root.dataset.nativeMaterial = 'acrylic';
+    }
+  } catch {
+    if (request !== materialRequest) return;
+    delete root.dataset.nativeMaterial;
+  }
+  syncMaterialControls();
+}
+
+function bindMaterialControls() {
+  if (!materialTheme) return;
+  for (const button of $$('[data-material-mode]')) {
+    button.addEventListener('click', () => chooseMaterial(button.dataset.materialMode));
+  }
+  $('#resetMaterial')?.addEventListener('click', () => chooseMaterial(state.materialTheme.mode));
+  for (const { key, input } of materialFields) {
+    $(input)?.addEventListener('input', (event) => {
+      state.materialTheme = materialTheme.normalize({ ...state.materialTheme, [key]: Number(event.target.value) });
+      syncMaterialControls();
+      persistSoon();
+    });
+  }
 }
 
 function setSkinPopoverOpen(open) {
@@ -1537,7 +1608,7 @@ function paintVirtualGrid(force = false) {
 
   const fallbackW = contentScroller ? Math.max(300, Math.min(920, contentScroller.clientWidth - 52)) : 760;
   const gridW = grid.clientWidth || fallbackW;
-  const cols = Math.max(1, Math.floor((gridW + GRID_GAP) / (GRID_MIN_CARD + GRID_GAP)));
+  const cols = productForms ? productForms.balancedGridColumns(gridW, GRID_MIN_CARD, GRID_GAP, total) : Math.max(1, Math.floor((gridW + GRID_GAP) / (GRID_MIN_CARD + GRID_GAP)));
   const cardW = (gridW - (cols - 1) * GRID_GAP) / cols;
   const cardH = Math.round(cardW + 52);
   const rowStride = cardH + GRID_GAP;
@@ -2078,8 +2149,9 @@ function playTrack(track, queue, autoplay = true) {
   paintSeek();
   renderQueuePanel();
   publish();
-  if (autoplay) play();
+  const playback = autoplay ? play() : undefined;
   persistSoon();
+  return playback;
 }
 
 let lastPlaybackFailure = { key: '', at: 0 };
@@ -2167,7 +2239,7 @@ function toggle() {
   if (!state.current) {
     const tracks = state.queue.length ? state.queue : state.library.filter(playerUi.hasSource);
     if (tracks.length) {
-      playTrack(tracks[0], tracks);
+      return playTrack(tracks[0], tracks);
     } else {
       toast('先添加一些音乐吧');
       switchTab('library');
@@ -2176,7 +2248,7 @@ function toggle() {
   }
   if (playPending || !audio.paused) return pause();
   if (audio.error) loadTrackSource(state.current);
-  play();
+  return play();
 }
 
 function next(auto = false) {
@@ -2203,7 +2275,7 @@ function next(auto = false) {
     }
     idx = 0;
   }
-  playTrack(state.queue[idx]);
+  return playTrack(state.queue[idx]);
 }
 
 function prev() {
@@ -2211,7 +2283,7 @@ function prev() {
   if (audio.currentTime > 4) { audio.currentTime = 0; return; }
   let idx = state.index - 1;
   if (idx < 0) idx = state.queue.length - 1;
-  playTrack(state.queue[idx]);
+  return playTrack(state.queue[idx]);
 }
 
 // --------------------------------------------------------------- progress & volume
@@ -2752,11 +2824,13 @@ function applySystemStatus(status) {
   if (!status || typeof status !== 'object') return;
   state.systemStatus = status;
   if (status.settings) state.systemSettings = { ...state.systemSettings, ...status.settings };
+  if (!state.systemSettings.voiceInputEnabled) voiceCapture?.cancel('disabled');
   if (Array.isArray(status.shortcuts)) state.shortcutStatuses = status.shortcuts;
   // Phase 7：歌词窗 / 在场守卫 / 可选模型对话的真实状态都在同一份 status 里。
   if (status.lyrics) applyLyricsState(status.lyrics);
   if (status.presence) renderPresenceStatus(status.presence);
   if (status.companion) renderCompanionStatus(status.companion);
+  refreshVoiceProvider();
   syncSystemSettingsUI();
 }
 
@@ -2795,7 +2869,6 @@ async function toggleSystemSetting(key) {
     fullscreenSuppress: state.systemSettings.fullscreenSuppress ? '已开启全屏自动隐藏' : '已关闭全屏自动隐藏',
     voiceEnabled: state.systemSettings.voiceEnabled ? '已开启语音朗读' : '已关闭语音朗读',
     companionAiEnabled: state.systemSettings.companionAiEnabled ? '已开启模型陪聊' : '已回到本地大脑',
-    patrolEnabled: state.systemSettings.patrolEnabled ? '已开启桌面漫步' : '已关闭桌面漫步',
     sfxEnabled: state.systemSettings.sfxEnabled ? '已开启轻拟声音效' : '已关闭轻拟声音效',
     lyricsAutoFetch: state.systemSettings.lyricsAutoFetch ? '已开启自动联网歌词' : '已关闭自动联网歌词',
     lyricsAiGenerate: state.systemSettings.lyricsAiGenerate ? '已允许大模型生成歌词' : '已关闭大模型生成歌词',
@@ -2851,6 +2924,9 @@ const phase7 = {
   streamFrame: 0,
   lastResult: null,
   lastQuestion: '',
+  lastQuestionDisplay: '',
+  chatMeta:null,
+  chatLoading:false,
   testRunning: false,
   // 问答卡顶部的降级诊断（未开启 / 401 / 402 / 429 / 超时 / 网络）。
   cardNotice: null,
@@ -2896,10 +2972,9 @@ function renderPresenceStatus(snapshot) {
 
 const COMPANION_FALLBACK_PRESETS = [
   { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', altModels: ['deepseek-chat', 'deepseek-reasoner'], requiresApiKey: true },
-  { id: 'qwen', label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', altModels: ['qwen-plus', 'qwen-turbo', 'qwen-max'], requiresApiKey: true },
   { id: 'kimi', label: 'Kimi', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k', altModels: ['moonshot-v1-8k', 'moonshot-v1-32k'], requiresApiKey: true },
   { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', altModels: ['gpt-4o-mini', 'gpt-4o'], requiresApiKey: true },
-  { id: 'ollama', label: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', altModels: ['qwen2.5:7b', 'llama3.1:8b'], requiresApiKey: false },
+  { id: 'ollama', label: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.1:8b', altModels: ['llama3.1:8b'], requiresApiKey: false },
   { id: 'custom', label: '自定义', baseUrl: '', model: '', altModels: [], requiresApiKey: true },
 ];
 
@@ -3202,28 +3277,247 @@ function atCompanionEnd(body) {
 }
 
 function updateCompanionLatest() {
-  const body = $('#companionCardBody');
+  const body = $('#companionTimeline');
   if (phase7.cardOpen) $('#companionLatest').hidden = atCompanionEnd(body);
 }
 
+let eyePanelEpoch=0,eyeOcrEpoch=0,eyeOcrToken=null,eyeOcrExpiry=0,eyeOcrTimer=null;
+const eyeCapture=window.LumiEyes?window.LumiEyes.createOneShot({
+  authorize:id=>window.lumi.eyesAuthorize(id),
+  getDisplayMedia:constraints=>navigator.mediaDevices.getDisplayMedia(constraints),
+  frame:window.LumiEyes.captureFrame,
+  revoke:token=>window.lumi.eyesRelease(token),
+}):null;
+let ocrAnalysisEpoch=0,ocrAnalysisId=null,ocrAnalysisBusy=false,ocrSelectedText='';
+function resetOcrAnalysis(hide=false){
+  ocrAnalysisEpoch++;ocrAnalysisId=null;ocrAnalysisBusy=false;
+  $('#agentOcrReview').hidden=true;$('#agentOcrResult').hidden=true;$('#agentOcrReviewedText').value='';$('#agentOcrReviewedQuestion').value='';$('#agentOcrDestination').textContent='';$('#agentOcrAnswer').value='';$('#agentOcrAnalysisStatus').textContent='';$('#agentOcrSend').disabled=false;
+  if(hide){$('#agentOcrAnalysis').hidden=true;$('#agentOcrQuestion').value='';ocrSelectedText='';}
+  try{void window.lumi.eyesOcrAnalysisCancel?.().catch(()=>{});}catch{}
+}
+function captureOcrSelection(){const selection=window.getSelection(),node=$('#agentEyesOcrText');ocrSelectedText=selection&&node.contains(selection.anchorNode)&&node.contains(selection.focusNode)?selection.toString():'';}
+async function reviewOcrAnalysis(mode){
+  if(!eyeOcrToken||Date.now()>=eyeOcrExpiry||$('#agentOcrAnalysis').hidden)return;
+  const selection=ocrSelectedText;resetOcrAnalysis();const epoch=ocrAnalysisEpoch;
+  if(mode==='selection'&&!selection.trim()){$('#agentOcrAnalysisStatus').textContent='请先在识别结果中选中文字，或选择分析全部。';return;}
+  try{const r=await window.lumi.eyesOcrAnalysisPrepare({token:eyeOcrToken,mode,text:selection,question:$('#agentOcrQuestion').value});if(epoch!==ocrAnalysisEpoch)return;
+    if(!r?.ok){$('#agentOcrAnalysisStatus').textContent=r?.reason==='sensitive'?'可能含私人信息或凭据，请选择不含敏感信息的文字和问题。':r?.reason==='unconfigured'?'请先配置可用的 HTTPS 文字模型。':'文字预览失效，请重新选择或截图。';return;}
+    ocrAnalysisId=r.id;$('#agentOcrDestination').textContent='发送至 '+r.origin+' · '+r.model+'。仅发送以下文字和问题；不发送截图、窗口标题、聊天历史或其它上下文。有效期 60 秒，请核查私人信息。';
+    $('#agentOcrReviewedText').value=r.text;$('#agentOcrReviewedQuestion').value=r.question;$('#agentOcrReview').hidden=false;
+  }catch{if(epoch===ocrAnalysisEpoch)$('#agentOcrAnalysisStatus').textContent='无法生成发送预览。';}
+}
+async function sendOcrAnalysis(){
+  if(!ocrAnalysisId||ocrAnalysisBusy||$('#agentOcrReview').hidden)return;
+  const id=ocrAnalysisId,epoch=ocrAnalysisEpoch;ocrAnalysisId=null;ocrAnalysisBusy=true;$('#agentOcrSend').disabled=true;$('#agentOcrAnalysisStatus').textContent='正在分析本次授权的文字…';
+  try{const r=await window.lumi.eyesOcrAnalysisSend(id);if(epoch!==ocrAnalysisEpoch)return;
+    $('#agentOcrReview').hidden=true;$('#agentOcrReviewedText').value='';$('#agentOcrReviewedQuestion').value='';$('#agentOcrDestination').textContent='';
+    if(r?.ok){$('#agentOcrAnswer').value=r.text;$('#agentOcrResult').hidden=false;$('#agentOcrAnalysisStatus').textContent='分析完成。建议不会自动执行或保存。';}
+    else $('#agentOcrAnalysisStatus').textContent='分析未完成或预览已失效，不会自动重试。';
+  }catch{if(epoch===ocrAnalysisEpoch)$('#agentOcrAnalysisStatus').textContent='分析未完成，不会自动重试。';}
+  finally{if(epoch===ocrAnalysisEpoch){ocrAnalysisBusy=false;$('#agentOcrSend').disabled=false;$('#agentOcrReview').hidden=true;$('#agentOcrReviewedText').value='';$('#agentOcrReviewedQuestion').value='';$('#agentOcrDestination').textContent='';}}
+}
+function clearEyeOcr(){
+  resetOcrAnalysis(true);
+  eyeOcrEpoch++;eyeOcrToken=null;eyeOcrExpiry=0;clearTimeout(eyeOcrTimer);eyeOcrTimer=null;
+  const panel=$('#agentEyesOcrPanel'),text=$('#agentEyesOcrText'),status=$('#agentEyesOcrStatus'),btn=$('#agentEyesOcr');
+  if(panel)panel.hidden=true;if(text){text.textContent='';text.hidden=true;}if(status)status.textContent='仅本机识别当前预览，不上传或存入聊天。每张截图识别一次；换语言请重新截取。';if(btn)btn.disabled=true;
+  const copy=$('#agentEyesOcrCopy'),clear=$('#agentEyesOcrClear');if(copy)copy.hidden=true;if(clear)clear.hidden=true;
+  try{void window.lumi.eyesOcrClear?.().catch(()=>{});}catch{}
+}
+function showEyeOcr(token){
+  if(typeof token!=='string'||!token||!window.lumi.eyesOcr)return;
+  eyeOcrToken=token;eyeOcrExpiry=Date.now()+120000;$('#agentEyesOcrPanel').hidden=false;$('#agentEyesOcr').disabled=false;
+  const epoch=eyeOcrEpoch;eyeOcrTimer=window.setTimeout(()=>{if(eyeOcrEpoch===epoch)clearEyeOcr();},120000);
+}
+async function recognizeEyePreview(){
+  const img=$('#agentEyesPreview'),button=$('#agentEyesOcr'),status=$('#agentEyesOcrStatus'),text=$('#agentEyesOcrText');
+  if(img.hidden||button.disabled||!eyeOcrToken||Date.now()>=eyeOcrExpiry){clearEyeOcr();return;}
+  const token=eyeOcrToken,epoch=eyeOcrEpoch;button.disabled=true;$('#agentEyesOcrLang').disabled=true;status.textContent='正在本机识别文字…';text.hidden=true;text.textContent='';
+  try{const result=await window.lumi.eyesOcr({token,image:img.src,language:$('#agentEyesOcrLang').value});if(epoch!==eyeOcrEpoch||token!==eyeOcrToken)return;
+    if(result?.ok){text.textContent=result.text||'';text.hidden=!result.text?.trim();status.textContent=result.text?.trim()?'本机文字识别完成'+(result.truncated?'（结果已截取）':'')+'。请核对文字；没有执行或上传。':'未识别到文字。';$('#agentEyesOcrCopy').hidden=!result.text?.trim();$('#agentEyesOcrClear').hidden=false;$('#agentOcrAnalysis').hidden=!result.text?.trim();}
+    else{status.textContent=result?.reason==='language-unavailable'?'此语言的本机识别引擎不可用。':'本地识别未完成，请重新截取窗口后再试。';$('#agentEyesOcrClear').hidden=false;}
+  }catch{if(epoch===eyeOcrEpoch)status.textContent='本地识别未完成，请重新截取后再试。';}
+  finally{if(epoch===eyeOcrEpoch)$('#agentEyesOcrLang').disabled=false;}
+}
+async function copyEyeOcr(){if(!eyeOcrToken||Date.now()>=eyeOcrExpiry)return;const epoch=eyeOcrEpoch;try{const r=await window.lumi.eyesOcrCopy(eyeOcrToken);if(epoch===eyeOcrEpoch)$('#agentEyesOcrStatus').textContent=r?.ok?'已复制到本机剪贴板。':'未复制：结果已过期或不可用。';}catch{if(epoch===eyeOcrEpoch)$('#agentEyesOcrStatus').textContent='复制未完成。';}}
+function closeEyesPanel(){
+  clearEyeOcr();
+  eyePanelEpoch++;eyeCapture?.cancel();renderEyeTabs();
+  const panel=$('#companionEyesPanel'),img=$('#agentEyesPreview');
+  if(panel)panel.hidden=true;if(img){img.hidden=true;img.removeAttribute('src');}
+  const analyze=$('#agentEyesAnalyze'),answer=$('#agentEyesAnswer'),question=$('#agentEyesQuestion');
+  if(analyze)analyze.disabled=true;if(answer)answer.textContent='';if(question)question.value='';
+  const body=$('#companionCardBody'),copy=$('#companionCopy');if(body)body.hidden=false;if(copy)copy.disabled=false; if(phase7.lastQuestion){$('#companionQuestion').textContent=phase7.lastQuestionDisplay||phase7.lastQuestion;}else{syncCompanionVisibility();}
+}
+async function showEyesPanel(){
+  if(phase7.sending||!eyeCapture)return;
+  closeEyesPanel();openCompanionBar();openCompanionCard();renderAgentControls(null);
+  setCompanionCardState({badge:'本地窗口观察',phase:''});
+  $('#companionWelcome').hidden=true; $('#companionCurrent').hidden=false; $('#companionQuestion').textContent='选择一个窗口后截取一帧';
+  $('#companionCardBody').hidden=true;$('#companionCopy').disabled=true;
+  const panel=$('#companionEyesPanel'),status=$('#agentEyesStatus'),select=$('#agentEyesSelect'),capture=$('#agentEyesCapture');
+  const epoch=++eyePanelEpoch;
+  panel.hidden=false;select.disabled=false;status.textContent='正在列出可观察的窗口标题…';select.replaceChildren();capture.disabled=true;
+  $('#agentEyesInspect').disabled=true;$('#agentEyesFocus').disabled=true;
+  try{
+    const result=await window.lumi.eyesList();if(epoch!==eyePanelEpoch)return;
+    if(!result?.ok)throw new Error('unavailable');
+    const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='请选择一个窗口';select.append(placeholder);
+    for(const item of result.windows){const option=document.createElement('option');option.value=item.id;option.textContent=item.name;select.append(option);}
+    status.textContent=result.windows.length?'只截取所选窗口的一帧；不录音、不持续录屏。':'没有可观察窗口。';
+  }catch{if(epoch===eyePanelEpoch)status.textContent='无法列出窗口，请检查系统权限后重试。';}
+}
+async function captureSelectedWindow(){
+  const select=$('#agentEyesSelect'),button=$('#agentEyesCapture'),status=$('#agentEyesStatus'),img=$('#agentEyesPreview'),analyze=$('#agentEyesAnalyze');
+  if(!eyeCapture||button.disabled||!select.value)return;
+  clearEyeOcr();$('#agentEyesOcrLang').disabled=false;
+  const epoch=eyePanelEpoch;button.disabled=true;analyze.disabled=true;select.disabled=true;renderEyeTabs();
+  status.textContent='正在截取所选窗口的一帧…';
+  const result=await eyeCapture.capture(select.value);if(epoch!==eyePanelEpoch)return;select.disabled=false;
+  if(!result.ok){status.textContent='无法获取窗口画面。请重新选择并确认系统允许捕获。';return;}
+  img.src=result.preview;img.alt='所选窗口的一次性本地截图';img.hidden=false;analyze.disabled=false;showEyeOcr(result.previewToken);
+  status.textContent='已截取一帧，采集停止。仅本地预览，未保存或上传。';
+}
+function renderEyeCheckboxes(controls=[]){
+  const group=$('#agentEyesCheckboxGroup'),select=$('#agentEyesCheckboxes'),target=$('#agentEyesCheckboxTarget'),button=$('#agentEyesCheckboxSet');if(!group||!select||!target||!button)return;
+  select.replaceChildren();select.disabled=false;target.disabled=false;target.value='';button.disabled=true;
+  const valid=controls.filter(c=>c.kind==='CheckBox'&&c.toggleable===true&&c.enabled&&typeof c.controlId==='string'&&typeof c.checked==='boolean'&&controls.filter(x=>x.kind==='CheckBox'&&String(x.name).toLowerCase()===String(c.name).toLowerCase()).length===1);
+  group.hidden=!valid.length;if(!valid.length)return;
+  const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='选择显示选项';select.append(placeholder);
+  for(const c of valid){const opt=document.createElement('option');opt.value=c.controlId;opt.textContent=c.name+(c.checked?'（已开启）':'（已关闭）');select.append(opt);}
+}
+function updateEyeCheckboxButton(){const target=$('#agentEyesCheckboxTarget').value;$('#agentEyesCheckboxSet').disabled=!$('#agentEyesCheckboxes').value||!['on','off'].includes(target);}
+async function setEyeCheckbox(){
+  const select=$('#agentEyesSelect'),box=$('#agentEyesCheckboxes'),target=$('#agentEyesCheckboxTarget'),button=$('#agentEyesCheckboxSet'),status=$('#agentEyesStatus');
+  if(button.disabled||!select.value||!box.value||!['on','off'].includes(target.value))return;
+  const epoch=eyePanelEpoch,desired=target.value==='on';button.disabled=true;select.disabled=true;box.disabled=true;target.disabled=true;
+  status.textContent='等待确认显示选项的目标状态…';
+  try{const r=await window.lumi.eyesSetCheckbox({id:select.value,controlId:box.value,desired});if(epoch!==eyePanelEpoch)return;
+    status.textContent=r?.ok===true&&r.checked===desired?'已读回确认：显示选项'+(desired?'开启':'关闭')+'。请刷新观察。':'未确认选项状态，请重新读取；未自动重试。';
+    clearEyeOcr();$('#agentEyesPreview').hidden=true;$('#agentEyesPreview').removeAttribute('src');$('#agentEyesAnalyze').disabled=true;
+  }catch{if(epoch===eyePanelEpoch)status.textContent='未确认选项状态，请重新读取。';}
+  finally{if(epoch===eyePanelEpoch){select.disabled=false;box.disabled=false;target.disabled=false;renderEyeTabs();}}
+}
+function renderEyeTabs(controls=[]){
+  renderEyeCheckboxes(controls);
+  const group=$('#agentEyesTabsGroup'),select=$('#agentEyesTabs'),button=$('#agentEyesTabSelect');
+  if(!group||!select||!button)return;
+  select.replaceChildren();button.disabled=true;
+  const valid=controls.filter(c=>c.kind==='TabItem'&&c.selectable&&c.enabled&&typeof c.controlId==='string');
+  group.hidden=!valid.length;
+  if(!valid.length)return;
+  const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='选择可切换的页签';select.append(placeholder);
+  for(const tab of valid){const opt=document.createElement('option');opt.value=tab.controlId;opt.textContent=tab.name+(tab.selected?'（当前）':'');select.append(opt);}
+}
+async function selectEyeTab(){
+  const id=$('#agentEyesSelect').value,controlId=$('#agentEyesTabs').value,button=$('#agentEyesTabSelect'),status=$('#agentEyesStatus');
+  if(!id||!controlId||button.disabled)return;
+  const epoch=eyePanelEpoch;button.disabled=true;
+  status.textContent='等待你确认切换所选页签…';
+  try{
+    const r=await window.lumi.eyesSelectTab({id,controlId});if(epoch!==eyePanelEpoch)return;
+    status.textContent=r?.ok?'已核对该页签确实选中，请重新选择窗口刷新观察。':'未确认页签切换，请重新读取控件。';
+    clearEyeOcr();$('#agentEyesPreview').hidden=true;$('#agentEyesPreview').removeAttribute('src');$('#agentEyesAnalyze').disabled=true;
+  }catch{if(epoch===eyePanelEpoch)status.textContent='页签切换不可用。';}
+  finally{if(epoch===eyePanelEpoch)renderEyeTabs();}
+}
+
+async function operateSelectedWindow(mode){
+  const select=$('#agentEyesSelect'),status=$('#agentEyesStatus'),answer=$('#agentEyesAnswer');
+  const button=mode==='focus'?$('#agentEyesFocus'):$('#agentEyesInspect');
+  if(!select.value||button.disabled)return;
+  const epoch=eyePanelEpoch;button.disabled=true;select.disabled=true;renderEyeTabs();
+  status.textContent=mode==='focus'?'正在核对并切换所选窗口…':'正在读取所选窗口的控件标题（仅本地）…';
+  try{
+    const r=await (mode==='focus'?window.lumi.eyesFocus(select.value):window.lumi.eyesInspect(select.value));
+    if(epoch!==eyePanelEpoch)return;
+    if(r?.ok){
+      status.textContent=mode==='focus'?'已核对所选窗口位于前台。':r.reason==='no-supported-controls'?'所选窗口未暴露支持的控件标题，未执行任何控件动作。':r.diagnostics?.truncated||r.diagnostics?.readErrors||r.diagnostics?.walkErrors?'已读取部分控件标题；受限或达到扫描上限。':'已读取有限控件标题，不包含输入文字或密码。';
+      if(mode==='inspect')answer.textContent=r.controls.map(c=>c.kind+'：'+c.name+(c.enabled?'':'（不可用）')).join('\n')||'所选应用没有暴露可读取的控件标题。';
+      if(mode==='inspect')renderEyeTabs(r.controls);
+    }else status.textContent='未确认窗口操作完成，请重新选择窗口或检查系统权限。';
+  }catch{if(epoch===eyePanelEpoch)status.textContent='窗口操作不可用。';}
+  finally{if(epoch===eyePanelEpoch){button.disabled=false;select.disabled=false;}}
+}
+
+async function analyzeSelectedWindow(){
+  const img=$('#agentEyesPreview'),button=$('#agentEyesAnalyze'),status=$('#agentEyesStatus'),answer=$('#agentEyesAnswer');
+  if(img.hidden||button.disabled||typeof window.lumi.eyesAnalyze!=='function')return;
+  const epoch=eyePanelEpoch;button.disabled=true;status.textContent='等待你确认截图发送目的地…';answer.textContent='';
+  try{
+    const result=await window.lumi.eyesAnalyze({image:img.src,question:$('#agentEyesQuestion').value});
+    if(epoch!==eyePanelEpoch)return;
+    answer.textContent=result?.ok?result.text:'未分析截图：'+(result?.message||'服务不可用');
+    status.textContent=result?.ok?'已返回分析；未执行任何操作。':'未得到分析结果。';
+  }catch{if(epoch===eyePanelEpoch)status.textContent='分析暂不可用。';}
+  finally{if(epoch===eyePanelEpoch)button.disabled=false;}
+}
+
+function renderAgentControls(result) {
+  const wrap=$('#companionAgentControls');
+  if(!wrap)return;
+  wrap.replaceChildren();
+  const plan=result?.plan, routine=result?.routineProposal, watch=result?.watchProposal, fileWatch=result?.fileWatchProposal,metricWatch=result?.metricWatchProposal,dailyCap=result?.dailyCapProposal;
+  const id=plan?.state==='awaiting-confirmation'?plan.id:routine?.id||watch?.id||fileWatch?.id||metricWatch?.id||dailyCap?.id;
+  const button=(label,command,primary=false)=>{
+    const b=document.createElement('button');b.type='button';b.className='companion-card-action agent-confirm-action'+(primary?' agent-confirm-primary':'');
+    b.textContent=label;b.addEventListener('click',()=>{if(!phase7.sending)submitCompanionText(command,label);});
+    return b;
+  };
+  if(typeof id==='string'&&/^[a-z0-9-]{1,40}$/i.test(id)){
+    wrap.hidden=false;
+    const isPlan=plan?.state==='awaiting-confirmation';
+    wrap.append(button(isPlan?'确认并依次执行':dailyCap?'授权每日音量上限':metricWatch?'确认条件监控':fileWatch?'确认文件监控':watch?'确认网页监控':'确认定时检查',(isPlan?'确认计划 ':dailyCap?'确认定时音量 ':metricWatch?'确认条件监控 ':fileWatch?'确认文件监控 ':watch?'确认网页监控 ':'确认定时检查 ')+id,true),button('取消',isPlan?'取消计划':dailyCap?'取消待确认定时音量':metricWatch?'取消待确认条件监控':fileWatch?'取消待确认文件监控':watch?'取消待确认监控':'取消待确认检查'));
+    if(isPlan&&plan.canRemoveStep===true&&Array.isArray(plan.steps)){
+      const details=document.createElement('details');details.className='agent-plan-edit';
+      const summary=document.createElement('summary');summary.textContent='调整步骤（重新确认）';details.append(summary);
+      for(const [i,step] of plan.steps.entries()){
+        const remove=button('移除第 '+(i+1)+' 步','移除计划 '+id+' 第 '+(i+1)+' 步');
+        remove.title=step.label;remove.setAttribute('aria-label','移除第 '+(i+1)+' 步：'+step.label);details.append(remove);
+      }
+      wrap.append(details);
+    }
+    return;
+  }
+  if(typeof result?.memorySuggestion?.id==='string'&&/^[a-z0-9-]{1,40}$/i.test(result.memorySuggestion.id)){const save=button('记住这条偏好','确认偏好 '+result.memorySuggestion.id);save.title='仅本地保存：'+String(result.memorySuggestion.text||'');wrap.append(save);}
+  if(plan?.canResume===true)wrap.append(button('继续剩余步骤','继续计划',true));
+  if(result?.workflow?.state==='ready-analysis')wrap.append(button('继续工作流（分析需授权）','继续工作流',true),button('取消工作流','取消工作流'));
+  if(result?.workflow?.state==='blocked-read')wrap.append(button('重新预览读取阶段','继续工作流',true),button('取消工作流','取消工作流'));
+  const completed=plan?.state==='completed'?(plan.receipts||[]).filter(r=>r.status==='completed').map(r=>r.tool):[];
+  if(completed.some(x=>['file-read','file-follow'].includes(x)))wrap.append(button('分析已读文件（需确认发送）','分析当前文件'));
+  if(completed.some(x=>['web-read','web-follow','web-links'].includes(x)))wrap.append(button('查看网页链接','查看当前网页链接'),button('分析已读网页（需确认发送）','分析当前网页'));
+  if(completed.some(x=>['file-edit','file-undo'].includes(x)))wrap.append(button('查看撤销记录','查看文件撤销记录'));
+  if(completed.includes('file-search')&&!result?.fileSearchChoices?.length)wrap.append(button('查看搜索结果','查看搜索结果'));
+  if(result?.fileSearchChoices?.length>4)wrap.append(button('查看全部搜索结果','查看搜索结果'));
+  for(const item of (Array.isArray(result?.fileSearchChoices)?result.fileSearchChoices:[]).slice(0,4)){
+    if(Number.isInteger(item.index)&&item.index>=1&&item.index<=10&&/^[a-z0-9-]{1,80}$/i.test(item.token))wrap.append(button('预览文件 '+item.index,'读取搜索结果 '+item.index+' '+item.token));
+  }  for(const link of (Array.isArray(result?.webLinkChoices)?result.webLinkChoices:[]).slice(0,4)){
+    if(Number.isInteger(link.index)&&link.index>=1&&link.index<=12)wrap.append(button('预览链接 '+link.index,'读取第 '+link.index+' 个网页链接'));
+  }
+  // Keep optional next steps and search shortcuts out of the default message flow.
+  if(wrap.children.length>1 && !result?.workflow){const detail=document.createElement('details');detail.className='companion-source-details';const summary=document.createElement('summary');summary.className='companion-sources-title';summary.textContent=result?.fileSearchChoices?.length||result?.webLinkChoices?.length?'搜索结果操作':'更多操作';detail.append(summary,...Array.from(wrap.children));wrap.append(detail);}
+  wrap.hidden=wrap.children.length===0;
+}
 function renderCompanionBody(raw, follow = false) {
-  const body = $('#companionCardBody');
+  const answer = $('#companionCardBody');
+  const body = $('#companionTimeline');
   const top = body.scrollTop;
   const clean = stripCompanionMarkers(raw);
-  if (clean.trim()) {
-    body.replaceChildren(buildCompanionMarkdown(clean));
+  if (['full-agent-plan','local-habits','local-routine','local-memory-search','local-data-analysis','local-web-watch','local-file-watch','local-metric-watch','local-daily-cap','local-plan-preset'].includes(phase7.lastResult?.route)) {
+    const plain=document.createElement('div');plain.className='agent-receipt-text';plain.textContent=String(raw||'');answer.replaceChildren(plain);
+  } else if (clean.trim()) {
+    answer.replaceChildren(buildCompanionMarkdown(clean));
   } else {
     const empty = document.createElement('p');
     empty.className = 'companion-empty';
-    empty.textContent = phase7.sending ? '正在组织答案…' : '还没有回答';
-    body.replaceChildren(empty);
+    empty.textContent = phase7.sending ? '' : '还没有回答';
+    answer.replaceChildren(empty);
   }
   body.scrollTop = follow ? body.scrollHeight : top;
   updateCompanionLatest();
 }
 
-function renderCompanionSources(sources) {
-  const wrap = $('#companionSources');
+function renderCompanionSources(sources, wrap = $('#companionSources')) {
   if (!wrap) return 0;
   const list = Array.isArray(sources) ? sources.filter((item) => item && companionSafeUrl(item.url)) : [];
   wrap.textContent = '';
@@ -3231,16 +3525,14 @@ function renderCompanionSources(sources) {
     wrap.hidden = true;
     return 0;
   }
-  const title = document.createElement('span');
-  title.className = 'companion-sources-title';
-  title.textContent = `参考来源 · ${list.length} 条（在浏览器打开）`;
+  const details = document.createElement('details'); details.className = 'companion-source-details';
+  const title = document.createElement('summary'); title.className = 'companion-sources-title';
+  title.textContent = `来源 · ${list.length} 条`;
   const chips = document.createElement('div');
   chips.className = 'companion-source-chips';
   for (const item of list) {
     const href = companionSafeUrl(item.url);
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'companion-source-chip';
+    const button = document.createElement('a'); button.href = href; button.dataset.external = href; button.className = 'companion-source-chip';
     button.title = String(item.title || '').slice(0, 120) + '\n' + href;
     const name = document.createElement('b');
     name.textContent = String(item.title || companionDomain(href) || '网页').slice(0, 60);
@@ -3248,11 +3540,11 @@ function renderCompanionSources(sources) {
     domain.textContent = companionDomain(href);
     button.appendChild(name);
     button.appendChild(domain);
-    button.addEventListener('click', () => openCompanionLink(href));
+
     chips.appendChild(button);
   }
-  wrap.appendChild(title);
-  wrap.appendChild(chips);
+  details.appendChild(title);
+  details.appendChild(chips); wrap.appendChild(details);
   wrap.hidden = false;
   wrap.scrollTop = 0;
   return list.length;
@@ -3269,6 +3561,21 @@ function setCompanionCardState(options) {
   }
 }
 
+function archiveCompanionTurn() {
+  if (!phase7.lastQuestion) return;
+  const history = $('#companionHistory');
+  const turn = document.createElement('article'); turn.className = 'companion-turn';
+  const question = document.createElement('div'); question.className = 'companion-question';
+  const text = document.createElement('span'); text.textContent = phase7.lastQuestionDisplay || phase7.lastQuestion;
+  question.append(text); turn.append(question);
+  const answer = $('#companionCardBody').cloneNode(true); answer.removeAttribute('id'); answer.removeAttribute('tabindex'); answer.removeAttribute('aria-busy'); answer.hidden = false; turn.append(answer);
+  const sources = $('#companionSources').cloneNode(true); sources.removeAttribute('id'); sources.querySelectorAll('details').forEach(d=>d.open=false); turn.append(sources);
+  if (phase7.cardNotice?.message) {
+    const note = document.createElement('p'); note.className = 'companion-archived-note'; note.textContent = phase7.cardNotice.message; turn.append(note);
+  }
+  // Never archive executable approval or search-choice buttons.
+  history.append(turn);
+}
 function openCompanionCard() {
   const card = $('#companionCard');
   if (!card) return;
@@ -3287,16 +3594,17 @@ function collapseCompanionCard() {
   if (phase7.barOpen) $('#companionInput').focus();
 }
 
+function updateChatSessionControls(){const blocked=phase7.sending||phase7.clearing||!!voiceCapture?.busy();for(const id of ['#companionSessionSelect','#companionSessionSave','#companionSessionDelete','#companionSessionResume']){const el=$(id);if(el)el.disabled=blocked||!phase7.chatMeta;}}
 function setCompanionSending(sending) {
   phase7.sending = !!sending;
-  $('#companionNewChat').disabled = sending || phase7.clearing;
+  $('#companionNewChat').disabled = sending || phase7.clearing;updateChatSessionControls();
   $('#companionCardBody').setAttribute('aria-busy', String(sending));
   const button = $('#companionSend');
   if (button) {
-    button.disabled = phase7.clearing;
+    button.disabled = phase7.clearing || !!voiceCapture?.busy();
     button.textContent = sending ? '停止' : '发送';
     button.classList.toggle('is-stop', !!sending);
-    button.title = sending ? '停止生成（Esc 收起）' : '发送（Enter）';
+    button.title = sending ? '停止生成（Esc 关闭对话视图）' : '发送（Enter）';
     button.setAttribute('aria-label', sending ? '停止生成' : '发送');
   }
 }
@@ -3329,11 +3637,12 @@ function scheduleCompanionRender() {
   phase7.streamFrame = window.requestAnimationFrame(() => {
     phase7.streamFrame = 0;
     if (!phase7.cardOpen) return;
-    const body = $('#companionCardBody');
+    const body = $('#companionTimeline');
     renderCompanionBody(phase7.streamRaw, atCompanionEnd(body));
   });
 }
 
+function syncCompanionVisibility(){const current=!!phase7.lastQuestion;$('#companionWelcome').hidden=current||$('#companionHistory').children.length>0;$('#companionCurrent').hidden=!current;}
 function openCompanionBar(prefill) {
   const bar = $('#companionBar');
   const input = $('#companionInput');
@@ -3344,21 +3653,22 @@ function openCompanionBar(prefill) {
     window.requestAnimationFrame(() => bar.classList.remove('is-entering'));
     phase7.barOpen = true;
   }
-  if (phase7.lastQuestion) {
-    openCompanionCard();
-    if (phase7.sending) scheduleCompanionRender();
-  }
-  if (typeof prefill === 'string') input.value = prefill;
+  openCompanionCard();
+  if (phase7.sending) scheduleCompanionRender();
+  syncCompanionVisibility();if(!phase7.chatMeta&&!phase7.chatLoading)void initChatSessions();if (typeof prefill === 'string') input.value = prefill;
   focusPanel(bar, input, isWideLayout() ? $('#btnCompanionOpen') : $('#menuBtn'));
   updateCompanionWebPill();
   refreshCompanionConfig().then(updateCompanionWebPill);
+  refreshVoiceProvider();
 }
 
 function closeCompanionBar() {
+  closeEyesPanel();
   if (!phase7.barOpen) return;
+  voiceCapture?.cancel();
   phase7.barOpen = false;
   phase7.composing = false;
-  if (phase7.sending) abortCompanionGeneration();
+  // Closing the view is not cancelling the conversation.
   const bar = $('#companionBar');
   bar.hidden = true;
   collapseCompanionCard();
@@ -3368,14 +3678,18 @@ function closeCompanionBar() {
 function finishCompanionRequest(request, result) {
   if (request !== phase7.request) return;
   if (request.id && result?.requestId && request.id !== result.requestId) result = null;
-  const body = $('#companionCardBody');
-  const follow = phase7.cardOpen && !!phase7.streamRaw && atCompanionEnd(body);
+  const body = $('#companionTimeline');
+  const follow = phase7.cardOpen && atCompanionEnd(body);
   window.cancelAnimationFrame(phase7.streamFrame);
   phase7.streamFrame = 0;
   phase7.lastRequestId = Math.max(phase7.lastRequestId, request.id, result?.requestId || 0);
   phase7.request = null;
-  setCompanionSending(false);
+  setCompanionSending(false); $('#companionCopy').hidden = false;if(result?.chatSessions)renderChatSessionHeader(result.chatSessions);
+  if (result?.aborted && result.plan && typeof result.reply==='string' && result.reply.trim()) {
+    phase7.lastResult=result;phase7.streamRaw=result.reply;renderAgentControls(result);renderCompanionSources(result.sources);renderCompanionNotice(null);setCompanionCardState({badge:'已停止'});renderCompanionBody(result.reply,follow);return;
+  }
   if (result?.aborted) {
+    phase7.streamRaw = phase7.streamRaw || '已停止，随时可以重新提问。';
     setCompanionCardState({ badge: '已停止生成' });
     renderCompanionBody(phase7.streamRaw || '已停止，随时可以重新提问。', follow);
     renderCompanionNotice(null);
@@ -3389,12 +3703,14 @@ function finishCompanionRequest(request, result) {
     return;
   }
   phase7.lastResult = result;
+  renderAgentControls(result);
   phase7.streamRaw = reply || phase7.streamRaw;
   const count = renderCompanionSources(result.sources);
   renderCompanionNotice(result.routeNotice);
-  const model = result.source === 'model' ? companionModelLabel() : '本地回答';
+  const model = (result.source === 'model'||result.source === 'memory-model') ? companionModelLabel() : '本地回答';
   setCompanionCardState({ badge: count ? model + ' · 已联网' : model });
   renderCompanionBody(phase7.streamRaw, follow);
+  $('#companionCopy').hidden = !phase7.streamRaw.trim();
 }
 
 async function abortCompanionGeneration() {
@@ -3407,6 +3723,8 @@ async function abortCompanionGeneration() {
   try {
     const result = await window.lumi.companionAbort();
     if (result?.ok) {
+      // A tool may still be finishing or acknowledging an action. Wait for the real receipt.
+      if(result.planPending===true)return;
       finishCompanionRequest(request, { aborted: true, requestId: result.requestId });
       return;
     }
@@ -3465,7 +3783,7 @@ function retryLastCompanionQuestion() {
     toast('还没有可以重试的问题');
     return;
   }
-  submitCompanionText(question);
+  submitCompanionText(question,phase7.lastQuestionDisplay);
 }
 
 /** 「立即开启」：直接打开大模型对话，顺手把刚才那条问题重发一遍。 */
@@ -3495,58 +3813,219 @@ async function enableCompanionFromCard() {
   }
 }
 
-async function submitCompanionText(rawText) {
+async function submitCompanionText(rawText, displayText) {
   const text = String(rawText || '').trim();
-  if (!text || !phase7.barOpen || phase7.sending || phase7.clearing) return;
+  if (!text || !phase7.barOpen || phase7.sending || phase7.clearing || voiceCapture?.busy()) return;
+  if(typeof closeEyesPanel==='function')closeEyesPanel();
   const request = { id: 0, stopping: false };
-  phase7.request = request;
-  phase7.lastQuestion = text;
+  archiveCompanionTurn(); phase7.request = request; $('#companionWelcome').hidden = true; $('#companionCurrent').hidden = false; $('#companionCopy').hidden = true;
+  phase7.lastQuestion = text; phase7.lastQuestionDisplay=typeof displayText==='string'&&displayText.trim()?displayText.trim():text;
   phase7.streamRaw = '';
   phase7.streamReasoning = '';
   phase7.lastResult = null;
+  renderAgentControls(null);
   const question = $('#companionQuestion');
-  question.title = question.textContent = text;
+  question.title = question.textContent = phase7.lastQuestionDisplay;
   openCompanionCard();
   setCompanionSending(true);
   renderCompanionSources([]);
   renderCompanionNotice(null);
-  renderCompanionBody('');
+  renderCompanionBody('', true);
   const ready = phase7.companion?.enabled && phase7.companion.configured;
   setCompanionCardState({ badge: ready ? companionModelLabel() : '本地回答', phase: '正在理解…' });
   $('#companionInput').focus();
   let result;
   try {
-    result = await window.lumi.companionAsk(text);
+    result = await window.lumi.companionAsk(text,phase7.lastQuestionDisplay);
   } catch {
     result = null;
   }
   finishCompanionRequest(request, result);
 }
 
+function renderVoiceServiceConfig(config){
+  if(!config)return;
+  const preset=$('#voiceServicePreset'),base=$('#voiceServiceBaseUrl'),model=$('#voiceServiceModel'),key=$('#voiceServiceApiKey'),status=$('#voiceServiceConfigStatus');
+  if(preset)preset.value=config.preset;
+  if(base)base.value=config.baseUrl||'';
+  if(model)model.value=config.model||'';
+  if(key){key.value='';key.placeholder=config.preset==='windows'?'本机语音无需密钥':config.hasApiKey?'当前地址的密钥已加密保存；留空不修改':config.storedKey?'旧语音密钥无法用于当前地址；请重新输入本服务密钥':'单独保存；本地服务可留空';}
+  const local=config.preset==='windows';if(base)base.disabled=local;if(model)model.disabled=local;if(key)key.disabled=local;
+  if(status)status.textContent=config.preset==='windows'?(config.localReady?'已发现本机中文识别引擎；离线，无需密钥。实际录音待手动验证。':'本机中文识别引擎不可用；不录音。'):config.configured?'配置就绪（尚未实际连接测试）：'+config.origin+' · '+config.model+'。启用语音输入后手动录音。':'语音服务尚未配置完整，文字模型不受影响。';
+}
+function bindVoiceServiceConfig(){
+  const preset=$('#voiceServicePreset'),base=$('#voiceServiceBaseUrl'),model=$('#voiceServiceModel'),key=$('#voiceServiceApiKey'),status=$('#voiceServiceConfigStatus'),save=$('#btnVoiceServiceSave'),clear=$('#btnVoiceServiceClear');
+  if(!preset||!window.lumi.voiceGetProvider||!window.lumi.voiceUpdateProvider)return;
+  const defaults={windows:{baseUrl:'',model:'zh-CN'},openai:{baseUrl:'https://api.openai.com/v1',model:'gpt-transcribe'},custom:{baseUrl:'',model:'whisper-1'}};
+  const errors={'invalid-preset':'请选择受支持的语音服务。','invalid-address':'请选择 HTTPS 服务或 HTTP 本机回环地址。','invalid-model':'语音模型名称不正确。','invalid-key':'请输入当前语音服务的有效密钥。','encryption-unavailable':'本机加密不可用，密钥未保存。','save-failed':'保存失败，原配置仍生效。'};
+  let busy=false;
+  async function update(patch){
+    if(busy)return;busy=true;[preset,base,model,key,save,clear].forEach(el=>{if(el)el.disabled=true;});
+    try{
+      const r=await window.lumi.voiceUpdateProvider(patch);
+      if(!r?.ok){status.textContent=errors[r?.reason]||'保存失败，未改变文字模型。';return;}
+      renderVoiceServiceConfig(r.config);status.textContent+=' 已保存；录音已关闭，需手动启用。不发送网络请求。';
+      await refreshVoiceProvider();
+    }catch{status.textContent='无法保存语音设置。';}
+    finally{busy=false;[preset,save,clear].forEach(el=>{if(el)el.disabled=false;});[base,model,key].forEach(el=>{if(el)el.disabled=preset.value==='windows';});}
+  }
+  preset.addEventListener('change',()=>{const d=defaults[preset.value];if(d){base.value=d.baseUrl;model.value=d.model;key.value='';[base,model,key].forEach(el=>{el.disabled=preset.value==='windows';});status.textContent='未保存的语音配置，请核对后保存。';}});
+  save?.addEventListener('click',()=>{const patch={preset:preset.value,baseUrl:base.value,model:model.value};if(key.value.trim())patch.apiKey=key.value.trim();void update(patch);});
+  clear?.addEventListener('click',()=>openConfirm({title:'清空语音密钥？',desc:'仅清空独立语音密钥，不影响文字模型密钥；录音将关闭。',okText:'清空',onConfirm:()=>update({clearApiKey:true})}));
+  void window.lumi.voiceGetProvider().then(r=>{if(r?.ok)renderVoiceServiceConfig(r.config);}).catch(()=>{status.textContent='无法读取语音配置。';});
+}
+async function refreshVoiceProvider() {
+  if (typeof window.lumi.voiceStatus !== 'function') return;
+  try {
+    const result = await window.lumi.voiceStatus();
+    const note = $('#voiceProviderStatus');
+    if (note) note.textContent = !result.enabled ? '语音输入默认关闭。开启后还需手动录音及确认转写。'
+      : result.available ? '转写目的地：' + result.origin + ' · 模型：' + result.model + '。录音不自动发送。'
+      : '请先保存独立转写服务配置；文字模型仍可正常使用。';
+    const btn = $('#companionVoice');
+    if (btn && !voiceCapture?.busy()) {
+      btn.title = result.available ? '录音，确认转写时将发送至 ' + result.origin : '语音输入未启用或未配置';
+    }
+  } catch { /* no service request is made */ }
+}
+
+function bindVoiceInput() {
+  if (!window.LumiVoiceInput || typeof window.lumi.voiceBegin !== 'function') return;
+  const button = $('#companionVoice'), cancel = $('#companionVoiceCancel');
+  const send = $('#companionSend'), card = $('.companion-bar-card');
+  const reasonText = {
+    'disabled-or-unconfigured': '请先在 AI 设置中启用语音输入并选择支持转写的服务。',
+    'microphone-unavailable': '无法获得麦克风，请检查设备及系统权限。',
+    'recording-limit': '已达 30 秒录音上限，录音已丢弃。请重新录制。',
+    'too-large': '录音过大，未发送。',
+    'transcription-failed': '转写失败，请检查服务配置。',
+    'local-transcription-unavailable': '本机中文识别不可用，录音未联网发送。',
+    'local-conversion-failed': '无法转换本机录音格式，录音未发送。',
+    'http-error': '语音服务返回错误，请检查模型与账号。',
+    'empty-transcript': '没有识别到可用文字。',
+    'expired-or-changed': '语音配置已变化，请重新录音。',
+    'cancelled-or-timeout': '转写已取消或超时。',
+    'permission-lost': '录音权限已失效。',
+    'transcribed': '转写完成，请检查文字后再发送。',
+  };
+  voiceCapture = window.LumiVoiceInput.createCapture({
+    api: {
+      begin: () => window.lumi.voiceBegin(),
+      recording: id => window.lumi.voiceRecording(id),
+      cancel: id => window.lumi.voiceCancel(id),
+      transcribe: payload => window.lumi.voiceTranscribe(payload),
+    },
+    getMedia: constraints => navigator.mediaDevices.getUserMedia(constraints),
+    makeRecorder: stream => {
+      const mime = ['audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'].find(type => MediaRecorder.isTypeSupported(type));
+      return new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    },
+    onState: ({phase,reason,origin}) => {
+      const active = phase !== 'idle';
+      card?.classList.toggle('is-voice-active', active);
+      button.textContent = phase === 'recording' ? '转写' : phase === 'transcribing' ? '转写中' : phase === 'requesting' ? '麦克风' : '语音';
+      button.setAttribute('aria-pressed', String(active));
+      button.disabled = phase === 'requesting' || phase === 'transcribing';
+      cancel.hidden = !active;
+      send.disabled = active || phase7.clearing;
+      if(phase === 'recording') toast('正在录音，再点转写才处理至 ' + origin);
+      else if(reasonText[reason]) toast(reasonText[reason]);
+    },
+    onTranscript: (text,truncated) => {
+      $('#companionInput').value = text;
+      $('#companionInput').focus();
+      if(truncated)toast('转写内容过长，已截取为可编辑草稿。');
+    },
+  });
+  button?.addEventListener('click', async () => {
+    if (phase7.sending || phase7.clearing) return;
+    if (voiceCapture.phase() === 'recording') await voiceCapture.submit();
+    else if (!voiceCapture.busy()) await voiceCapture.start();
+    refreshVoiceProvider();
+  });
+  cancel?.addEventListener('click', () => voiceCapture.cancel());
+  window.lumi.onVoicePhase?.(payload => {
+    if(payload?.phase==='cancelled' && payload.id===voiceCapture.id()) voiceCapture.cancel();
+  });
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)voiceCapture.cancel();});
+  window.addEventListener('beforeunload',()=>voiceCapture.cancel());
+  refreshVoiceProvider();
+}
+bindVoiceInput();bindVoiceServiceConfig();
+
 function sendCompanionMessage() {
   const input = $('#companionInput');
-  if (!phase7.barOpen || phase7.sending || phase7.clearing || phase7.composing || !input.value.trim()) return;
+  if (!phase7.barOpen || phase7.sending || phase7.clearing || phase7.composing || voiceCapture?.busy() || !input.value.trim()) return;
   const text = input.value;
   input.value = '';
   submitCompanionText(text);
 }
 
+function renderChatSessionHeader(snapshot){
+  if(!snapshot||!Array.isArray(snapshot.sessions)||typeof snapshot.activeId!=='string')return;
+  phase7.chatMeta={activeId:snapshot.activeId,enabled:!!snapshot.enabled,error:snapshot.error||'',sessions:snapshot.sessions,limit:snapshot.limit,parked:snapshot.parked||null};
+  const select=$('#companionSessionSelect'),save=$('#companionSessionSave'),status=$('#companionSessionStatus');if(!select||!save||!status)return;
+  select.replaceChildren();for(const session of snapshot.sessions){const option=document.createElement('option');option.value=session.id;option.textContent=session.title+(session.count?' · '+session.count+'轮':'');select.append(option);}select.value=snapshot.activeId;
+  const resume=$('#companionSessionResume');if(resume){resume.hidden=!snapshot.parked;resume.textContent=snapshot.parked?'预览暂存任务 · '+snapshot.parked.count+'步':'预览暂存任务';resume.title='本次运行临时暂存，重新校验并确认才执行；不复用旧确认。';}
+  save.textContent=snapshot.error==='save-failed'?'重试保存':snapshot.enabled?'关闭并删除本地历史':'开启本地历史';
+  status.textContent=snapshot.error==='unreadable'?'旧加密记录无法读取，未覆盖；可关闭并删除。':snapshot.error==='save-failed'?'未能保存最新记录，仍可在本次运行中使用；请重试。':snapshot.enabled?'普通聊天已加密保存在本机；任务和敏感内容不保存。选中会话再提问时，会按当前模型设置使用最近普通对话。':'默认仅本次运行。切换会话撤销旧确认；可暂存安全本地计划，已完成及定时任务不受影响。';
+  updateChatSessionControls();
+}
+function restoreChatSession(snapshot){
+  const history=$('#companionHistory');history.replaceChildren();
+  for(const item of (Array.isArray(snapshot.turns)?snapshot.turns:[])){
+    const turn=document.createElement('article');turn.className='companion-turn';
+    const question=document.createElement('div');question.className='companion-question';const q=document.createElement('span');q.textContent=item.display||item.question;question.append(q);turn.append(question);
+    const body=document.createElement('div');body.className='companion-card-body';if(item.plain){const plain=document.createElement('div');plain.className='agent-receipt-text';plain.textContent=item.reply;body.append(plain);}else body.append(buildCompanionMarkdown(item.reply));turn.append(body);
+    const source=document.createElement('div');source.className='companion-sources';renderCompanionSources(item.sources,source);turn.append(source);
+    if(item.notice){const n=document.createElement('p');n.className='companion-archived-note';n.textContent=item.notice;turn.append(n);}
+    history.append(turn);
+  }
+  phase7.lastQuestion='';phase7.lastQuestionDisplay='';phase7.streamRaw='';phase7.streamReasoning='';phase7.lastResult=null;phase7.cardNotice=null;
+  $('#companionQuestion').textContent=$('#companionQuestion').title='';$('#companionCopy').hidden=true;
+  renderAgentControls(null);renderCompanionBody('');renderCompanionSources([]);renderCompanionNotice(null);
+  setCompanionCardState({badge:'',phase:'',phaseLive:false});syncCompanionVisibility();
+  const timeline=$('#companionTimeline');timeline.scrollTop=timeline.scrollHeight;updateCompanionLatest();
+}
+async function initChatSessions(){
+  if(phase7.chatLoading||!window.lumi.companionSessions)return;phase7.chatLoading=true;
+  try{const result=await window.lumi.companionSessions();if(result?.ok){renderChatSessionHeader(result);if(!phase7.lastQuestion&&!phase7.sending&&!phase7.clearing)restoreChatSession(result);}}catch{}finally{phase7.chatLoading=false;}
+}
+async function manageChatSession(action,value){
+  if(phase7.sending||phase7.clearing||voiceCapture?.busy())return;
+  phase7.clearing=true;setCompanionSending(false);
+  try{
+    let result;const old=phase7.chatMeta?.activeId;
+    if(action==='new')result=await window.lumi.companionSessionNew();
+    else if(action==='select')result=await window.lumi.companionSessionSelect(value);
+    else if(action==='delete')result=await window.lumi.companionSessionDelete(old);
+    else if(action==='persist')result=await window.lumi.companionSessionPersistence(value);
+    if(result?.sessions)renderChatSessionHeader(result);
+    if(!result?.ok){const status=$('#companionSessionStatus');if(result?.reason!=='cancelled')status.textContent=result?.reason==='capacity'?'会话已达上限，请删除一个不需要的会话。':'会话操作未完成，请检查本地历史状态后重试。';return;}
+    if(action==='new')closeEyesPanel();
+    if(action!=='persist'&&(result.activeId!==old||action==='delete')){if(action!=='new')closeEyesPanel();restoreChatSession(result);$('#companionInput').value='';openCompanionCard();$('#companionInput').focus({preventScroll:true});}
+  }catch{$('#companionSessionStatus').textContent='会话操作未完成，请重试。';}
+  finally{phase7.clearing=false;setCompanionSending(false);}
+}
 async function newCompanionChat() {
+  if(window.lumi.companionSessionNew)return manageChatSession('new');
+  closeEyesPanel();
   if (phase7.sending || phase7.clearing) return;
   phase7.clearing = true;
   setCompanionSending(false);
   try {
     const result = await window.lumi.companionClearHistory();
     if (!result?.ok) throw new Error('clear failed');
-    phase7.lastQuestion = '';
+    phase7.lastQuestion = ''; phase7.lastQuestionDisplay=''; $('#companionHistory').replaceChildren(); $('#companionWelcome').hidden = false; $('#companionCurrent').hidden = true; $('#companionCopy').hidden = true;
     phase7.streamRaw = '';
     phase7.streamReasoning = '';
     phase7.lastResult = null;
+  renderAgentControls(null);
     $('#companionQuestion').textContent = $('#companionQuestion').title = '';
     renderCompanionBody('');
     renderCompanionSources([]);
     renderCompanionNotice(null);
-    collapseCompanionCard();
+    openCompanionCard();
   } catch {
     toast('清空对话失败，请重试');
   } finally {
@@ -3564,7 +4043,7 @@ async function copyCompanionAnswer() {
   }
   try {
     const copied = await window.lumi?.companionCopy?.(text);
-    toast(copied && copied.ok ? '完整回答已复制' : '复制失败，请重试');
+    const copy=$('#companionCopy'); copy.textContent=copied?.ok?'已复制':'复制失败'; window.setTimeout(()=>{copy.textContent='复制回答';},1800);
   } catch {
     toast('复制失败，请重试');
   }
@@ -3579,7 +4058,7 @@ async function toggleCompanionWeb() {
     await window.lumi.updateSystemSettings({ webSearchEnabled: !current });
     if (phase7.companion) phase7.companion.webSearchEnabled = !current;
     updateCompanionWebPill();
-    toast(!current ? '联网搜索已开启' : '联网搜索已关闭');
+    // Direct toggle state provides feedback.
   } catch {
     toast('联网开关切换失败，请重试');
   } finally {
@@ -3791,6 +4270,33 @@ async function testCompanionConnection() {
 
 $('#btnCompanionOpen')?.addEventListener('click', () => openCompanionBar());
 $('#btnCompanionAsk')?.addEventListener('click', () => openCompanionBar());
+$('#btnAgentGuide')?.addEventListener('click',()=>{openCompanionBar();submitCompanionText('智能体能力');});
+$('#btnAgentEyes')?.addEventListener('click',showEyesPanel);
+$('#agentEyesRefresh')?.addEventListener('click',showEyesPanel);
+$('#agentEyesClose')?.addEventListener('click',closeEyesPanel);
+$('#agentEyesSelect')?.addEventListener('change',()=>{clearEyeOcr();window.lumi.eyesClearControls?.();renderEyeTabs();$('#agentEyesPreview').hidden=true;$('#agentEyesPreview').removeAttribute('src');$('#agentEyesAnalyze').disabled=true;$('#agentEyesAnswer').textContent='';const disabled=!$('#agentEyesSelect').value;$('#agentEyesCapture').disabled=disabled;$('#agentEyesInspect').disabled=disabled;$('#agentEyesFocus').disabled=disabled;});
+$('#agentEyesTabs')?.addEventListener('change',()=>{$('#agentEyesTabSelect').disabled=!$('#agentEyesTabs').value;});
+$('#agentEyesTabSelect')?.addEventListener('click',selectEyeTab);
+$('#agentEyesCheckboxes')?.addEventListener('change',()=>{$('#agentEyesCheckboxTarget').value='';updateEyeCheckboxButton();});
+$('#agentEyesCheckboxTarget')?.addEventListener('change',updateEyeCheckboxButton);
+$('#agentEyesCheckboxSet')?.addEventListener('click',setEyeCheckbox);
+$('#agentEyesInspect')?.addEventListener('click',()=>operateSelectedWindow('inspect'));
+$('#agentEyesFocus')?.addEventListener('click',()=>operateSelectedWindow('focus'));
+$('#agentEyesCapture')?.addEventListener('click',captureSelectedWindow);
+$('#agentEyesAnalyze')?.addEventListener('click',analyzeSelectedWindow);
+$('#agentEyesOcr')?.addEventListener('click',recognizeEyePreview);
+$('#agentEyesOcrCopy')?.addEventListener('click',copyEyeOcr);
+$('#agentEyesOcrClear')?.addEventListener('click',clearEyeOcr);
+$('#agentEyesOcrText')?.addEventListener('pointerup',captureOcrSelection);
+$('#agentEyesOcrText')?.addEventListener('keyup',captureOcrSelection);
+$('#agentOcrReviewSelection')?.addEventListener('pointerdown',captureOcrSelection);
+$('#agentOcrReviewSelection')?.addEventListener('click',()=>reviewOcrAnalysis('selection'));
+$('#agentOcrReviewAll')?.addEventListener('click',()=>reviewOcrAnalysis('all'));
+$('#agentOcrQuestion')?.addEventListener('input',()=>resetOcrAnalysis());
+$('#agentOcrSend')?.addEventListener('click',sendOcrAnalysis);
+$('#agentOcrCancel')?.addEventListener('click',()=>resetOcrAnalysis());
+$('#agentOcrAnswerCopy')?.addEventListener('click',async()=>{const text=$('#agentOcrAnswer').value;if(text&&eyeOcrToken)await window.lumi.companionCopy(text.slice(0,3000));});
+window.lumi.onEyesClear?.(closeEyesPanel);
 $('#companionSend')?.addEventListener('click', (event) => {
   if (event.detail > 1) return;
   if (phase7.sending) abortCompanionGeneration();
@@ -3802,18 +4308,90 @@ $('#companionExpand')?.addEventListener('click', () => {
   $('#companionInput').focus();
 });
 $('#companionLatest')?.addEventListener('click', () => {
-  const body = $('#companionCardBody');
+  const body = $('#companionTimeline');
   body.scrollTop = body.scrollHeight;
   body.focus({ preventScroll: true });
 });
-$('#companionCardBody')?.addEventListener('scroll', updateCompanionLatest);
+$('#companionTimeline')?.addEventListener('scroll', updateCompanionLatest);
 window.addEventListener('resize', updateCompanionLatest);
 $('#companionClose')?.addEventListener('click', closeCompanionBar);
 $('#companionWebToggle')?.addEventListener('click', toggleCompanionWeb);
 $('#companionCopy')?.addEventListener('click', copyCompanionAnswer);
+/* Output-only local voice preference and explicit, one-off audition. */
+let outputVoicePreference='',outputVoiceList=[],outputVoiceBusy=false,outputVoiceRequest=null;
+const outputVoiceStatus=(message)=>{const el=$('#voiceOutputStatus');if(el)el.textContent=message;};
+function renderOutputVoiceChoices(){
+  const select=$('#voiceOutputName'),preview=$('#voiceOutputPreview');
+  if(!select||!preview)return;
+  let raw=[];try{raw=window.speechSynthesis?.getVoices?.()||[];}catch{}
+  outputVoiceList=window.LumiVoiceOutput?.localChineseVoices(raw)||[];
+  const unique=new Map(outputVoiceList.map(v=>[v.name,v]));
+  const automatic=window.LumiVoiceOutput?.selectLocalChineseVoice(outputVoiceList)?.name;
+  select.replaceChildren(new Option(automatic?'自动推荐 · '+automatic.replace(/ - Chinese.*$/i,''):'自动推荐',''));
+  for(const [name] of unique)select.append(new Option(name.replace(/ - Chinese.*$/i,''),name));
+  if(outputVoicePreference&&!unique.has(outputVoicePreference))select.append(new Option('暂不可用 · '+outputVoicePreference,outputVoicePreference));
+  select.value=outputVoicePreference;
+  preview.disabled=outputVoiceBusy||!outputVoiceList.length||(!!outputVoicePreference&&!unique.has(outputVoicePreference));
+  if(!outputVoiceBusy)outputVoiceStatus(outputVoiceList.length?'已识别 '+outputVoiceList.length+' 种本地中文声音；不联网。':'暂无可用本机中文声音。');
+}
+async function initOutputVoiceChoices(){
+  try{const result=await window.lumi.voiceOutputGetPreference?.();if(result?.ok)outputVoicePreference=String(result.name||'');}catch{}
+  renderOutputVoiceChoices();
+}
+window.speechSynthesis?.addEventListener?.('voiceschanged',renderOutputVoiceChoices);
+$('#voiceOutputName')?.addEventListener('change',async(event)=>{
+  const value=event.target.value;event.target.disabled=true;
+  try{const result=await window.lumi.voiceOutputSetPreference?.(value);if(!result?.ok){outputVoiceStatus('没能保存音色选择。');return;}outputVoicePreference=result.name;renderOutputVoiceChoices();outputVoiceStatus('已保存；仅应用于本地朗读。');}
+  catch{outputVoiceStatus('暂时无法保存。');}
+  finally{event.target.disabled=false;event.target.value=outputVoicePreference;}
+});
+$('#voiceOutputPreview')?.addEventListener('click',async()=>{
+  if(outputVoiceBusy)return;outputVoiceBusy=true;outputVoiceRequest=null;renderOutputVoiceChoices();
+  outputVoiceStatus('正在请求单次试听…');
+  try{
+    const result=await window.lumi.voiceOutputPreview?.();
+    if(!result?.ok){
+      outputVoiceBusy=false;renderOutputVoiceChoices();
+      const reason={'quiet-state':'免打扰、专注或录音中，暂不试听。','late-night':'深夜自动静默，白天再试听。','pet-hidden':'桌宠未显示，请先恢复桌宠。','snapshot-disabled':'预演或测试模式不播放语音。'}[result?.reason];
+      outputVoiceStatus(reason||'暂时无法试听。');return;
+    }
+    outputVoiceRequest=result.id;
+    window.setTimeout(()=>{if(outputVoiceBusy&&outputVoiceRequest===result.id){outputVoiceBusy=false;renderOutputVoiceChoices();outputVoiceStatus('试听已结束或超时。');}},36000);
+  }catch{outputVoiceBusy=false;renderOutputVoiceChoices();outputVoiceStatus('暂时无法试听。');}
+});
+window.lumi.onVoiceOutputPreviewResult?.(result=>{
+  if(!outputVoiceBusy||!result||outputVoiceRequest!==null&&result.id!==outputVoiceRequest)return;
+  outputVoiceRequest=result.id;
+  if(result.reason==='started'){outputVoiceStatus('已请求单次朗读，仍保持自动朗读设置。');return;}
+  outputVoiceBusy=false;renderOutputVoiceChoices();
+  outputVoiceStatus(result.reason==='unavailable'?'所选本地音色不可用。':'当前状态不允许朗读。');
+});
+$('#voiceOutputStop')?.addEventListener('click',async()=>{
+  try{await window.lumi.companionStopSpeech();}catch{}
+});
+initOutputVoiceChoices();
+window.lumi.onCompanionVoiceState?.(status=>{
+  const auditionStop=$('#voiceOutputStop');
+  const speaking=['queued','speaking'].includes(status?.state);
+  if(auditionStop)auditionStop.hidden=!speaking;
+  if(outputVoiceBusy&&status?.state==='speaking')outputVoiceStatus('正在试听本地音色…');
+  if(outputVoiceBusy&&status?.state==='idle'&&outputVoiceRequest!==null){outputVoiceBusy=false;renderOutputVoiceChoices();outputVoiceStatus('试听结束。');}
+  const stop=$('#companionSpeechStop');if(!stop)return;
+  stop.hidden=!['queued','speaking'].includes(status?.state);stop.disabled=false;
+});
+$('#companionSpeechStop')?.addEventListener('click',async()=>{
+  const btn=$('#companionSpeechStop');btn.disabled=true;
+  try{const r=await window.lumi.companionStopSpeech();if(!r?.ok){toast('朗读窗口不可用。');btn.hidden=true;}else{toast('已请求停止朗读。');}}
+  catch{toast('暂时无法停止朗读。');}finally{btn.disabled=false;}
+});
 $('#companionNewChat')?.addEventListener('click', newCompanionChat);
+$('#companionSessionSelect')?.addEventListener('change',e=>manageChatSession('select',e.target.value));
+$('#companionSessionSave')?.addEventListener('click',()=>manageChatSession('persist',!phase7.chatMeta?.enabled||phase7.chatMeta?.error==='save-failed'));
+$('#companionSessionDelete')?.addEventListener('click',()=>manageChatSession('delete'));
+$('#companionSessionResume')?.addEventListener('click',()=>{if(!phase7.sending&&!phase7.clearing&&!voiceCapture?.busy())submitCompanionText('重新预览暂存任务','预览暂存任务');});
+initChatSessions();
 $('#companionCollapse')?.addEventListener('click', collapseCompanionCard);
-$('#companionCardBody')?.addEventListener('click', (event) => {
+$('#companionTimeline')?.addEventListener('click', (event) => {
   const link = event.target && event.target.closest ? event.target.closest('a[data-external]') : null;
   if (!link) return;
   event.preventDefault();
@@ -3839,8 +4417,7 @@ $('#companionBar')?.addEventListener('keydown', (event) => {
   } else if (event.key === 'Escape') {
     event.preventDefault();
     if (event.repeat) return;
-    if (phase7.cardOpen) collapseCompanionCard();
-    else closeCompanionBar();
+    closeCompanionBar();
   } else if (event.key === 'Tab') {
     const items = $$('button:enabled, input, a[href], [tabindex="0"]', event.currentTarget)
       .filter((item) => item.getClientRects().length);
@@ -3865,7 +4442,7 @@ if (typeof window.lumi.onCompanionDelta === 'function') {
     }
     if (payload.reasoning) {
       phase7.streamReasoning += String(payload.reasoning);
-      setCompanionCardState({ phase: '深度思考中…', phaseLive: true });
+      setCompanionCardState({ phase: '思考中…', phaseLive: true });
     }
   });
 }
@@ -3873,8 +4450,9 @@ if (typeof window.lumi.onCompanionPhase === 'function') {
   window.lumi.onCompanionPhase((payload) => {
     if (!acceptsCompanionEvent(payload) || phase7.request.stopping) return;
     if (payload.phase === 'searching') setCompanionCardState({ phase: '正在联网搜索…', phaseLive: true });
+    else if (payload.phase === 'executing') {const {step,total}=payload.progress||{};const valid=Number.isInteger(step)&&Number.isInteger(total)&&step>0&&total>=step&&total<=6;setCompanionCardState({phase:valid?'正在处理 '+step+'/'+total:'正在处理…',phaseLive:true});}
     else if (payload.phase === 'thinking') {
-      setCompanionCardState({ phase: phase7.streamReasoning ? '深度思考中…' : '思考中…', phaseLive: true });
+      setCompanionCardState({ phase: '思考中…', phaseLive: true });
     } else if (payload.phase === 'done') setCompanionCardState({ phase: '', phaseLive: false });
   });
 }
@@ -3954,11 +4532,11 @@ window.__companionPreview = (mode) => {
     { title: '杭州 - 维基百科', url: 'https://zh.wikipedia.org/wiki/%E6%9D%AD%E5%B7%9E', source: 'Wikipedia' },
     { title: 'Weather radar - Wikipedia', url: 'https://en.wikipedia.org/wiki/Weather_radar', source: 'Wikipedia' },
   ];
-  phase7.lastQuestion = '今晚杭州会下雨吗？';
+  phase7.lastQuestion = '今晚杭州会下雨吗？'; phase7.lastQuestionDisplay=phase7.lastQuestion;
   $('#companionQuestion').textContent = phase7.lastQuestion;
   phase7.streamRaw = demoAnswer;
   phase7.lastResult = { ok: true, reply: demoAnswer, sources: demoSources, source: 'model' };
-  openCompanionBar(phase7.lastQuestion);
+  openCompanionBar(); $('#companionCopy').hidden=false;
   openCompanionCard();
   renderCompanionBody(demoAnswer);
   renderCompanionSources(demoSources);
@@ -4298,10 +4876,12 @@ $$('[data-resize]').forEach((handle) => {
 });
 
 function selectSettingsCategory(category) {
+  if(category!=='pet'&&(memoryEditOpening||memoryEditId))clearMemoryEdit();
   $$('[data-category]').forEach((button) => markSelected(button, button.dataset.category === category));
   $$('[data-section]').forEach((section) => { section.hidden = section.dataset.section !== category; });
   setMemoryConfirm(false);
   contentScroller.scrollTop = 0;
+  if(category==='agent')void refreshAgentOverview();
   if (category === 'ai') refreshCompanionConfig();
 }
 
@@ -4312,16 +4892,52 @@ $$('[data-go]').forEach((button) => { button.onclick = () => switchTab(button.da
 
 const scrollPositions = new Map();
 
+function syncProductForm() {
+  if (!productForms) return;
+  const form = productForms.active(state.productForm);
+  document.body.dataset.productForm = form;
+  const labels = { space: '音乐空间', workbench: '音乐工作台', companion: 'AI 桌面伴侣' };
+  if ($('#productFormLabel')) $('#productFormLabel').textContent = labels[form];
+  $$('[data-product-form]').forEach((button) => {
+    button.setAttribute('aria-pressed', String(button.dataset.productForm === form));
+  });
+}
+
+async function chooseProductForm(form) {
+  if (!productForms) return;
+  const destination = productForms.destination(state.productForm, form);
+  if (!destination) return;
+  if (destination.type === 'window') {
+    closeOverlays();
+    // Main process hides/shows the same audio window; app:mode confirms form.
+    await window.lumi.enterMini();
+    return;
+  }
+  switchTab(destination.tab);
+}
+
+if (productForms) {
+  $$('[data-product-form]').forEach((button) => {
+    button.addEventListener('click', () => chooseProductForm(button.dataset.productForm).catch(() => toast('切换形态失败，请重试')));
+  });
+  window.lumi.onMode?.((mode) => {
+    state.productForm = productForms.onWindowMode(state.productForm, mode);
+    syncProductForm();
+  });
+}
+
 function switchTab(name) {
   if (!['now', 'library', 'liked', 'online', 'settings'].includes(name)) name = 'now';
   if (name === 'settings' && state.tab !== 'settings') state.prevTab = state.tab || 'now';
   const previous = state.tab;
   if (name !== previous) {
     scrollPositions.set(previous, contentScroller.scrollTop);
-    if (previous === 'settings') setMemoryConfirm(false);
+    if (previous === 'settings'){setMemoryConfirm(false);if(memoryEditOpening||memoryEditId)clearMemoryEdit();}
   }
   state.tab = name;
   document.body.dataset.tab = name;
+  if (productForms) state.productForm = productForms.onTab(state.productForm, name);
+  syncProductForm();
   $$('.tab').forEach((b) => {
     const active = b.dataset.tab === name;
     b.classList.toggle('active', active);
@@ -4433,7 +5049,9 @@ function buildCommands(query) {
   const navCmds = [
     { label: state.playing ? '暂停播放' : '继续播放', hint: '播控', run: () => toggle() },
     { label: '下一首', hint: '播控', run: () => next(false) },
-    { label: '进入桌面宠物 Lumi 模式', hint: '桌宠', run: () => window.lumi.enterMini() },
+    { label: '音乐空间 · 沉浸播放', hint: '形态', run: () => chooseProductForm('space') },
+    { label: '音乐工作台 · 曲库管理', hint: '形态', run: () => chooseProductForm('workbench') },
+    { label: 'AI 桌面伴侣 · 独立桌宠', hint: '形态', run: () => chooseProductForm('companion') },
     { label: '切换 3D 封面 / 黑胶唱盘', hint: '视觉', run: () => { state.visualMode = state.visualMode === 'cover' ? 'vinyl' : 'cover'; syncVisualModeUI(); persistSoon(); } },
     { label: state.immersiveOpen ? '退出沉浸式全屏舞台' : '展开沉浸式全屏舞台', hint: '舞台', run: () => setImmersiveOpen(!state.immersiveOpen) },
     { label: state.queueOpen ? '收起待播队列' : '打开待播队列', hint: '队列', run: () => setQueueOpen(!state.queueOpen) },
@@ -4553,6 +5171,15 @@ function applyVolumeDelta(delta, silent = false) {
   return Math.round(state.volume * 100);
 }
 
+function applyVolumeCap(percent){
+  if(!Number.isInteger(percent)||percent<0||percent>100)return false;
+  const cap=percent/100;
+  if(!Number.isFinite(audio.volume)||state.muted!==audio.muted)return false;
+  if(state.volume<=cap&&audio.volume<=cap)return true;
+  state.volume=Math.min(state.volume,audio.volume,cap);if(state.volume>0)state.lastVolume=state.volume;
+  // Keep mute and playback unchanged. Never increase the current value.
+  paintVolume();persistSoon();return true;
+}
 function applyVolumeSet(volume) {
   const next = Math.max(0, Math.min(1, Number(Number(volume).toFixed(2))));
   if (!Number.isFinite(next)) return Math.round(state.volume * 100);
@@ -5035,13 +5662,66 @@ $$('[data-act]').forEach((btn) => {
     else if (act === 'max') window.lumi.toggleMax && window.lumi.toggleMax();
     else if (act === 'pin') { togglePinWindow(); }
     else if (act === 'compact') { toggleCompactMode(); }
-    else if (act === 'mini') { closeOverlays(); window.lumi.enterMini(); }
+    else if (act === 'mini') { if (productForms) chooseProductForm('companion').catch(() => toast('切换形态失败')); else { closeOverlays(); window.lumi.enterMini(); } }
   };
 });
 
 // 窗口拖动改用原生 CSS -webkit-app-region: drag（.titlebar 与 .sidebar-head），
 // 彻底规避 Windows 125%/150% DPI 下 JS 轮询 setPosition 引发的窗口持续放大问题。
 $('#btnSettingsSkinAuto')?.addEventListener('click', () => selectSkin('auto'));
+
+// Agent commands wait for observed player state. Existing manual controls and
+// desktop pet shortcuts still use their original paths.
+if (window.LumiAgentPlayer && typeof window.lumi.onAgentPlayerCommand === 'function') {
+  const executor = window.LumiAgentPlayer.createExecutor({
+    snapshot: () => ({
+      trackId: state.current?.id || '', queueLength: state.queue.length,
+      time: audio.currentTime || 0, pending: playPending,
+      paused: audio.paused, playing: !!state.playing && !audio.paused,
+      volume: state.volume, audioVolume: audio.volume,
+      muted: !!state.muted, audioMuted: !!audio.muted,
+      liked: !!state.liked[state.current?.id],
+    }),
+    readQuery: (query) => {
+      if (query === 'current') return {
+        hasTrack: !!state.current, title: state.current?.title || '', artist: state.current?.artist || '',
+        playing: !!state.playing && !audio.paused,
+      };
+      if (query === 'next') {
+        const make = (kind, track) => ({ kind, title: track?.title || '', artist: track?.artist || '' });
+        if (!state.queue.length) return make('empty');
+        if (state.repeat === 2 && state.current) return make('repeat', state.current);
+        if (state.shuffle && state.queue.length > 1) return make('shuffle');
+        const upcoming = state.queue[state.index + 1];
+        if (upcoming) return make('known', upcoming);
+        if (state.repeat === 1 || state.shuffle) return make('known', state.queue[0]);
+        return make('end');
+      }
+      if (query === 'queue-count') return { count: state.queue.length };
+      if (query === 'progress') return {
+        hasTrack: !!state.current,
+        position: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+        duration: Number.isFinite(audio.duration) ? audio.duration : null,
+      };
+      if (query === 'volume') return { volume: audio.volume, muted: audio.muted };
+      if (query === 'mode') return { mode: state.shuffle ? 'shuffle' : state.repeat === 2 ? 'single' : state.repeat === 1 ? 'loop' : 'order' };
+      return null;
+    },
+    operations: {
+      play, pause, toggle, next: () => next(false), prev,
+      like: () => toggleTrackLike(state.current),
+      'mute-toggle': toggleMute,
+      'volume-up': (delta) => applyVolumeDelta(delta, true),
+      'volume-down': (delta) => applyVolumeDelta(delta, true),
+      'volume-set': applyVolumeSet,
+      'volume-cap': applyVolumeCap,
+    },
+  });
+  window.lumi.onAgentPlayerCommand(async (command) => {
+    const receipt = await executor.execute(command);
+    window.lumi.ackAgentPlayerCommand(receipt);
+  });
+}
 
 window.lumi.onHotkey((cmd) => {
   if (cmd === 'toggle') toggle();
@@ -5122,6 +5802,8 @@ function savePlayerState() {
     visualMode: state.visualMode,
     libLayout: state.libLayout,
     skinMode: state.skinMode,
+    materialTheme: state.materialTheme,
+    workbenchTab: state.productForm?.workbenchTab,
     onlineSource: state.onlineSource,
     navDrawerWidth: state.navDrawerWidth,
     settingsDrawerWidth: state.settingsDrawerWidth,
@@ -5640,6 +6322,361 @@ function startMemoryListenReporting() {
 }
 
 bindMemoryPanel();
+
+function agentMemoryStatus(message) {
+  const el = $('#agentMemoryStatus');
+  if (el) el.textContent = message;
+}
+var memoryEditId=null,memoryEditEntry=null,memoryEditEpoch=0,memoryEditOpening=false,memoryEditSaving=false,memoryEditTimer=null,agentMemorySnapshot=null;
+function clearMemoryEdit(notify=true){
+  memoryEditEpoch++;memoryEditId=null;memoryEditEntry=null;memoryEditOpening=false;memoryEditSaving=false;clearTimeout(memoryEditTimer);memoryEditTimer=null;
+  const form=$('#agentMemoryEditForm');if(form)form.hidden=true;if($('#agentMemoryEditOriginal'))$('#agentMemoryEditOriginal').value='';if($('#agentMemoryEditText'))$('#agentMemoryEditText').value='';if($('#agentMemoryEditSave'))$('#agentMemoryEditSave').disabled=false;
+  if(notify)try{void window.lumi.agentMemoryEditCancel?.().catch(()=>{});}catch{}
+}
+async function beginMemoryEdit(entry){
+  clearMemoryEdit();const epoch=memoryEditEpoch;memoryEditOpening=true;
+  try{
+    const result=await window.lumi.agentMemoryEditBegin({id:entry.id,expectedText:entry.text});if(epoch!==memoryEditEpoch)return;
+    if(!result?.ok){agentMemoryStatus('记忆已变化，请刷新后重新选择。');await refreshAgentMemory();return;}
+    memoryEditId=result.id;memoryEditEntry=result.entry;$('#agentMemoryEditOriginal').value=result.entry.text;$('#agentMemoryEditText').value=result.entry.text;$('#agentMemoryEditForm').hidden=false;
+    $('#agentMemoryEditText').focus({preventScroll:true});$('#agentMemoryEditForm').scrollIntoView({block:'nearest'});agentMemoryStatus('核对原文并编辑，保存前不会修改。');
+    memoryEditTimer=setTimeout(()=>{if(epoch===memoryEditEpoch){clearMemoryEdit();agentMemoryStatus('更正预览已过期，请重新选择。');}},Math.max(0,result.expiresAt-Date.now()));
+  }catch{if(epoch===memoryEditEpoch)agentMemoryStatus('无法打开记忆更正，请重试。');}
+  finally{if(epoch===memoryEditEpoch)memoryEditOpening=false;}
+}
+async function saveMemoryEdit(event){
+  event?.preventDefault();if(!memoryEditId||memoryEditSaving)return;
+  const id=memoryEditId,epoch=memoryEditEpoch;memoryEditSaving=true;$('#agentMemoryEditSave').disabled=true;
+  try{
+    const r=await window.lumi.agentMemoryEditSave({id,text:$('#agentMemoryEditText').value});
+    if(epoch!==memoryEditEpoch)return;
+    if(r?.ok){clearMemoryEdit(false);agentMemoryStatus(r.reason==='unchanged'?'内容未改变。':'记忆已在本机更正，旧的相关计划授权已失效。');await refreshAgentMemory();}
+    else{
+      const messages={'sensitive':'不保存密码、密钥或其他敏感内容。','invalid-length':'请填写不超过 160 字的内容。','duplicate':'已有同样的记忆，请检查后修改。','memory-changed':'原记忆已变化，请重新选择。','expired':'更正预览已过期，请重新选择。','busy':'相关计划正在执行，请稍后再更正。','save-failed':'更正未保存，原记忆保持不变。'};
+      agentMemoryStatus(messages[r?.reason]||'未能更正，原记忆保持不变。');
+      if(['memory-changed','expired','unreadable','unavailable'].includes(r?.reason)){clearMemoryEdit(false);await refreshAgentMemory();}
+    }
+  }catch{if(epoch===memoryEditEpoch)agentMemoryStatus('未能确认保存状态，请刷新查看。');}
+  finally{if(epoch===memoryEditEpoch){memoryEditSaving=false;$('#agentMemoryEditSave').disabled=false;}}
+}
+function renderAgentMemory(data) {
+  agentMemorySnapshot=data;
+  if(memoryEditEntry&&!memoryEditSaving&&!data?.entries?.some(e=>e.id===memoryEditEntry.id&&e.text===memoryEditEntry.text))clearMemoryEdit();
+  const list = $('#agentMemoryList');
+  const count = $('#agentMemoryCount');
+  if (!list || !count) return;
+  const entries = Array.isArray(data?.entries) ? data.entries : [];
+  const query=($('#agentMemorySearch')?.value||'').normalize('NFKC').trim().toLowerCase(),kind=$('#agentMemoryKind')?.value||'all';
+  const shown=entries.filter(e=>(kind==='all'||e.kind===kind)&&(!query||e.text.toLowerCase().includes(query)));
+  count.textContent=data?.ok?(shown.length===entries.length?entries.length+' 条':shown.length+' / '+entries.length+' 条'):'不可用';
+  list.replaceChildren();
+  if (!data?.ok || !entries.length) {
+    const empty = document.createElement('p');
+    empty.className = 'settings-note';
+    empty.textContent = data?.ok ? '还没有长期记忆。' : '长期记忆暂不可读取，原文件不会被覆盖。';
+    list.appendChild(empty);
+    return;
+  }
+  if(!shown.length){const p=document.createElement('p');p.className='settings-note';p.textContent='没有符合筛选条件的记忆。';list.append(p);return;}
+  for (const entry of shown) {
+    const row = document.createElement('div');
+    row.className = 'agent-memory-row';
+    const left = document.createElement('div');
+    const label = document.createElement('small');
+    label.textContent = entry.kind === 'preference' ? '偏好' : '事实';
+    const content = document.createElement('p');
+    content.textContent = entry.text;
+    left.append(label, content);
+    const remove = document.createElement('button');
+    remove.className = 'skin-auto-btn memory-danger-btn';
+    remove.type = 'button';
+    remove.textContent = '删除';
+    remove.setAttribute('aria-label', '删除这条长期记忆');
+    remove.onclick = () => openConfirm({
+      title: '删除这条长期记忆？', desc: entry.text, okText: '确认删除',
+      onConfirm: async () => {
+        try {
+          const result = await window.lumi.agentMemoryForget(entry.id);
+          agentMemoryStatus(result?.ok ? '已删除这条记忆。' : '删除失败，请重试。');
+          await refreshAgentMemory();
+        } catch { agentMemoryStatus('删除失败，请重试。'); }
+      },
+    });
+    const edit=document.createElement('button');edit.className='skin-auto-btn agent-memory-edit-button';edit.type='button';edit.textContent='编辑';edit.setAttribute('aria-label','编辑这条长期记忆');edit.onclick=()=>beginMemoryEdit(entry);
+    const actions=document.createElement('div');actions.className='agent-memory-actions';actions.append(remove,edit);row.append(left,actions);
+    list.appendChild(row);
+  }
+}
+
+async function refreshAgentMemory() {
+  if (typeof window.lumi.agentMemoryList !== 'function') return;
+  try { renderAgentMemory(await window.lumi.agentMemoryList()); }
+  catch { renderAgentMemory({ ok: false, entries: [] }); }
+}
+
+function bindAgentMemoryPanel() {
+  const form = $('#agentMemoryForm');
+  if (!form || typeof window.lumi.agentMemoryRemember !== 'function') return;
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const input = $('#agentMemoryInput');
+    const value = input.value.trim();
+    if (!value) return;
+    try {
+      const result = await window.lumi.agentMemoryRemember(value);
+      if (result?.ok) {
+        input.value = '';
+        agentMemoryStatus('已在本机保存记忆。');
+        await refreshAgentMemory();
+      } else {
+        agentMemoryStatus(result?.reason === 'sensitive' ? '不保存密码、密钥或其他敏感信息。' :
+          result?.reason === 'capacity' ? '记忆已满，请删除不需要的记录。' : '未能保存，请重试。');
+      }
+    } catch { agentMemoryStatus('未能保存，请重试。'); }
+  });
+  $('#agentMemorySearch')?.addEventListener('input',()=>{if(agentMemorySnapshot)renderAgentMemory(agentMemorySnapshot);});
+  $('#agentMemoryKind')?.addEventListener('change',()=>{if(agentMemorySnapshot)renderAgentMemory(agentMemorySnapshot);});
+  $('#agentMemoryEditForm')?.addEventListener('submit',saveMemoryEdit);
+  $('#agentMemoryEditCancel')?.addEventListener('click',()=>{clearMemoryEdit();agentMemoryStatus('已取消更正，原记忆保持不变。');});
+  window.lumi.onAgentMemoryEditClear?.(()=>clearMemoryEdit(false));
+  window.lumi.onAgentMemoryChanged?.(renderAgentMemory);
+  refreshAgentMemory();
+}
+
+bindAgentMemoryPanel();
+let memoryImportId=null;
+function clearMemoryImportPreview(){
+  memoryImportId=null;const panel=$('#agentMemoryImportPreview');if(panel)panel.hidden=true;$('#agentMemoryImportItems')?.replaceChildren();
+}
+function bindMemoryTransfer(){
+  const exportButton=$('#agentMemoryExport'),importButton=$('#agentMemoryImport'),confirmButton=$('#agentMemoryImportConfirm'),cancelButton=$('#agentMemoryImportCancel');
+  exportButton?.addEventListener('click',async()=>{
+    exportButton.disabled=true;clearMemoryImportPreview();
+    try{const r=await window.lumi.agentMemoryExport();agentMemoryStatus(r?.ok?'已导出 '+r.count+' 条明确记忆，请妥善保管明文文件。':r?.reason==='cancelled'?'已取消导出。':r?.reason==='already-exists'?'目标文件已存在，不覆盖；请选择新的文件名。':r?.reason==='partial-export'?'写入中断，可能留有未完成的导出文件；请选择新文件名重试。':'导出失败，请重试。');}
+    catch{agentMemoryStatus('导出失败，请重试。');}finally{exportButton.disabled=false;}
+  });
+  importButton?.addEventListener('click',async()=>{
+    importButton.disabled=true;clearMemoryImportPreview();
+    try{
+      const r=await window.lumi.agentMemoryImportPreview();
+      if(!r?.ok){agentMemoryStatus(r?.reason==='cancelled'?'已取消导入。':r?.reason==='capacity'?'可添加记忆超过容量，请先删除不需要的记忆再重试。':r?.reason==='forgotten-history-full'?'删除保护记录已达上限，为避免旧备份恢复已忘记的内容，批量导入已暂停。可逐条明确记住。':'不是可读取的 Lumi 导出文件或旧版明确记忆文件，或文件异常。');return;}
+      const summary='新增 '+r.count+' 条 · 重复 '+r.duplicates+' 条 · 跳过不合规 '+r.skipped+' 条 · 已忘记 '+(r.forgotten||0)+' 条（不恢复）';
+      agentMemoryStatus(summary+(r.proposal?'。未写入，只有确认后才合并。':'。没有需要新增的记忆。'));
+      if(!r.proposal)return;
+      memoryImportId=r.proposal.id;$('#agentMemoryImportSummary').textContent=summary;
+      for(const text of r.proposal.texts){const row=document.createElement('div');row.className='agent-memory-row';const p=document.createElement('p');p.textContent=text;row.append(p);$('#agentMemoryImportItems').append(row);}
+      $('#agentMemoryImportPreview').hidden=false;
+    }catch{agentMemoryStatus('无法预览导入文件。');}finally{importButton.disabled=false;}
+  });
+  confirmButton?.addEventListener('click',async()=>{
+    if(!memoryImportId)return;const id=memoryImportId;confirmButton.disabled=true;
+    try{const r=await window.lumi.agentMemoryImportConfirm(id);agentMemoryStatus(r?.ok?'已合并 '+r.count+' 条新记忆。':r?.reason==='memory-changed'?'本地记忆已改变，请重新预览。':'未能导入，请重新预览。');clearMemoryImportPreview();await refreshAgentMemory();}
+    catch{agentMemoryStatus('未能导入，请重新预览。');clearMemoryImportPreview();}finally{confirmButton.disabled=false;}
+  });
+  cancelButton?.addEventListener('click',async()=>{try{await window.lumi.agentMemoryImportCancel();agentMemoryStatus('已取消，原有记忆不变。');}catch{agentMemoryStatus('取消未确认，请重新选择导入文件。');}finally{clearMemoryImportPreview();}});
+  window.lumi.onAgentMemoryTransferClear?.(clearMemoryImportPreview);
+}
+bindMemoryTransfer();
+
+function agentTaskStatus(message) {
+  if ($('#agentTaskStatus')) $('#agentTaskStatus').textContent = message;
+}
+
+function renderAgentTasks(data) {
+  const list = $('#agentTaskList'), count = $('#agentTaskCount');
+  if (!list || !count) return;
+  const tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+  const active = tasks.filter(task => ['pending','due'].includes(task.status));
+  count.textContent = data?.ok ? active.length + ' 条待处理' : '不可用';
+  list.replaceChildren();
+  if (!data?.ok || !tasks.length) {
+    const p = document.createElement('p'); p.className = 'settings-note';
+    p.textContent = data?.ok ? '还没有创建提醒。' : '本地提醒暂不可读取，原文件不会被覆盖。';
+    list.append(p); return;
+  }
+  for (const task of [...active,...tasks.filter(task => !['pending','due'].includes(task.status)).slice(-8)]) {
+    const row=document.createElement('div');row.className='agent-memory-row agent-task-row';
+    const left=document.createElement('div');const label=document.createElement('small');
+    const labels={pending:'待提醒',due:'已到期',completed:'已完成',cancelled:'已取消'};
+    label.textContent = (labels[task.status] || '未知') + ' · ' + new Date(task.dueAt).toLocaleString('zh-CN');
+    if(task.status==='due' && task.delivery==='unavailable') label.textContent+=' · 系统通知不可用';
+    const content=document.createElement('p');content.textContent=task.text;left.append(label,content);row.append(left);
+    if (task.status==='pending'||task.status==='due') {
+      const buttons=document.createElement('div');buttons.className='agent-task-actions';
+      const complete=document.createElement('button');complete.type='button';complete.className='skin-auto-btn';complete.textContent='完成';
+      const cancel=document.createElement('button');cancel.type='button';cancel.className='skin-auto-btn memory-danger-btn';cancel.textContent='取消';
+      complete.onclick=()=>changeAgentTask(task.id,'completed');
+      cancel.onclick=()=>openConfirm({title:'取消这条提醒？',desc:task.text,okText:'取消提醒',onConfirm:()=>changeAgentTask(task.id,'cancelled')});
+      buttons.append(complete,cancel);row.append(buttons);
+    }
+    list.append(row);
+  }
+}
+
+async function refreshAgentTasks() {
+  if (typeof window.lumi.agentTasksList !== 'function') return;
+  try {renderAgentTasks(await window.lumi.agentTasksList());} catch {renderAgentTasks({ok:false,tasks:[]});}
+}
+
+async function changeAgentTask(id,status) {
+  try {
+    const result=await window.lumi.agentTaskChange({id,status});
+    agentTaskStatus(result?.ok?'提醒状态已更新。':'未能更新任务，请重试。');
+    await refreshAgentTasks();
+  } catch {agentTaskStatus('未能更新任务，请重试。');}
+}
+
+function bindAgentTaskPanel() {
+  const form=$('#agentTaskForm'); if(!form||typeof window.lumi.agentTaskCreate!=='function')return;
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    const input=$('#agentTaskText'), minutes=Number($('#agentTaskMinutes').value);
+    try {
+      const result=await window.lumi.agentTaskCreate({text:input.value.trim(),minutes});
+      if(result?.ok){input.value='';agentTaskStatus('已创建本地提醒。');await refreshAgentTasks();}
+      else agentTaskStatus('未创建提醒。请填写普通内容及 1 到 10080 分钟。');
+    } catch {agentTaskStatus('未能创建任务，请重试。');}
+  });
+  window.lumi.onAgentTasksChanged?.(renderAgentTasks);
+  refreshAgentTasks();
+}
+bindAgentTaskPanel();
+let agentOverviewSignature='';
+function renderAgentCapabilities(data){
+  const grid=$('#agentCapabilityGrid');if(!grid)return;const activeAction=document.activeElement?.dataset?.capabilityAction;grid.replaceChildren();
+  if(!data?.ok||!Array.isArray(data.capabilities))return;
+  const command=text=>{if(!phase7.sending&&!phase7.clearing&&!voiceCapture?.busy()){openCompanionBar();submitCompanionText(text);}};
+  const action=(label,fn,id='')=>{const b=document.createElement('button');b.type='button';b.className='skin-auto-btn agent-capability-action';b.textContent=label;if(id)b.dataset.capabilityAction=id;b.addEventListener('click',fn);return b;};
+  for(const cap of data.capabilities){
+    const card=document.createElement('div');card.className='agent-capability-card';card.dataset.capabilityId=cap.id;
+    const title=document.createElement('strong'),state=document.createElement('span'),desc=document.createElement('p'),actions=document.createElement('div');
+    title.textContent=cap.title;state.className='agent-capability-state';state.textContent=cap.state;desc.className='settings-note';desc.textContent=cap.detail;actions.className='agent-capability-actions';
+    if(cap.id==='brain')actions.append(action('模型设置',()=>selectSettingsCategory('ai'),'model'));
+    if(cap.id==='hands'){
+      actions.append(action('选择目录',()=>command('选择工作目录'),'grant'));
+      if(cap.granted)actions.append(action('撤销目录',()=>openConfirm({title:'撤销工作目录授权？',desc:'当前文件计划将取消，文件监控暂停，文件内容不删除。',okText:'撤销授权',onConfirm:()=>command('撤销工作目录')}),'revoke'));
+      actions.append(action('撤销窗口许可',async()=>{try{await window.lumi.eyesRevoke();$('#agentOverviewStatus').textContent='已撤销窗口观察许可。';}catch{$('#agentOverviewStatus').textContent='无法撤销窗口许可。';}},'revoke-eyes'));
+    }
+    if(cap.id==='memory')actions.append(action('记忆管理',()=>{selectSettingsCategory('pet');$('#settingsAgentMemoryGroup')?.scrollIntoView({block:'start'});},'memory'));
+    if(cap.id==='proactive'){
+      actions.append(action('查看任务',()=>$('#agentOverviewList')?.scrollIntoView({block:'start'}),'tasks'));
+    }
+    if(cap.id==='voice')actions.append(action('语音设置',()=>selectSettingsCategory('ai'),'voice'));
+    card.append(title,state,desc,actions);grid.append(card);
+  }
+  if(activeAction){for(const b of grid.querySelectorAll('button[data-capability-action]'))if(b.dataset.capabilityAction===activeAction){b.focus();break;}}
+}function sendPresetCommand(text){
+  if(phase7.sending||phase7.clearing||voiceCapture?.busy()){$('#agentOverviewStatus').textContent='当前对话忙，请稍后再试。';return false;}
+  openCompanionBar();submitCompanionText(text);return true;
+}
+function renderAgentPresets(data){
+  const list=$('#agentPresetList'),count=$('#agentPresetCount');if(!list||!count)return;list.replaceChildren();
+  const rows=Array.isArray(data?.presets)?data.presets:[];
+  count.textContent=data?.presetsAvailable===false?'不可用':rows.length+' 条';
+  if(!rows.length){const p=document.createElement('p');p.className='settings-note';p.textContent=data?.presetsAvailable===false?'预设文件不可读取，未覆盖原文件。':'暂无预设，先在对话中提出计划。';list.append(p);return;}
+  for(const item of rows){const row=document.createElement('div');row.className='agent-memory-row agent-overview-row';const body=document.createElement('div'),title=document.createElement('strong'),details=document.createElement('small');
+    title.textContent=item.name;details.textContent=item.labels.join(' → ');body.append(title,details);row.append(body);
+    const use=document.createElement('button');use.type='button';use.className='skin-auto-btn agent-overview-cancel';use.textContent='预览使用';use.setAttribute('aria-label','预览预设 '+item.name);use.onclick=()=>sendPresetCommand('使用计划预设：'+item.name);
+    const remove=document.createElement('button');remove.type='button';remove.className='skin-auto-btn memory-danger-btn agent-overview-cancel';remove.textContent='删除';remove.setAttribute('aria-label','删除预设 '+item.name);remove.onclick=()=>openConfirm({title:'删除计划预设？',desc:item.name,okText:'删除预设',onConfirm:()=>sendPresetCommand('删除计划预设：'+item.name)});
+    row.append(use,remove);list.append(row);
+  }
+}function renderAgentOverview(data){
+  const list=$('#agentOverviewList'),plans=$('#agentOverviewPlans'),count=$('#agentOverviewCount');
+  if(!list||!plans||!count)return;
+  const signature=JSON.stringify(data);if(signature===agentOverviewSignature)return;agentOverviewSignature=signature;
+  renderAgentCapabilities(data);renderAgentPresets(data);
+  const focus=document.activeElement?.dataset?.overviewKey;
+  list.replaceChildren();plans.replaceChildren();
+  count.textContent=data?.ok?data.active+' 项已安排'+(data.unread?' · '+data.unread+' 次未读变化':''):'不可用';
+  $('#agentOverviewNotifications').textContent=data?.ok?(data.backgroundPaused?'后台检查已暂停 · ':'后台检查允许执行 · ')+data.notifications+(data.pausePersisted?'':' · 暂停状态未保存'):'状态不可用';
+  const runtime=data?.runtime,info=$('#agentRuntimeStatus');
+  if(info)info.textContent=runtime?'Electron '+runtime.runtime+' · '+(runtime.flavor==='electron37-local-lab'?'本机短期实验（旧运行时）':runtime.flavor==='electron45-eval'?'新版运行时兼容候选':'未验证运行时')+' · '+(runtime.profileIsolated?'独立资料目录已检查':'资料目录检查未通过'):'运行时状态未读取';  const pauseButton=$('#agentOverviewPause');
+  if(pauseButton){
+    pauseButton.disabled=!data?.ok;pauseButton.textContent=data?.backgroundPaused?'恢复后台检查':'暂停后台检查';pauseButton.setAttribute('aria-pressed',String(!!data?.backgroundPaused));
+    pauseButton.onclick=async()=>{
+      pauseButton.disabled=true;
+      try{const r=await window.lumi.agentOverviewPause(!data.backgroundPaused);
+        $('#agentOverviewStatus').textContent=r?.ok?(r.paused?(r.persisted?'已暂停并保存。':'本次会话已暂停，保存失败；重启后状态可能恢复。'):'已恢复后台检查。'):'未能保存恢复设置，仍保持暂停。';
+        if(r?.overview)renderAgentOverview(r.overview);else await refreshAgentOverview();
+      }catch{$('#agentOverviewStatus').textContent='无法切换后台检查，请刷新重试。';}finally{if(!pauseButton.hidden)pauseButton.disabled=false;}
+    };
+  }
+  const note=(parent,text)=>{const p=document.createElement('p');p.className='settings-note';p.textContent=text;parent.append(p);};
+  if(!data?.ok){note(list,'无法读取任务状态，请稍后刷新。');return;}
+  const labels={web:'网页监控',file:'文件监控',metric:'条件监控',cap:'定时音量',routine:'定时检查'};
+  const status={running:'执行中',completed:'已完成',stopped:'已停止',cancelled:'已取消',interrupted:'上次中断',expired:'已过期','awaiting-confirmation':'等待你确认'};
+  const when=n=>new Date(n).toLocaleString('zh-CN');
+  if(data.storageIssues?.length)note(list,'部分记录暂时无法保存：'+data.storageIssues.join('、')+'。正在退避重试，不会重复执行。');
+  if(data.unavailable?.length)note(list,'部分数据不可读取：'+data.unavailable.join('、')+'。未覆盖原有记录。');
+  if(!data.rows.length)note(list,'还没有监控或定时检查。');
+  for(const task of data.rows){
+    const row=document.createElement('div');row.className='agent-memory-row agent-overview-row';
+    const body=document.createElement('div'),title=document.createElement('strong'),detail=document.createElement('small');
+    title.textContent=labels[task.type]+' · '+task.target;
+    detail.textContent=task.state+' · '+task.last+(task.count!==undefined?' · '+(task.type==='metric'?'进入条件':task.type==='cap'?'实际降低':'变化')+' '+task.count+' 次':'')+(task.unread?' · 未读 '+task.unread+' 次':'')+(task.pending?' · 尚未提醒 '+task.pending+' 次':'')+(task.failureCount?' · 连续失败 '+task.failureCount+' 次':'')+(task.lastVerified?' · 最近成功核验 '+when(task.lastVerified):task.lastAttempt?' · 尚无成功核验记录':'')+(task.observedChange?' · 最近发现变化 '+when(task.observedChange):'')+(task.next?' · 下次 '+when(task.next):task.event?' · '+task.event:'');
+    body.append(title,detail);
+    if(task.result){const p=document.createElement('p');p.textContent=task.result;body.append(p);}
+    row.append(body);
+    if(task.unread&&['web','file','metric','cap'].includes(task.type)){
+      const ack=document.createElement('button');ack.type='button';ack.className='skin-auto-btn agent-overview-cancel';ack.textContent='标为已读';ack.setAttribute('aria-label','标记 '+task.target+' 的记录为已读');ack.dataset.overviewKey='ack:'+task.type+':'+task.id;
+      ack.onclick=async()=>{
+        ack.disabled=true;
+        try{const r=await window.lumi.agentOverviewAckWatch({type:task.type,id:task.id});$('#agentOverviewStatus').textContent=r?.ok?'已标记为已读。':'未能标记为已读，请刷新重试。';if(r?.overview)renderAgentOverview(r.overview);else await refreshAgentOverview();}
+        catch{$('#agentOverviewStatus').textContent='标记已读失败，请重试。';}finally{ack.disabled=false;}
+      };
+      row.append(ack);
+    }
+    if(task.active){
+      const button=document.createElement('button');button.type='button';button.className='skin-auto-btn memory-danger-btn agent-overview-cancel';button.textContent='取消';button.dataset.overviewKey=task.type+':'+task.id;button.setAttribute('aria-label','取消'+labels[task.type]+' '+task.target);
+      button.onclick=()=>openConfirm({title:'取消'+labels[task.type]+'？',desc:task.target,okText:'取消任务',onConfirm:async()=>{
+        button.disabled=true;
+        try{const r=await window.lumi.agentOverviewCancel({type:task.type,id:task.id});$('#agentOverviewStatus').textContent=r?.ok?'已取消任务。':'任务没有取消，请刷新后重试。';if(r?.overview)renderAgentOverview(r.overview);else await refreshAgentOverview();}
+        catch{$('#agentOverviewStatus').textContent='取消失败，请重试。';}finally{button.disabled=false;}
+      }});
+      row.append(button);
+    }
+    list.append(row);
+  }
+  const items=data.plan?[data.plan,...data.history.filter(p=>p.id!==data.plan.id)]:data.history;
+  if(!items.length)note(plans,'还没有执行记录。');
+  for(const plan of items){
+    const row=document.createElement('div');row.className='agent-memory-row agent-overview-row';
+    const body=document.createElement('div'),title=document.createElement('strong'),detail=document.createElement('small');
+    title.textContent='计划 '+plan.id+' · '+(status[plan.state]||'未确认');
+    detail.textContent='已完成 '+plan.finished+' / '+plan.total+' 步'+(plan.updatedAt?' · '+when(plan.updatedAt):'')+(plan.state==='awaiting-confirmation'?' · 返回对话预览并确认':'');
+    body.append(title,detail);row.append(body);
+    if(data.plan?.id===plan.id&&['awaiting-confirmation','stopped','completed','cancelled','expired'].includes(plan.state)&&/^[a-z0-9-]{1,40}$/i.test(plan.id)){
+      const view=document.createElement('button');view.type='button';view.className='skin-auto-btn agent-overview-cancel';view.textContent='查看计划';view.setAttribute('aria-label','查看计划 '+plan.id);view.onclick=()=>{if(!phase7.sending&&!phase7.clearing&&!voiceCapture?.busy()){openCompanionBar();submitCompanionText('查看计划 '+plan.id,'查看计划');}};row.append(view);
+    }
+    if(plan.recoverable&&/^[a-z0-9-]{1,40}$/i.test(plan.id)){
+      const restore=document.createElement('button');restore.type='button';restore.className='skin-auto-btn agent-overview-cancel';restore.textContent='恢复预览';restore.setAttribute('aria-label','恢复中断计划 '+plan.id+' 的只读检查');
+      restore.onclick=()=>{if(!phase7.sending&&!phase7.clearing&&!voiceCapture?.busy()){openCompanionBar();submitCompanionText('恢复中断计划 '+plan.id);}};row.append(restore);
+    }
+    plans.append(row);
+  }
+  if(focus){for(const button of list.querySelectorAll('button[data-overview-key]'))if(button.dataset.overviewKey===focus){button.focus();break;}}
+}
+async function refreshAgentOverview(){
+  if(typeof window.lumi.agentOverviewList!=='function')return;
+  try{const data=await window.lumi.agentOverviewList();renderAgentOverview(data);return !!data?.ok;}catch{renderAgentOverview({ok:false,rows:[]});return false;}
+}
+function requestStopAllAgent(){
+  openConfirm({title:'停止智能体工作并收回授权？',desc:'暂停后台检查，尽快中断当前任务，撤销文件、窗口和录音许可，取消待确认计划。已经完成的操作不会被撤销，不删除记忆、曲库、提醒或已建立的监控记录。',okText:'停止智能体',onConfirm:async()=>{
+    const button=$('#agentOverviewStopAll');button.disabled=true;
+    try{const r=await window.lumi.agentOverviewStopAll();
+      $('#agentOverviewStatus').textContent=r?.ok?('后台已暂停，临时授权已收回。'+(r.stopping?'当前任务已请求中断。':'')+(r.persisted?'':'暂停状态未保存，请重试。')+(r.suggestionCleared?'':'旧建议暂未清除。')):'无法停止智能体，请重试。';
+      if(r?.overview)renderAgentOverview(r.overview);else await refreshAgentOverview();if(r?.chatSessions)renderChatSessionHeader(r.chatSessions);
+    }catch{$('#agentOverviewStatus').textContent='无法停止智能体，请重试。';}finally{button.disabled=false;}
+  }});
+}
+function bindAgentOverview(){
+  $('#agentPresetForm')?.addEventListener('submit',event=>{event.preventDefault();const input=$('#agentPresetName'),name=input?.value.trim();if(name&&sendPresetCommand('保存当前计划：'+name))input.value='';});
+  $('#agentOverviewStopAll')?.addEventListener('click',requestStopAllAgent);
+  $('#agentOverviewRefresh')?.addEventListener('click',async()=>{await refreshAgentOverview();$('#agentOverviewStatus').textContent='已刷新任务状态。';});
+  window.lumi.onAgentOverviewChanged?.(renderAgentOverview);
+  refreshAgentOverview();
+}
+bindAgentOverview();
 startMemoryListenReporting();
 
 (async function boot() {
@@ -5660,6 +6697,7 @@ startMemoryListenReporting();
     state.visualMode = saved.visualMode === 'vinyl' ? 'vinyl' : 'cover';
     state.libLayout = saved.libLayout === 'list' ? 'list' : 'grid';
     state.skinMode = saved.skinMode !== undefined && saved.skinMode !== null ? String(saved.skinMode) : 'auto';
+    if (materialTheme) state.materialTheme = materialTheme.normalize(saved.materialTheme);
     if (Number.isFinite(saved.navDrawerWidth) && saved.navDrawerWidth >= NAV_WIDTH_RANGE.min) {
       state.navDrawerWidth = Math.max(NAV_WIDTH_RANGE.min, Math.min(NAV_WIDTH_RANGE.max, Math.round(saved.navDrawerWidth)));
     } else {
@@ -5671,14 +6709,21 @@ startMemoryListenReporting();
       state.settingsDrawerWidth = SETTINGS_WIDTH_RANGE.def;
     }
     if (['now', 'library', 'liked', 'online', 'settings'].includes(saved.tab)) state.tab = saved.tab;
+    if (productForms) state.productForm = productForms.initialize(state.tab, saved.workbenchTab);
   }
 
   state.queue = playerUi.restoreQueue(state.library, saved?.queue);
   state.index = state.queue.findIndex((track) => track.id === saved?.lastTrackId);
   state.current = state.queue[state.index] || null;
   if (state.current) audio.src = state.current.stream;
+  // Apply restored audio state before any async material/window initialization;
+  // otherwise an old queued volumechange event can replace the saved volume.
+  audio.volume = state.volume;
+  audio.muted = state.muted;
   playerStateReady = true;
   renderSkinSwatches();
+  bindMaterialControls();
+  if (materialTheme) await chooseMaterial(state.materialTheme.mode, true);
   syncOnlineSource();
   selectSettingsCategory('player');
   if (state.skinMode !== 'auto') applySkinPalette(Number(state.skinMode) || 0);

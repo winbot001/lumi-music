@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file:; frame-src 'self' file:; media-src 'self' file:; img-src 'self' file: data:">
+<title>Lumi · 表演质量升级工作室</title>
+<link rel="stylesheet" href="performance-studio.css">
+</head>
+<body>
+  <header class="mast"><div class="brand"><span class="orb"></span><div><div class="wordmark">LUMI <span>STUDIO</span></div><div class="eyebrow">2.1 · PERFORMANCE EXPLORATION</div></div></div><span class="flag"><i></i> 离线 · 仅视觉预演</span></header>
+  <main>
+    <section class="intro">
+      <div><p class="kicker">CHARACTER PERFORMANCE / V2</p><h1>让 Lumi <em>真正有表情。</em></h1><p class="subtitle">不是更频繁地动，而是在合适的时候，以更自然的方式回应你。</p></div>
+      <div class="count"><div><b>28</b><span>原子动作</span></div><div><b>14</b><span>持续姿态</span></div><div><b>10</b><span>小剧场</span></div><div><b>16</b><span>表情</span></div></div>
+    </section>
+    <div class="layout">
+      <section class="exhibit">
+        <div class="selection"><div><p class="eyebrow" id="categoryLabel">原子动作</p><h2 id="currentTitle">挥手问好</h2></div><div class="actions"><button id="reset" class="secondary">恢复待机</button><button id="replay" class="primary">↻ 同步重播</button></div></div>
+        <div class="pair">
+          <article class="panel previous"><div class="panelhead"><div><span class="pill">A · BASELINE</span><h3>原有表现</h3></div><span class="tiny">原动作库</span></div><div class="stage"><div class="rings"></div><iframe id="oldFrame" src="performance-pet.html?mode=legacy" title="旧版桌宠动作"></iframe><div class="ground"></div></div><div class="panelnote"><span class="marker legacy"></span>同时起止的关节轨迹 · 固定眼条</div></article>
+          <article class="panel candidate"><div class="panelhead"><div><span class="pill accent">B · MOTION V2</span><h3>重做候选</h3></div><span class="tiny">自然表演</span></div><div class="stage"><div class="rings"></div><iframe id="newFrame" src="performance-pet.html?mode=v2" title="新版桌宠动作"></iframe><div class="ground"></div></div><div class="panelnote"><span class="marker v2"></span>眼神先行 · 肢体错峰 · 收势过渡</div></article>
+        </div>
+        <div class="insight"><div class="insight-icon">✦</div><div><b id="insightTitle">关注这三个细节</b><p id="insightText">先注意眼神，随后头部和手臂自然接上，最后回到待机，而不是机械地卡回默认姿势。</p></div></div>
+        <div class="scriptline" id="scriptLine" hidden><span>无声口型示例</span><p id="lineText"></p><small>这里只演示文字驱动的节奏，不是实际语音合成或音素同步。</small></div>
+      </section>
+      <aside class="catalog"><div class="catalogtitle"><div><p class="eyebrow">PERFORMANCE LIBRARY</p><h2>逐项审看</h2></div><span id="listCount" class="num">28</span></div><nav id="categories" aria-label="动作类别"></nav><label class="search"><span>⌕</span><input id="search" type="search" placeholder="搜索动作名称…" aria-label="搜索动作"></label><div class="entries" id="entries" role="listbox" aria-label="动作列表"></div><footer class="footnote">保留六段高品质视频及旧版移除规则。这个工作室不会控制真实桌面、播放声音或调用 AI。</footer></aside>
+    </div>
+    <section class="principles">
+      <article><span>01</span><h3>有意图的表情</h3><p>微笑、皱眉、疑惑与闭眼使用不同的眼形，并保留 Lumi 原本标志性的青色眼睛。</p></article>
+      <article><span>02</span><h3>有因果的身体</h3><p>眼睛先看、头部跟随、肩肘接续、天线产生余韵；保留关节安全范围。</p></article>
+      <article><span>03</span><h3>不抢话的互动</h3><p>聆听、思考、执行、完成各有节奏；口型在本轮先做无声视觉验收。</p></article>
+    </section>
+    <footer class="bottom"><span>视觉候选，不替换 R6 或 Motion Lab 已有版本。</span><span id="status" role="status">正在加载两套舞台…</span></footer>
+  </main>
+<script src="performance-studio.js"></script>
+</body>
+</html>

@@ -415,26 +415,20 @@
     'focus_quiet',
     // Pack A · 生活化道具活动（group=activity，只在待机/休息期按需进入）
     'wooden_fish',
-    'typing_work',
-    'sweeping_tidy',
     'charging_sip',
   ];
 
-  // 四套道具活动是“按下才出场”的表演：默认不参与听歌分档，只在待机/休息期出现。
-  const ACTIVITY_STANCES = ['wooden_fish', 'typing_work', 'sweeping_tidy', 'charging_sip'];
+  // 两套保留道具活动是“按下才出场”的表演：默认不参与听歌分档，只在待机/休息期出现。
+  const ACTIVITY_STANCES = ['wooden_fish', 'charging_sip'];
 
   const ACTIVITY_LABELS = {
     wooden_fish: '安静敲木鱼',
-    typing_work: '对着笔记本打字',
-    sweeping_tidy: '扫地整理',
     charging_sip: '捧能量杯歇着',
   };
 
   // 活动 → 道具层节点 class，pet-motion 与单测共用同一份映射。
   const ACTIVITY_PROPS = {
     wooden_fish: 'prop-wooden-fish',
-    typing_work: 'prop-typing',
-    sweeping_tidy: 'prop-sweeping',
     charging_sip: 'prop-charging',
   };
 
@@ -620,7 +614,7 @@
       next: ['focus_quiet', 'calm_float', 'curious_scan'],
     },
     // ------------------------------------------------------------- Pack A · activities
-    // 四套活动姿态的共同约束：手臂仍然挂在肩侧，道具层负责“身前的东西”，
+    // 两套活动姿态的共同约束：手臂仍然挂在肩侧，道具层负责“身前的东西”，
     // 因此手部安全包络与既有 12 个 Stance 完全一致，零穿模。
     wooden_fish: {
       id: 'wooden_fish',
@@ -636,36 +630,6 @@
       breathScale: 1.5,
       tags: ['subtle', 'nod'],
       next: ['wooden_fish', 'charging_sip', 'calm_float'],
-    },
-    typing_work: {
-      id: 'typing_work',
-      label: '对着笔记本打字',
-      group: 'activity',
-      mood: 'focus',
-      head: { tilt: 3, rise: 2, turn: 0 },
-      eyes: { x: 0, y: -1 },
-      antenna: { tilt: 4, scaleY: 1 },
-      core: { temperature: 'amber', glow: 0.85 },
-      arms: { L: { lift: 7, fold: 16, shrug: 0 }, R: { lift: 7, fold: 16, shrug: 0 } },
-      dwell: [14000, 22000],
-      breathScale: 0.8,
-      tags: ['fidget', 'subtle'],
-      next: ['typing_work', 'focus_quiet', 'calm_float'],
-    },
-    sweeping_tidy: {
-      id: 'sweeping_tidy',
-      label: '扫地整理',
-      group: 'activity',
-      mood: 'focus',
-      head: { tilt: 6, rise: 4, turn: 0 },
-      eyes: { x: -1, y: 3 },
-      antenna: { tilt: -6, scaleY: 0.95 },
-      core: { temperature: 'cyan', glow: 0.6 },
-      arms: { L: { lift: -3, fold: 12, shrug: -1 }, R: { lift: 3, fold: 18, shrug: 0 } },
-      dwell: [11000, 18000],
-      breathScale: 1.1,
-      tags: ['fidget', 'nod'],
-      next: ['sweeping_tidy', 'charging_sip', 'calm_float'],
     },
     charging_sip: {
       id: 'charging_sip',
@@ -1221,7 +1185,7 @@
 
   function validateCatalog() {
     const errors = [];
-    if (STANCE_IDS.length !== 16) errors.push('expected 16 stances, got ' + STANCE_IDS.length);
+    if (STANCE_IDS.length !== 14) errors.push('expected 14 stances, got ' + STANCE_IDS.length);
     if (SEQUENCE_IDS.length < 10) errors.push('expected >=10 sequences, got ' + SEQUENCE_IDS.length);
     if (ATOM_IDS.length !== 28) errors.push('expected 28 atoms, got ' + ATOM_IDS.length);
 

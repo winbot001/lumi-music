@@ -28,8 +28,8 @@ const CSS = read('renderer/pet.css');
 const PET_JS = read('renderer/pet.js');
 const MOTION_JS = read('renderer/pet-motion.js');
 
-const ACTIVITIES = ['wooden_fish', 'typing_work', 'sweeping_tidy', 'charging_sip'];
-const PROP_CLASSES = ['prop-wooden-fish', 'prop-typing', 'prop-sweeping', 'prop-charging'];
+const ACTIVITIES = ['wooden_fish', 'charging_sip'];
+const PROP_CLASSES = ['prop-wooden-fish', 'prop-charging'];
 
 function seeded(seed = 20260501) {
   let state = seed >>> 0;
@@ -84,13 +84,13 @@ test('props sit below the face so the eye-core and visor stay unobstructed', () 
   const body = propBodyBlock();
   // rect / text / use 的 y 坐标、circle / ellipse 的 cy 坐标都必须在脸部以下。
   const yValues = [...body.matchAll(/<(?:rect|text|use)\b[^>]*\by="(-?[\d.]+)"/g)].map((m) => Number(m[1]));
-  assert.ok(yValues.length > 10, '道具层应该有足够多的矢量节点');
+  assert.ok(yValues.length >= 2, '道具层应该有足够多的矢量节点');
   for (const value of yValues) assert.ok(value >= 200, '道具节点切到脸部了: y=' + value);
 
   // holo-halo 用 group transform 定位，自身 cx/cy 为 0，单独排除后再查一遍。
   const withoutHalo = body.replace(/<g class="holo-halo"[\s\S]*?<\/g>/, '');
   const cyValues = [...withoutHalo.matchAll(/<(?:circle|ellipse)\b[^>]*\bcy="(-?[\d.]+)"/g)].map((m) => Number(m[1]));
-  assert.ok(cyValues.length > 5);
+  assert.ok(cyValues.length >= 4);
   for (const value of cyValues) assert.ok(value >= 200, '道具圆心切到脸部了: cy=' + value);
 
   // 眼条/眼芯的坐标不属于道具层，道具层也不引用它们。
@@ -99,7 +99,7 @@ test('props sit below the face so the eye-core and visor stay unobstructed', () 
 
 // ---------------------------------------------------------------- 道具层 CSS
 
-test('cast props are display:none by default and only react to the four stances', () => {
+test('retained props are display:none by default and only react to the two stances', () => {
   const css = cssPackA();
   assert.match(css, /#propLayer\s*\{\s*display:\s*none;/);
   assert.match(css, /#propLayer \.prop\s*\{\s*display:\s*none;/);
@@ -130,7 +130,7 @@ test('prop keyframes only animate transform / opacity and stop under reduced mot
       assert.ok(['transform', 'opacity'].includes(prop), name + ' 用了非合成属性 ' + prop);
     }
   }
-  for (const name of ['prop-fish-bob', 'prop-fish-tap', 'prop-mallet-tap', 'prop-key-glow', 'prop-broom-sweep', 'prop-steam', 'prop-cup-glow', 'merit-rise']) {
+  for (const name of ['prop-fish-bob', 'prop-fish-tap', 'prop-mallet-tap', 'prop-steam', 'prop-cup-glow', 'merit-rise']) {
     assert.ok(css.includes('@keyframes ' + name), '缺少关键帧 ' + name);
   }
   const media = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
@@ -373,9 +373,10 @@ test('pet-motion exposes setActivity / tapWoodenFish and drives the prop layer',
   assert.ok(MOTION_JS.includes('lumi:pet-woodfish-tap'), '敲击要广播给渲染层');
   assert.ok(MOTION_JS.includes('WOODFISH_INTERVAL_MS = 2000'), '自动敲击必须 2.0s 一拍');
   assert.ok(MOTION_JS.includes('allowActivity'), '导演调用必须显式允许活动');
-  for (const sound of ['wooden_fish', 'type_tap', 'sweep_whoosh']) {
+  for (const sound of ['wooden_fish']) {
     assert.ok(MOTION_JS.includes("sfx('" + sound + "')"), '活动循环缺少 ' + sound);
   }
+  assert.doesNotMatch(MOTION_JS, /typingTap|sfx\('type_tap'\)|sfx\('sweep_whoosh'\)/);
   // 睡眠 / 隐藏时活动循环必须停。
   assert.ok(/function sleep\(\)[\s\S]{0,400}stopActivity/.test(MOTION_JS), 'sleep 必须收掉活动');
   assert.ok(/function pauseAll\(\)[\s\S]{0,300}clearActivityTimer/.test(MOTION_JS), 'pauseAll 必须停掉活动计时器');
@@ -389,7 +390,7 @@ test('pet.js wires the Pack A contract with zero debug UI outside preview', () =
   assert.ok(PET_JS.includes('packATapIntercept'), '木鱼态单击必须拦截播放/暂停');
   assert.ok(PET_JS.includes("startPackActivity('charging_sip'"), '番茄钟 breaking 必须切捧杯');
   assert.ok(PET_JS.includes('手敲一下'), 'preview 调试栏缺手敲按钮');
-  assert.ok(PET_JS.includes('生活活动（4）'), 'preview 调试栏缺生活活动分区');
+  assert.ok(PET_JS.includes('生活活动（2）'), 'preview 调试栏缺生活活动分区');
   for (const id of ACTIVITIES) {
     assert.ok(PET_JS.includes("['" + id + "'"), '调试栏缺少活动按钮 ' + id);
   }

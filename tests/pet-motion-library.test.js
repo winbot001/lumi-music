@@ -19,8 +19,6 @@ const REQUIRED_STANCES = [
   'focus_quiet',
   // Pack A · 四套生活化活动姿态
   'wooden_fish',
-  'typing_work',
-  'sweeping_tidy',
   'charging_sip',
 ];
 
@@ -39,8 +37,8 @@ const REQUIRED_SEQUENCES = [
 
 const NEW_MOODS = ['drowsy', 'shy', 'sulky', 'starry', 'dizzy', 'calm_closed'];
 
-test('catalog keeps 16 stances, 10 sequences, 28 atoms and is internally consistent', () => {
-  assert.equal(lib.STANCE_IDS.length, 16);
+test('catalog keeps 14 stances, 10 sequences, 28 atoms and is internally consistent', () => {
+  assert.equal(lib.STANCE_IDS.length, 14);
   assert.deepEqual([...lib.STANCE_IDS].sort(), [...REQUIRED_STANCES].sort());
   assert.equal(lib.SEQUENCE_IDS.length, 10);
   assert.deepEqual([...lib.SEQUENCE_IDS].sort(), [...REQUIRED_SEQUENCES].sort());
@@ -174,8 +172,8 @@ test('arm transform conversion keeps shoulders attached and uses pure rotation s
   assert.deepEqual(lib.ARM_GEOMETRY.L.shoulder, { x: 88, y: 179 });
   assert.deepEqual(lib.ARM_GEOMETRY.R.shoulder, { x: 192, y: 179 });
 });
-test('Pack A: four activity stances stay inside ARM_LIMITS and map to prop nodes', () => {
-  assert.deepEqual(lib.ACTIVITY_STANCES, ['wooden_fish', 'typing_work', 'sweeping_tidy', 'charging_sip']);
+test('Pack A: two retained activity stances stay inside ARM_LIMITS and map to prop nodes', () => {
+  assert.deepEqual(lib.ACTIVITY_STANCES, ['wooden_fish', 'charging_sip']);
   for (const id of lib.ACTIVITY_STANCES) {
     const stance = lib.STANCES[id];
     assert.equal(stance.id, id);
