@@ -143,6 +143,7 @@ let lastCursor = { x: 0, y: 0 };
 let lastPlayerState = { playing: false, title: '', artist: '', cover: '', beat: 0.6, hasTrack: false, muted: false };
 let lastBeat = null;
 let petDrag = null;
+let petDragTimer=null;
 let petGlide = null;
 
 // 包 B：屏幕巡航。walking / peeking 用一个 33ms 帧定时器，resting / paused
@@ -690,7 +691,7 @@ function fitWindowsToDisplays() {
   }
   if (petWindowAlive()) {
     stopPetGlide();
-    petDrag = null;
+    cancelPetDrag();
     clearPatrolTimer();
     clearPatrolFrameTimer();
     petCruise.plan = null;
@@ -905,15 +906,15 @@ function createPetWindow() {
   petWindow.on('hide', () => {
     stopCursorTracking();
     stopPetGlide();
-    petDrag = null;
+    cancelPetDrag();
     pausePetPatrol(petPatrol.YIELD_REASONS.HIDDEN);
     refreshTrayMenu();
   });
 
   petWindow.on('move', () => {
-    if (petWindow && !IS_SNAPSHOT) {
+    if (petWindow && !IS_SNAPSHOT && !petDrag) {
       const b = petWindow.getBounds();
-      // 拖动约每 45ms 一次，这里只更新内存并延后落盘。
+      // 定时拖动期间不触发每帧读回或落盘；松手时记录最终位置。
       store.setDeferred('petPos', { x: b.x, y: b.y });
       // 非巡航帧期间（用户拖动 / 惯性滑行）同步状态机位置，下一段巡航从这里出发。
       if (petCruise.machine && !petCruise.plan) petCruise.machine.place({ x: b.x, y: b.y });
@@ -926,7 +927,7 @@ function createPetWindow() {
     stopPetPatrol();
     petWindow = null;
     stopCursorTracking();
-    petDrag = null;
+    cancelPetDrag();
   });
 }
 
@@ -1020,20 +1021,23 @@ function exitMini() {
 
 // ---------------------------------------------------------------- cursor tracking
 
+function applyPetDragFrame(cursor=screen.getCursorScreenPoint(),at=Date.now()){
+  if(!petDrag||!petWindowAlive())return false;
+  const frame=petDrag.tracker.step(cursor,at);
+  if(frame.changed)petWindow.setBounds(frame.bounds,false);
+  lastCursor=cursor;return frame.changed;
+}
+function cancelPetDrag(){if(petDragTimer!==null)clearInterval(petDragTimer);petDragTimer=null;petDrag=null;}
+function startPetDragFrames(){
+  if(petDragTimer!==null)clearInterval(petDragTimer);
+  petDragTimer=setInterval(()=>{if(!petDrag||!petWindowAlive()||!petWindow.isVisible()){cancelPetDrag();return;}applyPetDragFrame();},16);
+}
 function startCursorTracking() {
   if (cursorTimer) return;
   cursorTimer = setInterval(() => {
     if (!petWindow || petWindow.isDestroyed()) return;
+    if(petDrag)return; // drag owns its own 16ms timer; avoid double native queries.
     const p = screen.getCursorScreenPoint();
-    if (petDrag) {
-      const nextX = Math.round(petDrag.winX + p.x - petDrag.startX);
-      const nextY = Math.round(petDrag.winY + p.y - petDrag.startY);
-      const size = IS_PET_PREVIEW ? PET_PREVIEW_SIZE : PET_SIZE;
-      petWindow.setBounds({ x: nextX, y: nextY, ...size });
-      // 采样最近 ~80ms 的窗口位移，松手时换算成释放速度
-      if (petDrag.sampler) petDrag.sampler.push(nextX, nextY, Date.now());
-      lastCursor = p;
-    }
     let bounds = null;
     try {
       bounds = petWindow.getBounds();
@@ -1065,6 +1069,7 @@ function startCursorTracking() {
 }
 
 function stopCursorTracking() {
+  cancelPetDrag();
   if (cursorTimer) clearInterval(cursorTimer);
   cursorTimer = null;
 }
@@ -1215,7 +1220,7 @@ function togglePetVisibility() {
     petWindow.hide();
     stopCursorTracking();
     stopPetGlide();
-    petDrag = null;
+    cancelPetDrag();
     // 包 B：用户收起桌宠时立刻停止巡航，叫回来后再重新评估。
     pausePetPatrol(petPatrol.YIELD_REASONS.HIDDEN);
     refreshTrayMenu();
@@ -1631,7 +1636,7 @@ function hidePetForPresence(reason) {
   sendToPet('pet:presence', { mode: 'sleep', reason, label: presenceGuard.reasonLabel(reason) });
   if (!petWindowAlive()) return;
   stopPetGlide();
-  petDrag = null;
+  cancelPetDrag();
   try {
     petWindow.hide();
   } catch {
@@ -5113,8 +5118,8 @@ function setupIpc() {
     }
   });
 
-  ipcMain.on('pet:drag-start', (_e, start) => {
-    if (!petWindow || petWindow.isDestroyed()) return;
+  ipcMain.on('pet:drag-start', (event) => {
+    if (!petWindowAlive()||event.sender!==petWindow.webContents||petDrag) return;
     // 重新开始拖拽要立刻取消尚未跑完的惯性滑行。
     stopPetGlide();
     // 包 B：用户开始拖拽，巡航立刻让路（渲染层还会再发一次 pet:patrol-pause）。
@@ -5122,27 +5127,21 @@ function setupIpc() {
     const b = petWindow.getBounds();
     const p = screen.getCursorScreenPoint();
     const at = Date.now();
-    petDrag = {
-      startX: Number(start && start.x) || p.x,
-      startY: Number(start && start.y) || p.y,
-      winX: b.x,
-      winY: b.y,
-      at,
-      sampler: petPhysics.createVelocitySampler({ windowMs: petPhysics.GLIDE.velocityWindowMs }),
-    };
-    petDrag.sampler.push(b.x, b.y, at);
+    // On fractional display scaling Electron's measured bounds may already
+    // include rounding; never feed that rounding back into each SetBounds.
+    const size=IS_PET_PREVIEW?PET_PREVIEW_SIZE:PET_SIZE;
+    petDrag={tracker:petPhysics.createDragTracker({...b,...size},p,at)};
+    startPetDragFrames();
   });
 
-  ipcMain.on('pet:drag-end', () => {
-    if (!petWindow || petWindow.isDestroyed()) {
-      petDrag = null;
-      return;
-    }
-    const b = petWindow.getBounds();
-    const velocity = petDrag && petDrag.sampler ? petDrag.sampler.velocity() : { vx: 0, vy: 0, speed: 0 };
-    store.set('petPos', { x: b.x, y: b.y });
-    petDrag = null;
-    startPetGlide(velocity);
+  ipcMain.on('pet:drag-end', (event,result) => {
+    if(!petWindowAlive()){cancelPetDrag();return;}
+    if(event.sender!==petWindow.webContents||!petDrag)return;
+    const cancelled=result?.cancelled===true;
+    if(!cancelled)applyPetDragFrame(); // flush the last cursor position before release
+    const b=petWindow.getBounds(),velocity=petDrag.tracker.velocity();
+    cancelPetDrag();store.set('petPos',{x:b.x,y:b.y});
+    if(!cancelled)startPetGlide(velocity);
     // 松手后若惯性滑行，位置由 move 事件同步；这里稍后重算一次礼让状态。
     setTimeout(() => {
       if (petCruise.machine) petCruise.machine.place(currentPetBounds() || { x: b.x, y: b.y });
@@ -5357,6 +5356,39 @@ async function runSnapshot() {
       if(Object.entries(view).some(([k,v])=>!['first','second'].includes(k)&&v!==true)||!privateExcluded)throw Error('chat seed '+JSON.stringify({view,privateExcluded,saved}));
       console.log('[snapshot] session-book-seed '+JSON.stringify({view,privateExcluded,saved:saved.map(s=>({id:s.id,turns:s.turns}))}));app.exit(0);return;
     }catch(error){console.error('[snapshot] session-book failed',error?.message||'unknown');app.exit(1);return;}
+  }
+
+  if(store.get('snapPlaybackDragProbe',false)===true){
+    try{
+      // Malformed data and valid silent PCM only; no music, no external source.
+      const dir=path.join(userDir(),'playback-fixture');fs.mkdirSync(dir,{recursive:true});
+      const invalidA=path.join(dir,'invalid-a.mp3'),invalidB=path.join(dir,'invalid-b.ape'),silence=path.join(dir,'silence.wav');
+      fs.writeFileSync(invalidA,Buffer.from('Lumi synthetic invalid audio A'));fs.writeFileSync(invalidB,Buffer.from('Lumi synthetic invalid audio B'));
+      const samples=8000*8,n=samples*2,w=Buffer.alloc(44+n);w.write('RIFF',0);w.writeUInt32LE(36+n,4);w.write('WAVEfmt ',8);w.writeUInt32LE(16,16);w.writeUInt16LE(1,20);w.writeUInt16LE(1,22);w.writeUInt32LE(8000,24);w.writeUInt32LE(16000,28);w.writeUInt16LE(2,32);w.writeUInt16LE(16,34);w.write('data',36);w.writeUInt32LE(n,40);fs.writeFileSync(silence,w);
+      const fixture=[invalidA,invalidB,silence].map((f,i)=>({id:'fixture-'+i,title:'Fixture '+i,artist:'',album:'',kind:'local',path:f,stream:'lumi://file/'+encodeURIComponent(f).replace(/%2F/gi,'/'),duration:8}));
+      const playback=await mainWindow.webContents.executeJavaScript(`(async()=>{
+        const tracks=${JSON.stringify(fixture)},wait=ms=>new Promise(r=>setTimeout(r,ms)); audio.muted=true; audio.volume=0;
+        state.repeat=0;state.shuffle=false;await playTrack(tracks[0],tracks,true);
+        for(let i=0;i<250&&!(state.current?.id===tracks[2].id&&state.playing);i++)await wait(20);
+        const skipTwo=state.current?.id===tracks[2].id&&state.playing;const skipped=failedPlaybackTracks.size===2;pause();
+        state.repeat=1;await playTrack(tracks[0],tracks.slice(0,2),true);
+        for(let i=0;i<250&&(playbackIntent||playPending);i++)await wait(20);
+        const allStop=!state.playing&&!playPending&&!playbackIntent&&failedPlaybackTracks.size===2;const index=state.index;await wait(250);const noLoop=index===state.index;
+        state.repeat=2;await playTrack(tracks[1],[tracks[1],tracks[2]],true);for(let i=0;i<250&&!(state.current?.id===tracks[2].id&&state.playing);i++)await wait(20);
+        const singleRepeatSkip=state.current?.id===tracks[2].id&&state.playing;pause();await playTrack(tracks[0],tracks,false);await wait(250);
+        const preloadNoAdvance=state.current?.id===tracks[0].id&&!state.playing&&!playbackIntent;
+        pause();releaseCurrentTrack();return {skipTwo,skipped,allStop,noLoop,singleRepeatSkip,preloadNoAdvance,muted:audio.muted};
+      })()`);
+      const original=petWindow.getBounds(),cursor={x:original.x+30,y:original.y+30},at=Date.now();
+      petDrag={tracker:petPhysics.createDragTracker({...original,...PET_SIZE},cursor,at)};
+      const moved=applyPetDragFrame({x:cursor.x+24,y:cursor.y-12},at+16),repeat=applyPetDragFrame({x:cursor.x+24,y:cursor.y-12},at+32);
+      const actual=petWindow.getBounds();let maxW=actual.width,minW=actual.width,maxH=actual.height,minH=actual.height;
+      for(let i=1;i<=12;i++){applyPetDragFrame({x:cursor.x+24+i,y:cursor.y-12+i%2},at+32+i*16);const b=petWindow.getBounds();maxW=Math.max(maxW,b.width);minW=Math.min(minW,b.width);maxH=Math.max(maxH,b.height);minH=Math.min(minH,b.height);}
+      cancelPetDrag();petWindow.setBounds({...original,...PET_SIZE},false);
+      const drag={moved,deduplicated:!repeat,position:Math.abs(actual.x-original.x-24)<=1&&Math.abs(actual.y-original.y+12)<=1,size:maxW-minW<=2&&maxH-minH<=2&&Math.abs(maxW-PET_SIZE.width)<=2&&Math.abs(maxH-PET_SIZE.height)<=2,stopped:petDrag===null&&petDragTimer===null};
+      console.log('[snapshot] drag-dpi '+JSON.stringify({nominal:PET_SIZE,initial:{width:original.width,height:original.height},range:{minW,maxW,minH,maxH}}));
+      const ok=[...Object.values(playback),...Object.values(drag)].every(Boolean);console.log('[snapshot] playback-drag '+JSON.stringify({playback,drag,realAudio:'silent-fixture-only',userData:false}));app.exit(ok?0:2);return;
+    }catch(error){cancelPetDrag();console.error('[snapshot] playback-drag failed',error?.message||'unknown');app.exit(1);return;}
   }
   if(store.get('snapAssistantIntegrationProbe',false)===true){
     try{

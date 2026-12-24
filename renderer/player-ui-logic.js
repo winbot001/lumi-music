@@ -250,7 +250,30 @@
     return result;
   }
 
+  // Recover only source/decoder failures. Do not auto-start from a preload,
+  // override a deliberate pause, or skip on a permission/autoplay block.
+  function isSkippablePlaybackFailure(error, mediaError, track) {
+    if (['AbortError','NotAllowedError','SecurityError'].includes(error?.name)) return false;
+    const code = Number(error?.code || mediaError?.code || 0);
+    if (code === 1) return false;
+    if (code === 3 || code === 4 || error?.name === 'NotSupportedError') return true;
+    return track?.kind === 'local' && (code === 2 || error?.name === 'PlaybackTimeoutError' || code === 0);
+  }
+  function nextPlayableCandidate(queue, index, currentId, failedIds, {shuffle=false,repeat=0,random=Math.random}={}) {
+    if (!Array.isArray(queue) || !queue.length) return -1;
+    const failed=failedIds instanceof Set?failedIds:new Set(failedIds||[]);
+    const eligible=i=>hasSource(queue[i])&&queue[i].id!==currentId&&!failed.has(queue[i].id);
+    if(shuffle){const available=queue.map((_,i)=>i).filter(eligible);return available.length?available[Math.min(available.length-1,Math.max(0,Math.floor(random()*available.length)))]:-1;}
+    const start=Number.isInteger(index)?index:-1;
+    for(let offset=1;offset<=queue.length;offset++){
+      let i=start+offset;if(i>=queue.length){if(repeat===0)break;i%=queue.length;}
+      if(i>=0&&eligible(i))return i;
+    }
+    return -1;
+  }
+
   return {
+    isSkippablePlaybackFailure, nextPlayableCandidate,
     LYRICS_FOCUS_RATIO,
     LYRICS_SCROLL_TRANSITION,
     FREQUENT_TRACK_LIMIT,

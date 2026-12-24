@@ -39,3 +39,9 @@ powershell -NoProfile -File tools/build.ps1 -RuntimeTarget electron45 -ElectronD
 
 ## License
 代码 MIT；媒体素材遵从各自适用的授权。
+
+
+### 试用修复：音频失败与桌宠拖动
+- 不支持或损坏的音频默认跳过；全队列无可播放音源时停止，不自动重试权限拦截或主动取消。
+- 桌宠拖动采用独立 16ms 更新，跳过重复位移并固定名义尺寸，松手保存最终位置。
+- 实际 Electron 45 使用合成损坏文件、静音样本及测试窗口完成回归；未测试用户音频。

@@ -2126,12 +2126,14 @@ function filteredLibrary() {
 
 // --------------------------------------------------------------- playback
 
-function playTrack(track, queue, autoplay = true) {
+function playTrack(track, queue, autoplay = true, recovering = false) {
   if (!track) return;
   if (!playerUi.hasSource(track)) {
     toast('音源不可用，请移除失效条目或重新导入');
     return;
   }
+  if(!recovering) failedPlaybackTracks.clear();
+  playbackIntent=autoplay;
   if (queue && queue.length) {
     state.queue = queue.filter(playerUi.hasSource);
     state.index = state.queue.findIndex((x) => x.id === track.id);
@@ -2149,7 +2151,7 @@ function playTrack(track, queue, autoplay = true) {
   paintSeek();
   renderQueuePanel();
   publish();
-  const playback = autoplay ? play() : undefined;
+  const playback = autoplay ? play(true) : undefined;
   persistSoon();
   return playback;
 }
@@ -2157,16 +2159,19 @@ function playTrack(track, queue, autoplay = true) {
 let lastPlaybackFailure = { key: '', at: 0 };
 let playRequest = 0;
 let playPending = false;
+let playStartupTimer=null,playbackIntent=false,mediaEpoch=0,failedMediaEpoch=-1;
+const failedPlaybackTracks=new Set();
 
 function setPlayPending(pending) {
   playPending = pending;
+  if(!pending&&playStartupTimer!==null){clearTimeout(playStartupTimer);playStartupTimer=null;}
   for (const button of [$('#btnPlay'), $('#immPlay')]) {
     button.setAttribute('aria-busy', String(pending));
   }
 }
 
 function loadTrackSource(track) {
-  ++playRequest;
+  ++playRequest;++mediaEpoch;failedMediaEpoch=-1;
   setPlayPending(false);
   stopBeatDetector();
   beatEnergy = 0;
@@ -2178,7 +2183,8 @@ function loadTrackSource(track) {
 function playbackFailureReason(error) {
   const code = error?.code || audio.error?.code;
   if (code === 1) return '播放被中断了';
-  if (code === 2) return '网络连接异常，请检查网络后重试';
+  if (code === 2) return state.current?.kind==='local'?'本地音源读取失败':'网络连接异常，请检查网络后重试';
+  if(error?.name==='PlaybackTimeoutError')return '本地音源加载超时';
   if (code === 3) return '音频文件已损坏，无法解码';
   if (code === 4) return '音频格式不受支持，或文件已经损坏';
   if (error?.name === 'NotAllowedError') return '播放被系统暂时拦截，请再点一次播放';
@@ -2188,8 +2194,11 @@ function playbackFailureReason(error) {
 }
 
 function stopForPlaybackFailure(error) {
-  if (!audio.src || !state.current) return;
-  ++playRequest;
+  if (!audio.src || !state.current || failedMediaEpoch===mediaEpoch) return;
+  failedMediaEpoch=mediaEpoch;
+  const failedTrack=state.current;
+  const shouldSkip=playbackIntent&&playerUi.isSkippablePlaybackFailure(error,audio.error,failedTrack);
+  const request=++playRequest;
   setPlayPending(false);
   stopBeatDetector();
   const title = (state.current.title || '当前歌曲').slice(0, 36);
@@ -2201,16 +2210,34 @@ function stopForPlaybackFailure(error) {
   renderPlayIcons();
   paintSeek();
   publish();
+  if(shouldSkip){
+    failedPlaybackTracks.add(failedTrack.id);
+    const index=playerUi.nextPlayableCandidate(state.queue,state.index,failedTrack.id,failedPlaybackTracks,{shuffle:state.shuffle,repeat:state.repeat});
+    if(index>=0){
+      const candidate=state.queue[index];
+      setPlayPending(true);toast(`《${title}》无法播放，已跳过`);
+      // The error event and rejected play promise can race; consume a source
+      // epoch once and check the intent/request again before advancing.
+      queueMicrotask(()=>{if(request!==playRequest||!playbackIntent||state.current!==failedTrack)return;const nextIndex=state.queue.findIndex(t=>t.id===candidate.id);if(nextIndex<0||failedPlaybackTracks.has(candidate.id)||!playerUi.hasSource(candidate)){playbackIntent=false;setPlayPending(false);toast('没有可继续播放的歌曲');return;}void playTrack(candidate,null,true,true);});
+      return;
+    }
+    playbackIntent=false;toast('剩余队列没有可播放的歌曲，已停止');return;
+  }
+  playbackIntent=false;
   if (lastPlaybackFailure.key === failureKey && now - lastPlaybackFailure.at < 1500) return;
   lastPlaybackFailure = { key: failureKey, at: now };
   toast(`《${title}》无法播放：${reason}`);
 }
 
-async function play() {
+async function play(continuing = false) {
   if (!state.current) return;
   if (!state.current.stream) return toast('音源不可用，请移除失效条目或重新导入');
+  if(!continuing){failedPlaybackTracks.clear();if(audio.error||failedMediaEpoch===mediaEpoch)loadTrackSource(state.current);}
+  playbackIntent=true;
   const request = ++playRequest;
+  setPlayPending(false);
   setPlayPending(true);
+  if(state.current.kind==='local')playStartupTimer=setTimeout(()=>{if(request===playRequest&&playPending&&playbackIntent)stopForPlaybackFailure({name:'PlaybackTimeoutError'});},12000);
   ensureGraph();
   try {
     if (ctx && ctx.state === 'suspended') await ctx.resume();
@@ -2226,6 +2253,7 @@ async function play() {
 }
 
 function pause() {
+  playbackIntent=false;failedPlaybackTracks.clear();
   ++playRequest;
   setPlayPending(false);
   audio.pause();
@@ -2247,7 +2275,6 @@ function toggle() {
     return;
   }
   if (playPending || !audio.paused) return pause();
-  if (audio.error) loadTrackSource(state.current);
   return play();
 }
 
@@ -2267,6 +2294,7 @@ function next(auto = false) {
   }
   if (idx >= state.queue.length) {
     if (auto && state.repeat === 0) {
+      playbackIntent=false;
       audio.pause();
       state.playing = false;
       renderPlayIcons();
@@ -5392,6 +5420,7 @@ async function importPaths(paths) {
 }
 
 function releaseCurrentTrack() {
+  playbackIntent=false;failedPlaybackTracks.clear();++mediaEpoch;failedMediaEpoch=-1;
   ++playRequest;
   setPlayPending(false);
   stopBeatDetector();
@@ -6715,7 +6744,7 @@ startMemoryListenReporting();
   state.queue = playerUi.restoreQueue(state.library, saved?.queue);
   state.index = state.queue.findIndex((track) => track.id === saved?.lastTrackId);
   state.current = state.queue[state.index] || null;
-  if (state.current) audio.src = state.current.stream;
+  if (state.current) loadTrackSource(state.current);
   // Apply restored audio state before any async material/window initialization;
   // otherwise an old queued volumechange event can replace the saved volume.
   audio.volume = state.volume;

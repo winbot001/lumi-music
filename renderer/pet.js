@@ -1407,7 +1407,7 @@
       state.dragging = false;
       setClass('dragging', false);
       try {
-        window.lumi.petDragEnd();
+        window.lumi.petDragEnd({cancelled:!!cancelled});
       } catch {
         /* ignore */
       }

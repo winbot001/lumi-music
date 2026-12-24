@@ -82,7 +82,7 @@ contextBridge.exposeInMainWorld('lumi', {
   petContextMenu: () => ipcRenderer.send('pet:context-menu'),
   petInteractive: (on) => ipcRenderer.send('pet:interactive', !!on),
   petDragStart: (start) => ipcRenderer.send('pet:drag-start', start),
-  petDragEnd: () => ipcRenderer.send('pet:drag-end'),
+  petDragEnd: (result) => ipcRenderer.send('pet:drag-end',result),
 
   // ---- 包 B：桌面漫步礼让 / 生活化活动 / 安全曲库整理 ----
   // 悬停、拖拽、长按、睡眠时上报 { active, reason }，主进程据此平滑停步。
