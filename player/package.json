@@ -1,0 +1,23 @@
+{
+  "name": "lumi-music",
+  "productName": "Lumi Music 3.0",
+  "version": "3.0.0",
+  "description": "Lumi Music：Windows 音乐空间、工作台与可执行任务的 AI 桌面伴侣",
+  "main": "main.js",
+  "scripts": {
+    "test": "node --test",
+    "motion:art": "node tools/motion-art.cjs && node tools/motion-pet-preview.cjs",
+    "motion:build": "node tools/build-motion.cjs",
+    "motion:check": "node tools/motion-gallery-check.cjs",
+    "start": "electron .",
+    "pet:preview": "electron . --pet-preview",
+    "snapshot": "electron . --snapshot",
+    "icon": "electron tools/make-icon.js",
+    "build": "pwsh -NoProfile -File ../tools/build.ps1"
+  },
+  "author": "Lumi",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

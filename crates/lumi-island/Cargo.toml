@@ -1,0 +1,13 @@
+[package]
+name = "lumi-island"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+
+[dependencies]
+lumi-core.workspace = true
+lumi-motion.workspace = true
+lumi-platform.workspace = true
+lumi-compose.workspace = true
+lumi-voice.workspace = true

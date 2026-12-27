@@ -1,53 +1,54 @@
-# Lumi Music 2.1.0 Motion
+# Lumi Music 3.0
 
-Windows 音乐空间、曲库工作台与 AI 桌面伴侣。新增 8 组动效和 Friction 可编辑工程，保留黑胶环形频谱。
+Windows x64 便携播放器。主窗口保留曲库、黑胶唱盘、64 条环形频谱、双行歌词、专注计时、桌宠和 AI 聊天。新增的 Rust 灵动岛悬浮条直接读取播放状态和五段频谱，通过本机语音控制播放器或填写聊天草稿。
 
-[下载 Windows x64 版](https://github.com/winbot001/lumi-music/releases/tag/v2.1.0) · [开发日志与踩坑记录](docs/2.1-motion.md) · [Friction 工程说明](art/friction/README.md)
+[使用说明](docs/使用说明.txt) · [中文语音](docs/voice.md) · [开发与踩坑记录](docs/development.md) · [分模块许可](LICENSES.md)
 
-完整解压后运行 `Lumi Music Motion\Lumi Music.exe`。宿主沿用项目自签名，Windows 可能显示发布者或信誉提示。源码包中的 `preview/motion.html` 可在浏览器中离线体验动效。
+![收起状态](docs/preview/mini.png)
 
-![动效预览](docs/motion-showcase.png)
+![展开的播放器](docs/preview/player.png)
 
-## 功能
-- **大脑**：本地精确命令、文字模型对话、多会话、多步计划、预览确认、取消和真实执行回执。
-- **手和眼睛**：播放器、授权文本目录、公开网页、选择窗口一次性观察、特定 UI Automation 控件、本地中英文 OCR；只有明确批准的选定文字发送给配置模型。
-- **记忆**：本地事实与偏好、检索、更正删除、可选加密聊天历史。
-- **主动性**：提醒、定时检查、条件监控、任务中心、暂停和免打扰。应用关闭期间不会继续检查。
-- **声音与身体**：独立语音服务、Windows 中文离线识别、朗读停止、动作表情及状态联动。录音和自动朗读默认关闭。
-- 三种界面共用播放器状态、四种玻璃材质；使用合法授权的音乐来源。
+图中原生窗口由程序以演示数据离屏绘制。[语音预览](docs/preview/voice.png) · [主窗口黑胶盘实测截图](docs/preview/vinyl.png)
 
-## Windows x64 运行
-本版采用 Electron 45.8.2。开发时请安装 Node.js 与 npm，在本目录运行以下命令。
+## 运行
+
+解压整个 Windows 包，双击 `Lumi Music.exe`。点击顶部悬浮条的标题展开，拖动标题移动。可在「设置 → 播放器 → 灵动岛悬浮条」或托盘切换。可执行文件旁的 `lumi-island.exe` 由主进程启动。无需单独运行它。
+
+悬浮条内按住说话，松开后确认。支持上一首、下一首、暂停播放、继续播放、开始专注、暂停专注、继续专注、打开主窗口。其他内容可试听或填入可编辑草稿。识别和朗读分别依赖 Windows 简体中文识别组件和 SAPI 中文音色，不用配置模型密钥。
+
+3.0 在 `%APPDATA%\Lumi Music 3.0` 建独立配置目录。不会自动读取或迁移 2.1 的模型密钥、语音设置、对话、音乐库和登录信息。主窗口原有 AI 与在线功能仍需自行配置相关服务。应用同时运行时，系统媒体键可能被其他实例占用。此版使用开发者自签名，其他机器可能显示未知发布者。请核对来源和哈希，遵守设备运行策略。
+
+## 工作区
+
+- [lumi-island](crates/lumi-island/src/main.rs) 组合原生窗口和业务交互。窗口不主动抢焦点，折叠状态由 Win32 区域裁剪，空白像素不会形成整块遮挡。
+- [lumi-platform](crates/lumi-platform/src/lib.rs) 管理 Win32 句柄、鼠标捕获、DPI 和工作区。点击标题可在动画过程中反向切换。
+- [lumi-compose](crates/lumi-compose/README.md) 使用 Windows.UI.Composition、Direct2D、DirectWrite 和 WIC。系统不支持背景画刷时仍可绘制。
+- [lumi-motion](crates/lumi-motion/src/lib.rs) 提供临界阻尼弹簧，在系统禁用窗口动画时直接到达目标。
+- [lumi-core](crates/lumi-core/src/lib.rs) 负责 UTF-8 JSONL 快照、命令白名单和精确中文口令。
+- [lumi-voice](docs/voice.md) 承担 WASAPI、语音端点检测、System.Speech 和 SAPI 试听。
+- [player](player/README.md) 是 Electron 45.8.2 播放器，主进程管理本地子进程管道，继续持有播放队列、专注计时和个人配置。原生进程没有通用系统命令入口。
+
+## 从源码构建
+
+准备 Windows x64、Rust MSVC 工具链、Visual Studio C++ Build Tools、Windows SDK 签名工具、Node.js 和 PowerShell 7。Cargo 依赖版本以 Cargo.lock 为准。下列命令在项目根目录的 PowerShell 中运行。
 
 ```powershell
-npm install
-npm test
-npm start
+cargo fetch --locked
+cargo build --locked --release
+cargo test --locked --workspace
+Push-Location player
+node --test
+Pop-Location
 ```
 
-发行版使用独立用户数据目录，不自动导入旧配置、曲库、记忆或密钥。模型和独立语音配置在应用设置中填写。无模型配置也可使用本地能力。
+完整便携包复用 [2.1 Motion Windows 发行包](https://github.com/winbot001/lumi-music/releases/tag/v2.1.0) 中已校验的 Electron 45.8.2 运行库和六份原签名助手。将环境变量指向解压后包含旧主程序的目录。请勿将旧程序目录作为输出。还需要 winCodeSign 2.6.0 中的 rcedit-x64.exe。脚本会核对模板、资源与工具摘要。示例路径仅供替换。
 
-## 打包
-构建脚本验证官方运行时与签名。构建者需配置个人签名证书、已校验的运行时目录与 ZIP。
 ```powershell
-powershell -NoProfile -File tools/build.ps1 -RuntimeTarget electron45 -ElectronDist "<verified dist>" -ElectronArchive "<verified official electron-v45.8.2-win32-x64.zip>"
+$env:LUMI_MOTION_RUNTIME='D:\BuildInputs\Lumi Music Motion'
+./tools/build.ps1 -Offline -RcEdit 'D:\BuildInputs\rcedit-x64.exe'
+./tools/archive.ps1
 ```
-也可将 `LUMI_MOTION_RUNTIME` 指向本版完整解压的程序目录，执行 `npm run motion:build` 复用经哈希校验的运行时。工程的 `dist` 目录只存放构建产物。
 
-## 项目结构
-- `main.js`、`preload.js`：Electron 主进程、受限 IPC。
-- `renderer/`、`assets/`：播放器/桌宠 UI、媒体资源。
-- `lib/`：计划与工具、记忆、OCR、语音等服务。
-- `tests/`、`tools/`：自动化测试和构建工具。
+默认本地构建不签名。只有显式传 `-Sign` 时才调用已有代码签名证书，可通过 `LUMI_SIGN_THUMBPRINT` 指定本机签名身份。脚本不安装证书。成品在 `dist` 下。源码包包含原样签名的本机语音助手，保留二进制换行规则，不能在编译后改动对应脚本。
 
-## 验收
-本版通过 656 项单测、51 项 Electron 隔离检查及 Windows 解压包启动和交互检查。详见 [复测方法与边界](docs/2.1-motion.md)。此前的 [候选验收清单](docs/2.1-candidate-acceptance.md) 保留供查阅。
-
-## License
-代码 MIT；媒体素材遵从各自适用的授权。
-
-
-### 试用修复：音频失败与桌宠拖动
-- 不支持或损坏的音频默认跳过；全队列无可播放音源时停止，不自动重试权限拦截或主动取消。
-- 桌宠拖动采用独立 16ms 更新，跳过重复位移并固定名义尺寸，松手保存最终位置。
-- 实际 Electron 45 使用合成损坏文件、静音样本及测试窗口完成回归；未测试用户音频。
+隐藏窗口、语音环境与播放器回归见[开发日志](docs/development.md)。运行主播放器和真实语音时以本机设备与 Windows 权限为准。

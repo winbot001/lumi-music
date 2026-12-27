@@ -1,0 +1,20 @@
+[package]
+name = "lumi-voice"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+description = "Explicit push-to-talk and local Mandarin speech for Lumi Music"
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Media_Audio",
+    "Win32_Media_Speech",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_SystemInformation",
+    "Win32_System_Variant",
+] }

@@ -1,0 +1,6 @@
+* text=auto
+/tools/voice-local.ps1 -text
+*.png -text
+*.webm -text
+*.ico -text
+*.friction -text
