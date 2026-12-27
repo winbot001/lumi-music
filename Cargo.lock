@@ -10,7 +10,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "lumi-compose"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "windows",
  "windows-numerics",
@@ -18,7 +18,7 @@ dependencies = [
 
 [[package]]
 name = "lumi-core"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "lumi-island"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "lumi-compose",
  "lumi-core",
@@ -37,18 +37,18 @@ dependencies = [
 
 [[package]]
 name = "lumi-motion"
-version = "3.0.0"
+version = "3.1.0"
 
 [[package]]
 name = "lumi-platform"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "lumi-voice"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "serde_json",
  "windows",

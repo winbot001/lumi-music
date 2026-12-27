@@ -1,4 +1,4 @@
-# Lumi Music 3.0 | Rust dependencies
+# Lumi Music 3.1 | Rust dependencies
 ## itoa 1.0.19 | MIT OR Apache-2.0
 https://crates.io/crates/itoa/1.0.19
 ### LICENSE-APACHE

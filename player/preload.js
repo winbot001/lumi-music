@@ -190,6 +190,15 @@ contextBridge.exposeInMainWorld('lumi', {
   onPresence: on('pet:presence'),
 
   // ---- Phase 7 · 本地对话伙伴（可选模型 / 可选语音）----
+  voiceStudio: op => ipcRenderer.invoke('studio:control',op),
+  onStudioState: on('studio:state'),
+  onStudioMic: on('studio:mic'),
+  studioInput: msg => ipcRenderer.send('studio:input',msg),
+  onStudioAudition: on('studio:audition'),
+  studioSpoken: reason => ipcRenderer.send('studio:spoken',reason),
+  onStudioSentence: on('studio:sentence'),
+  onStudioPcm: on('studio:pcm'),
+  studioSynth: data => ipcRenderer.invoke('studio:synth',data),
   voiceStatus: () => ipcRenderer.invoke('voice:status'),
   voiceOutputGetPreference:()=>ipcRenderer.invoke('voice-output:get-preference'),
   voiceOutputSetPreference:name=>ipcRenderer.invoke('voice-output:set-preference',name),

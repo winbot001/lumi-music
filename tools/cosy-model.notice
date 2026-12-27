@@ -1,0 +1,14 @@
+CosyVoice-300M-SFT
+Copyright Alibaba Inc. and the CosyVoice contributors
+Apache License 2.0. See LICENSE-APACHE.
+Official model https://huggingface.co/FunAudioLLM/CosyVoice-300M-SFT/tree/fbb71de2afe387ed854eebd80b9f3d078c6b9869
+Equivalent release https://www.modelscope.cn/models/iic/CosyVoice-300M-SFT
+Original pretrained llm.pt, flow.pt, hift.pt and spk2info.pt. Only the two
+predefined Mandarin voices are enabled. No voice extraction, reference speech,
+or third-party user data is needed. The CPU worker uses dynamic quantization
+in memory for selected layers. The original checkpoint files are unchanged.
+
+Whisper multilingual.tiktoken and tokenizer pattern
+Copyright (c) 2022 OpenAI
+MIT License. See LICENSE-Whisper.
+https://github.com/openai/whisper/tree/v20240930/whisper

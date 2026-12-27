@@ -1,7 +1,7 @@
 {
   "name": "lumi-music",
-  "productName": "Lumi Music 3.0",
-  "version": "3.0.0",
+  "productName": "Lumi Music 3.1",
+  "version": "3.1.0",
   "description": "Lumi Music：Windows 音乐空间、工作台与可执行任务的 AI 桌面伴侣",
   "main": "main.js",
   "scripts": {

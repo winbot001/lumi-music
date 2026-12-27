@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: MIT */
+.studio-card {
+  background: linear-gradient(118deg,rgba(72,192,193,.13),rgba(135,99,211,.09));
+  border: 1px solid rgba(139,214,216,.19); border-radius:16px;
+  padding:15px 14px 10px; margin:12px 0; display:grid; gap:5px;
+}
+.studio-heading{display:flex;align-items:center;gap:12px;margin:0 0 7px}
+.studio-heading .studio-glyph {width:39px;height:39px;display:grid;place-content:center;background:#91e7d7;color:#142b34;border-radius:13px}
+.studio-heading svg{width:20px;height:20px}
+.studio-heading b{display:block;font-size:14px;letter-spacing:.3px}
+.studio-card small{font-size:11px;line-height:1.6;opacity:.77;display:block;overflow-wrap:anywhere}
+.studio-card .setting-row{display:flex;gap:8px;align-items:center;padding:10px;border-radius:10px;width:100%;text-align:left;background:transparent;color:inherit}
+.studio-card .setting-row>span:first-child{flex:1;min-width:0}
+.studio-card .setting-row:hover{background:rgba(156,213,233,.10)}
+.studio-card .setting-row:disabled{opacity:.55}
+.studio-card .setting-row[aria-pressed="true"] .switch{background:#53bbad}
+.studio-card .setting-row[aria-pressed="true"] .switch::after{transform:translateX(14px)}
+#voiceDeck{position:fixed;z-index:9999;bottom:84px;left:50%;transform:translateX(-50%);width:min(498px,calc(100vw - 36px));color:#f4f6ff;
+ padding:15px 18px;border-radius:19px;border:1px solid #49546a;background:linear-gradient(134deg,#222d40fa,#1c1d31fa);
+ box-shadow:0 12px 42px #05091044;font-size:13px;-webkit-app-region:no-drag;}
+#voiceDeck[hidden],#voiceDeck [hidden]{display:none!important}
+#voiceDeck.standby{bottom:auto;top:58px;width:min(332px,calc(100vw - 36px));display:flex;align-items:center;justify-content:space-between;padding:7px 12px}
+#voiceDeck header{display:flex;align-items:center;gap:10px;color:#91e7d7}
+#voiceDeck header:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 8px #8fffd766}
+#deckText:not(:empty){margin:10px 0;max-height:115px;overflow:auto;overflow-wrap:anywhere;line-height:1.6;font-size:15px}
+#deckLevel{accent-color:#8fe4cf;width:90px;height:6px}
+#voiceDeck footer{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}
+#voiceDeck button{padding:7px 13px;border:0;border-radius:10px;color:#f2f4fa;background:#ffffff14;cursor:pointer;font-size:12px}
+#voiceDeck button:hover{filter:brightness(1.2);background:#ffffff33}
+#voiceDeck #deckOk,#voiceDeck #deckStop{color:#112a2e;background:#91e7d7;font-weight:600}
+#voiceDeck.standby #deckCancel{color:#ffbdba}

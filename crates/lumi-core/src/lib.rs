@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! Wire types shared by the player bridge and the native surface. No UI dependencies.
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
@@ -20,6 +21,42 @@ pub struct State {
     pub focus_phase: String,
     pub focus_left: u32,
     pub bands: [f32; 5],
+    /// An optional early handshake. Once advertised, the host owns audio
+    /// for this process, even while the first voice snapshot is in flight.
+    pub shared_voice: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoicePhase {
+    #[default]
+    Idle,
+    Listening,
+    Transcribing,
+    Preview,
+    Speaking,
+}
+
+/// Voice updates are independent of player-state and spectrum snapshots.
+/// Deliberately omit Debug so transcripts do not leak through diagnostics.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceFrame {
+    pub phase: VoicePhase,
+    #[serde(default)]
+    pub level: f32,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub error: String,
+    pub voice_name: Option<String>,
+}
+impl std::fmt::Debug for VoiceFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceFrame")
+            .field("phase", &self.phase)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -27,6 +64,7 @@ pub struct State {
 pub enum Packet {
     State(Box<State>),
     Levels { bands: [f32; 5] },
+    Voice(VoiceFrame),
     Shutdown,
 }
 
@@ -48,6 +86,12 @@ pub enum Action {
     FocusStart,
     FocusPause,
     FocusResume,
+    VoicePress,
+    VoiceRelease,
+    VoiceCancel,
+    VoiceSpeak,
+    VoiceStop,
+    VoiceConfirm,
 }
 
 /// Whitelist exact phrases only. The caller must display this choice before sending.
@@ -108,6 +152,7 @@ impl State {
     pub fn update(&mut self, packet: Packet) -> bool {
         match packet {
             Packet::Shutdown => return false,
+            Packet::Voice(_) => return true,
             Packet::Levels { bands } => self.bands = bands,
             Packet::State(s) => {
                 *self = *s;
@@ -169,6 +214,60 @@ pub fn time(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn voice_status_is_separate_from_player_state() {
+        let raw = concat!(
+            r#"{"type":"state","title":"声场","sharedVoice":true}"#,
+            "\n",
+            r#"{"type":"voice","phase":"unknown"}"#,
+            "\n",
+            r#"{"type":"voice","phase":"listening","text":"窗外","voiceName":"普通话","level":0.7}"#,
+            "\n",
+            r#"{"type":"levels","bands":[0,0,0,0,0]}"#,
+            "\n",
+            r#"{"type":"voice","phase":"idle"}"#,
+            "\n"
+        );
+        let mut seen = Vec::new();
+        let mut state = State::default();
+        receive(raw.as_bytes(), |packet| {
+            if let Packet::Voice(ref v) = packet {
+                assert!(state.shared_voice);
+                if v.phase == VoicePhase::Listening {
+                    assert_eq!(v.voice_name.as_deref(), Some("普通话"));
+                    assert_eq!(v.level, 0.7);
+                    assert_eq!(v.text, "窗外");
+                    assert!(!format!("{packet:?}").contains("窗外"));
+                }
+                seen.push(v.phase);
+            }
+            state.update(packet)
+        })
+        .unwrap();
+        assert_eq!(state.title, "声场");
+        assert_eq!(seen, [VoicePhase::Listening, VoicePhase::Idle]);
+    }
+
+    #[test]
+    fn shared_voice_actions_never_echo_text() {
+        use Action::*;
+        for (action, expected) in [
+            (VoicePress, "voice-press"),
+            (VoiceRelease, "voice-release"),
+            (VoiceCancel, "voice-cancel"),
+            (VoiceSpeak, "voice-speak"),
+            (VoiceStop, "voice-stop"),
+            (VoiceConfirm, "voice-confirm"),
+        ] {
+            let mut data = Vec::new();
+            send(&mut data, action, Some("不应发送")).unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!(
+                value,
+                serde_json::json!({"type":"command", "action":expected})
+            );
+        }
+    }
     #[test]
     fn voice_never_guesses_or_composes_commands() {
         for (input, output) in [

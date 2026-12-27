@@ -30,7 +30,9 @@ try {
     & ./tools/licenses.ps1
     node player/tools/build-motion.cjs
     if ($LASTEXITCODE) {throw 'Runtime verification or packaging failed'}
-    $out=(Resolve-Path 'dist/Lumi Music 3.0').Path
+    node tools/pack-voice.cjs
+    if ($LASTEXITCODE) {throw 'Failed to stage voice package'}
+    $out=(Resolve-Path 'dist/Lumi Music 3.1').Path
     $version=(Get-Content player/package.json -Raw|ConvertFrom-Json).version
     $icon=Join-Path $out 'resources/app/assets/icon.ico'
     # Resource updates must start from the unsigned Lumi template. Only the
@@ -44,7 +46,7 @@ try {
     if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $template).Hash -ne '54E957FD6E590F1E86F3B9D5DCE55609A5755529686BE8070C1AE7011C9561E9') {throw 'Unexpected unsigned template'}
     foreach ($name in 'Lumi Music.exe','lumi-island.exe') {
         $exe=Join-Path $out $name
-        $title=if ($name -eq 'Lumi Music.exe') {'Lumi Music 3.0'} else {'Lumi Music 3.0 Island'}
+        $title=if ($name -eq 'Lumi Music.exe') {'Lumi Music 3.1'} else {'Lumi Music 3.1 Island'}
         & $RcEdit $exe --set-icon $icon --set-version-string ProductName 'Lumi Music' --set-version-string FileDescription $title --set-version-string OriginalFilename $name --set-file-version $version --set-product-version $version
         if ($LASTEXITCODE) {throw "Exe metadata update failed for $name"}
         if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $version) {throw "Wrong version on $name"}
@@ -57,6 +59,12 @@ try {
         }
     }
     Copy-Item -LiteralPath 'docs/使用说明.txt' -Destination $out -Force
+    $notes=Join-Path $out 'docs'
+    [void](New-Item -ItemType Directory -Force -Path $notes)
+    Copy-Item -LiteralPath 'docs/preview' -Destination $notes -Recurse -Force
+    foreach($doc in 'voice','island-voice','recognition','cosyvoice','development'){
+        Copy-Item -LiteralPath "docs/$doc.md" -Destination $notes -Force
+    }
     if ((Get-FileHash -LiteralPath (Join-Path $out 'resources/app/tools/voice-local.ps1')).Hash -ne (Get-FileHash -LiteralPath 'tools/voice-local.ps1').Hash) {throw 'Changed voice helper'}
     Write-Output "Built $out"
 } finally { Pop-Location }

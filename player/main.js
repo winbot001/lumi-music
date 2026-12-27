@@ -1219,6 +1219,8 @@ function islandStatus() {
 }
 
 function publishIslandStatus() {
+  if(island?.state==='active' && studio) island.voice(studio.mode==='island'?studio.snapshot():{phase:'idle',text:'',error:'',level:0,voiceName:studio.io.name()||'自动中文'});
+  else if(studio?.mode==='island'&&!quiting)studio.cancel();
   sendToMain('island:changed', islandStatus());
   refreshTrayMenu();
 }
@@ -1253,6 +1255,7 @@ function setIslandVisible(visible) {
 
 function onIslandCommand({ action, text }) {
   if (quiting || islandBlocked()) return;
+  if(action.startsWith('voice-'))return studio?.action(action.slice(6),'island');
   switch (action) {
     case 'toggle': case 'prev': case 'next': case 'like':
       return runPlayerCommand(action);
@@ -1302,7 +1305,7 @@ function initializeIsland() {
   island = new NativeIsland({
     executable: islandExecutable,
     snapshot: () => ({
-      player: lastPlayerState, lyrics: lastLyrics,
+      player: lastPlayerState, lyrics: lastLyrics, sharedVoice: !!studio,
       focus: focusTimer?.getSnapshot(), profile: userDir(),
     }),
     onCommand: onIslandCommand,
@@ -1792,6 +1795,7 @@ function showPetForPresence(reason) {
 }
 
 function applyPresenceSuppression(reason) {
+  studio?.close();
   // 首帧尚未到达时桌宠也预定显示，锁屏先于加载完成仍应在解锁后唤醒。
   const result = presence.suppress(reason, { visible: petWindowAlive() && !IS_SNAPSHOT });
   updateIslandPresence();
@@ -2490,11 +2494,11 @@ function updateCompanionConfig(patch) {
 }
 
 /** 桌宠气泡 + 灯光口型：语音门控在主进程算好，渲染层只负责真正朗读。 */
-function petSay(text, mood, quietBubble = false) {
+function petSay(text, mood, quietBubble = false,alreadyReading=false) {
   const clean = companion.sanitizeSpeakText(text, 90);
   if (!clean) return false;
   const plan = companion.resolveVoicePlan({
-    enabled: !!settings.voiceEnabled&&!voicePhaseId,
+    enabled: !!settings.voiceEnabled&&!voicePhaseId&&!alreadyReading,
     text: clean,
     hour: new Date().getHours(),
     dnd: !!settings.dnd,
@@ -2634,7 +2638,8 @@ function loadVoiceProviderConfig(){
       settings=nextSettings;return true;
     },
   });
-  if(settings.voiceInputEnabled&&!voiceProviderConfig.publicConfig().configured){
+  if(settings.voiceInputEnabled&&!voiceProviderConfig.publicConfig().configured&&
+      !(store?.get('studioASR',true)&&require('./lib/voice-worker').installed(voiceRoot(),'asr'))){
     settings=systemShell.mergeSettings(settings,{voiceInputEnabled:false});
     store?.set('settings',settings);
   }
@@ -2656,6 +2661,7 @@ function publishVoicePhase(id, phase) {
 }
 
 function invalidateVoiceCapture() {
+  studio?.cancel();
   voiceSession.invalidate();
   if (voicePhaseId) publishVoicePhase(voicePhaseId, 'cancelled');
 }
@@ -2667,12 +2673,12 @@ function installVoicePermissionHandlers(contents) {
   // window in response to an explicit voice-input gesture. Other renderers
   // and camera/display capture cannot reuse it.
   session.setPermissionCheckHandler?.((owner, permission, _origin, details) => {
-    if (permission === 'media') return !!voiceSession.allowMedia(owner, [details?.mediaType]);
+    if (permission === 'media') return !!(voiceSession.allowMedia(owner, [details?.mediaType])||studio?.allow(owner,[details?.mediaType]));
     if (permission === 'display-capture') return eyeGate.allowDisplay(owner);
     return permission === 'clipboard-sanitized-write';
   });
   session.setPermissionRequestHandler?.((owner, permission, callback, details) => {
-    if (permission === 'media') callback(!!voiceSession.allowMedia(owner, details?.mediaTypes));
+    if (permission === 'media') callback(!!(voiceSession.allowMedia(owner, details?.mediaTypes)||studio?.allow(owner,details?.mediaTypes)));
     else if (permission === 'display-capture') callback(eyeGate.allowDisplay(owner));
     else callback(permission === 'clipboard-sanitized-write');
   });
@@ -3324,6 +3330,13 @@ async function askCompanion(text) {
   if (!input) return { ok: false, error: 'empty', reply: '' };
   const context = companionContext();
   const requestId = ++companionRequestSeq;
+  const reading=new Sentences((id,sentence)=>{
+    if (controller.signal.aborted||!store?.get('streamSpeech',true)||IS_SNAPSHOT||!petWindowAlive()||
+        !petWindow.isVisible()||voicePhaseId||(studio?.busy&&studio.mode!=='wake')||studio?.phase==='speaking'||presence.isSuppressed())return false;
+    const plan=companion.resolveVoicePlan({enabled:!!settings.voiceEnabled,text:sentence,maxChars:72,
+      hour:new Date().getHours(),dnd:!!settings.dnd,focusing:!!focusTimer?.isEngaged()});
+    return !!plan.speak&&sendToPet('studio:sentence',{id,text:plan.text});
+  });
   companionBusyRequest?.controller.abort();
   sendToPet('pet:voice-stop',{});
   const controller = new AbortController();
@@ -3414,6 +3427,7 @@ async function askCompanion(text) {
         onDelta: (delta) => {
           if (controller.signal.aborted) return;
           const data = delta && typeof delta === 'object' ? delta : {};
+          if(typeof data.content==='string'&&data.content)reading.push(requestId,data.content);
           sendToMain('companion:delta', {
             requestId,
             content: typeof data.content === 'string' ? data.content : '',
@@ -3509,7 +3523,8 @@ async function askCompanion(text) {
     const sources = Array.isArray(result.sources) ? result.sources.slice(0, 5) : [];
     // done 阶段恢复桌宠默认态；气泡只说说一句摘要，完整答案留在播放器问答卡。
     sendCompanionPhase('done', { requestId, summary, sources: sources.length });
-    petSay(summary || reply, result.mood, true);
+    const spoke=reading.push(requestId,'',true);
+    petSay(summary || reply, result.mood, true,spoke);
     return {
       ok: true,
       requestId,
@@ -3541,6 +3556,7 @@ async function askCompanion(text) {
 
 /** 随时取消正在生成的回答（IPC companion:abort）。 */
 function abortCompanion() {
+  sendToPet('pet:voice-stop',{});
   if (!companionBusyRequest) return { ok: false, reason: 'idle' };
   const { controller, requestId } = companionBusyRequest;
   controller.abort();
@@ -4305,7 +4321,7 @@ function buildTray() {
       img = nativeImage.createFromPath(path.join(ROOT, 'assets', 'icon.png')).resize({ width: 16, height: 16 });
     }
     tray = new Tray(img);
-    tray.setToolTip('Lumi Music 3.0');
+    tray.setToolTip('Lumi Music 3.1');
     refreshTrayMenu();
     tray.on('click', () => {
       toggleMainWindow();
@@ -4448,7 +4464,7 @@ function refreshTrayMenu() {
         ? ` · 专注剩余 ${formatFocusRemaining(focusTimer.getSnapshot().remainingMs)}`
         : '';
     tray.setToolTip(
-      (lastPlayerState && lastPlayerState.hasTrack ? `Lumi Music 3.0 · ${summary}` : 'Lumi Music 3.0') + focusTip
+      (lastPlayerState && lastPlayerState.hasTrack ? `Lumi Music 3.1 · ${summary}` : 'Lumi Music 3.1') + focusTip
     );
     lastTraySignature = signature;
   } catch (err) {
@@ -4509,7 +4525,50 @@ function uniqueAudioFiles(files) {
   });
 }
 
+const {Studio,Sentences,timbres}=require('./lib/voice-studio');
+let studio=null;
+function voiceRoot(){return app.isPackaged?path.join(ROOT,'../voice'):path.join(ROOT,'..')}
 function setupIpc() {
+  const isMain=sender=>!!mainWindow&&!mainWindow.isDestroyed()&&sender===mainWindow.webContents;
+  const isPet=sender=>petWindowAlive()&&sender===petWindow.webContents;
+  const studioRoot=voiceRoot();
+  studio=new Studio({
+    root:studioRoot,owner:()=>mainWindow&&!mainWindow.isDestroyed()&&mainWindow.webContents,
+    allowed:()=>!IS_SNAPSHOT&&!IS_PET_PREVIEW&&!quiting&&!islandBlocked(),
+    blocked:()=>!!voicePhaseId,inputEnabled:()=>!!settings.voiceInputEnabled,
+    name:()=>normalizeVoiceName(store?.get('voiceOutputName',''))||'',
+    record:(id,start)=>{
+      if(start){voicePhaseId=id;publishVoicePhase(id,'listening')}
+      else publishVoicePhase(id,'done');
+    },
+    main:sendToMain,pet:sendToPet,island:s=>island?.voice(s),
+    islandActive:()=>island?.state==='active',confirm:onIslandCommand
+  });
+  ipcMain.handle('studio:control',(event,op)=>{
+    if(!isMain(event.sender))return {ok:false};
+    const status=()=>({...studio.snapshot(),stream:store.get('streamSpeech',true),
+      enhanced:store.get('studioASR',true)});
+    if(op==='status')return {ok:true,...status()};
+    if(['stream-on','stream-off','asr-on','asr-off'].includes(op)){
+      const key=op.startsWith('stream')?'streamSpeech':'studioASR';
+      const ok=store.set(key,op.endsWith('-on'));
+      if(op==='asr-off')studio.cancel();
+      if(op==='stream-off')sendToPet('pet:voice-stop',{});
+      return {ok:!!ok,...status()};
+    }
+    if(!['wake','press','release','cancel','confirm','speak','stop'].includes(op))return {ok:false};
+    return {ok:!!studio.action(op),...status()};
+  });
+  ipcMain.on('studio:input',(e,m)=>{if(isMain(e.sender))studio.input(e.sender,m)});
+  ipcMain.on('studio:spoken',(e,reason)=>{if(isPet(e.sender))studio.spoken(reason)});
+  ipcMain.handle('studio:synth',(e,m)=>{
+    if(!isPet(e.sender)||!m||!Number.isSafeInteger(m.token)||IS_SNAPSHOT||quiting)return false;
+    if(m.cancel){studio.tts.cancel(m.token);return true}
+    const name=store.get('voiceOutputName','');
+    if(!studio.cosy||!timbres.includes(name)||islandBlocked()||voicePhaseId||settings.dnd)return false;
+    return studio.tts.begin(m.token,m.text,name);
+  });
+
   doubleClickDelay = readWindowsDoubleClickDelay();
   ipcMain.handle('island:status', () => islandStatus());
   ipcMain.handle('island:set', (event, visible) =>
@@ -5058,6 +5117,7 @@ function setupIpc() {
     return r;
   });
   ipcMain.handle('voice:begin', (event) => {
+    if(studio?.busy)return {ok:false,reason:'busy'};
     const result = voiceSession.begin(event.sender);
     if (result.ok) voicePhaseId = result.id;
     return result;
@@ -5129,6 +5189,7 @@ function setupIpc() {
       return {ok:false,reason:'save-failed'};
     }
     broadcastPetSettings();
+    studio?.emit();
     return {ok:true,name:clean};
   });
   let auditionRequest=0;
@@ -6806,6 +6867,7 @@ if (IS_ISLAND_PROBE) {
   });
 
   app.on('before-quit', event => {
+    studio?.close();
     if (island?.child) {
       quiting = true;
       event.preventDefault();

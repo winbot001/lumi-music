@@ -11,6 +11,7 @@ const { cleanText, LYRIC_LIMITS } = require('./overlay');
 const ACTIONS = new Set([
   'ready', 'toggle', 'prev', 'next', 'like', 'open', 'lyrics', 'focus', 'hide', 'draft',
   'pause', 'resume', 'focus-start', 'focus-pause', 'focus-resume',
+  'voice-press','voice-release','voice-cancel','voice-speak','voice-stop','voice-confirm',
 ]);
 const PHASES = new Set(['idle', 'focusing', 'paused', 'breaking', 'completed']);
 const MAX_LINE = 8192;
@@ -128,6 +129,7 @@ class NativeIsland {
     this.bands = sanitizeBands(null);
     this.backedUp = false;
     this.pending = false;
+    this.pendingVoice = null;
     const fail = () => {
       if (child === this.child) this.stop('failed');
     };
@@ -139,6 +141,7 @@ class NativeIsland {
       if (this.child !== child) return;
       this.backedUp = false;
       if (this.pending) this.sync();
+      if (this.pendingVoice) this.voice(this.pendingVoice);
     });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', commandReader(cmd => {
@@ -167,9 +170,18 @@ class NativeIsland {
     if (!this.child) return;
     this.pending = this.backedUp;
     if (this.pending) return;
-    const frame = stateFrame({ ...this.snapshot(), bands: this.bands });
+    const snap=this.snapshot();
+    const frame = stateFrame({ ...snap, bands: this.bands });
+    if(snap.sharedVoice)frame.sharedVoice=true;
     if (!frame.playing) this.bands = frame.bands;
     this.write(frame);
+  }
+
+  voice(s) {
+    if (this.state!=='active') return;
+    if (this.backedUp) {this.pendingVoice=s;return;}
+    this.pendingVoice=null;
+    this.write({type:'voice',phase:s.phase,level:s.level,text:s.text,error:s.error,voiceName:s.voiceName});
   }
 
   levels(bands) {

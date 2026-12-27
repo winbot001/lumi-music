@@ -7,13 +7,14 @@
       content="default-src 'self'; img-src 'self' data: https: file:; media-src 'self' file: https: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Lumi Music 3.0</title>
+    <title>Lumi Music 3.1</title>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="pet-chat.css" />
     <link rel="stylesheet" href="material-theme.css" />
     <link rel="stylesheet" href="motion-agent.css" />
     <link rel="stylesheet" href="motion-player.css" />
     <link rel="stylesheet" href="motion-focus-lyrics.css" />
+    <link rel="stylesheet" href="voice-studio.css" />
   </head>
   <body>
     <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -75,7 +76,7 @@
             </div>
             <div class="brand">
               <span class="brand-dot" id="lumiMark" aria-hidden="true"></span>
-              <span class="brand-name">Lumi Music 3.0</span>
+              <span class="brand-name">Lumi Music 3.1</span>
             </div>
             <button class="icon-btn drawer-close-btn" data-close-menu aria-label="关闭导航" type="button">
               <svg><use href="#i-close" /></svg>
@@ -660,12 +661,12 @@
                     </button>
                     <button class="setting-row" data-system-toggle="voiceEnabled" type="button" aria-pressed="false">
                       <span class="setting-icon"><svg><use href="#i-volume" /></svg></span>
-                      <span><b>语音朗读桌宠台词</b><small>用系统自带语音念短句（优先中文、语速柔和）；免打扰 / 专注 / 深夜自动静默</small></span>
+                      <span><b>语音朗读桌宠台词</b><small>使用共享音色朗读回复。免打扰、专注或深夜时保持静默</small></span>
                       <span class="switch" aria-hidden="true"></span>
                     </button>
                     <div class="settings-inline-row voice-output-panel" aria-label="本机中文朗读音色">
                       <div class="settings-inline-meta">
-                        <b>朗读音色 · 本机输出</b>
+                        <b>共享音色 · 灵动岛与桌宠</b>
                         <small>独立于文字模型及语音转写。试听为手动单次，不开启自动朗读。</small>
                         <label class="voice-output-field"><span>中文声音</span><select id="voiceOutputName" aria-label="中文朗读音色"><option value="">自动推荐</option></select></label>
                         <small id="voiceOutputStatus" aria-live="polite">正在检测本地中文音色…</small>
@@ -954,7 +955,14 @@
                     </label>
                   </div>
 
-                  <p id="companionVoiceHint" class="settings-note">语音朗读使用本机系统语音，可在桌宠设置中开启；下方转写服务独立于文字模型。</p>
+                  <section class="studio-card" aria-label="本地语音">
+                    <div class="studio-heading"><span class="studio-glyph"><svg><use href="#i-volume"/></svg></span><div><b>本地语音</b><small id="studioTone">正在检查本地音色…</small></div></div>
+                    <button class="setting-row" data-system-toggle="voiceInputEnabled" type="button" aria-pressed="false"><span><b>语音输入（默认关闭）</b><small>开启后可手动录音，唤醒词需单独开启。</small></span><span class="switch" aria-hidden="true"></span></button>
+                    <button class="setting-row" id="studioASR" type="button" aria-pressed="false" disabled><span><b>主窗口使用离线识别</b><small id="studioAsrStatus">检测本地引擎…</small><small>开启后优先于下方服务。关闭后使用原转写设置，云端服务可能收费。</small></span><span class="switch" aria-hidden="true"></span></button>
+                    <button class="setting-row" id="studioWake" type="button" aria-pressed="false" disabled><span><b>唤醒词 · 你好露米</b><small id="studioWakeStatus">仅本次开启，锁屏即停</small></span><span class="switch" aria-hidden="true"></span></button>
+                    <button class="setting-row" id="studioStream" type="button" aria-pressed="false"><span><b>逐句朗读回答</b><small>需先开启桌宠朗读。只读回答正文，录音时暂停。</small></span><span class="switch" aria-hidden="true"></span></button>
+                  </section>
+                  <p id="companionVoiceHint" class="settings-note">在桌宠设置中选择共享音色。下方转写服务独立于文字模型。</p>
                   <div class="settings-inline-row">
                     <div class="settings-inline-meta">
                       <b>独立语音转写服务</b>
@@ -989,11 +997,7 @@
                       <button id="btnVoiceServiceClear" class="skin-auto-btn memory-danger-btn" type="button">清空语音密钥</button>
                     </div>
                   </div>
-                  <button class="setting-row" data-system-toggle="voiceInputEnabled" type="button" aria-pressed="false">
-                    <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
-                    <span><b>按键语音输入（默认关闭）</b><small>每次手动录音并确认转写才处理音频。本机 Windows 中文识别离线运行；选用云服务可能产生 API 费用。不自动发送文字指令、不持续监听。</small></span>
-                    <span class="switch" aria-hidden="true"></span>
-                  </button>
+
                   <p id="voiceProviderStatus" class="settings-note">语音输入需要支持转写的服务；未配置时保持文字输入。</p>
                 </div>
               </div>
@@ -1252,7 +1256,14 @@
     <script src="voice-output.js"></script>
     <script src="agent-eyes-ui.js"></script>
     <script src="motion-agent.js"></script>
+    <aside id="voiceDeck" hidden aria-label="本地语音会话">
+      <header><b id="deckLabel"></b><progress id="deckLevel" max="1" value="0"></progress></header>
+      <div id="deckText" role="status" aria-live="polite"></div>
+      <footer><button type="button" id="deckCancel">取消</button><button type="button" id="deckStop">完成</button><button type="button" id="deckPlay">试听</button><button type="button" id="deckOk">填入草稿</button></footer>
+    </aside>
+    <script src="voice-aec.js"></script>
     <script src="app.js"></script>
+    <script src="voice-studio.js"></script>
     <script src="motion-player.js"></script>
     <script src="motion-focus-lyrics.js"></script>
   </body>

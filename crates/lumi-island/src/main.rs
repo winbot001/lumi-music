@@ -1,10 +1,13 @@
+// SPDX-License-Identifier: MIT
 #![windows_subsystem = "windows"]
+mod speech;
 mod ui;
 use lumi_compose::Renderer;
 use lumi_core::{receive, send, Action, Packet, State};
 use lumi_motion::Spring;
 use lumi_platform::{animations, Event, Window};
-use lumi_voice::{Phase, Voice};
+use lumi_voice::Phase;
+use speech::{Gesture, Speech};
 use std::{env, io, path::Path, sync::mpsc, thread, time::Instant};
 use ui::{Key, View, H, W};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -42,18 +45,33 @@ fn export(folder: &Path) -> Result<()> {
     for (name, t, phase) in [
         ("mini", 0., Phase::Idle),
         ("player", 1., Phase::Idle),
+        ("listening", 1., Phase::Listening),
         ("voice", 1., Phase::Preview),
+        ("audition", 1., Phase::Speaking),
     ] {
         let mut r = Renderer::headless(1024, if t == 0. { 132 } else { 600 }, 2.)?;
         let v = View {
             state: &state,
             t,
             phase,
-            over: Key::None,
-            down: Key::None,
+            over: if phase == Phase::Listening {
+                Key::Talk
+            } else {
+                Key::None
+            },
+            down: if phase == Phase::Listening {
+                Key::Talk
+            } else {
+                Key::None
+            },
             error: None,
-            level: 0.,
-            transcript: Some("帮我挑几首适合晚上专注的音乐"),
+            level: 0.62,
+            transcript: Some(if phase == Phase::Listening {
+                "帮我挑几首适合晚上"
+            } else {
+                "帮我挑几首适合晚上专注的音乐"
+            }),
+            voice_name: Some("系统中文"),
         };
         r.draw(|c| ui::paint(c, v))?;
         r.save_png(folder.join(format!("{name}.png")))?;
@@ -70,7 +88,7 @@ fn run(probe: bool) -> Result<()> {
         .parent()
         .ok_or("missing executable path")?
         .join("resources/app/tools/voice-local.ps1");
-    let mut voice = Voice::new(helper);
+    let mut voice = Speech::new(helper);
     let (tx, rx) = mpsc::sync_channel(32);
     let wake = window.waker();
     thread::spawn(move || {
@@ -93,6 +111,7 @@ fn run(probe: bool) -> Result<()> {
         spring.step(now.duration_since(last).as_secs_f32());
         last = now;
         let changed = voice.poll();
+        let display = voice.display();
         let hit = |x, y| {
             if spring.active() {
                 if y < 60. && (110.0..302.).contains(&x) {
@@ -101,12 +120,17 @@ fn run(probe: bool) -> Result<()> {
                     Key::None
                 }
             } else {
-                ui::hit(x, y, expanded, voice.phase(), voice.error().is_some())
+                ui::hit(x, y, expanded, display.phase, display.error.is_some())
             }
         };
         let mut first = false;
         match e {
-            Event::Close => break,
+            Event::Close => {
+                if !probe {
+                    let _ = voice.gesture(Gesture::Cancel, cmd);
+                }
+                break;
+            }
             Event::Mail => {
                 let mut got = false;
                 loop {
@@ -116,9 +140,39 @@ fn run(probe: bool) -> Result<()> {
                         Ok(p) => p,
                     };
                     got = true;
-                    first |= !shown && matches!(p, Packet::State(_));
-                    if !state.update(p) {
-                        break 'events;
+                    match p {
+                        Packet::Voice(frame) => {
+                            // Reject a confirm/preview click started on different text.
+                            if matches!(down, Key::Confirm | Key::Speak)
+                                && voice.display().text != Some(frame.text.as_str())
+                            {
+                                down = Key::None;
+                            }
+                            voice.accept(frame);
+                            // A user-enabled wake word can start dictation without
+                            // a pointer gesture. Reveal the existing non-activating
+                            // window so the transcript and Cancel are reachable.
+                            if !expanded
+                                && !probe
+                                && down == Key::None
+                                && voice.display().phase != Phase::Idle
+                            {
+                                expanded = true;
+                                over = Key::None;
+                                spring.aim(1., motion);
+                            }
+                        }
+                        packet => {
+                            if let Packet::State(s) = &packet {
+                                if s.shared_voice {
+                                    voice.use_shared();
+                                }
+                                first |= !shown;
+                            }
+                            if !state.update(packet) {
+                                break 'events;
+                            }
+                        }
                     }
                 }
                 if !got && !changed && !spring.active() {
@@ -139,44 +193,42 @@ fn run(probe: bool) -> Result<()> {
                 if down == Key::Fold {
                     window.start_drag()?
                 }
-                if down == Key::Talk && !probe {
-                    voice.press()
+                if down == Key::Talk {
+                    if probe || display.phase != Phase::Idle {
+                        down = Key::None;
+                    } else {
+                        voice.gesture(Gesture::Press, cmd)?;
+                    }
                 }
             }
             Event::Up(x, y) => {
                 let key = std::mem::take(&mut down);
                 over = hit(x, y);
-                if key == Key::Talk {
+                if key == Key::Talk && !probe {
                     if ui::mic_hit(x, y) {
-                        voice.release()
+                        voice.gesture(Gesture::Release, cmd)?;
                     } else {
-                        voice.cancel()
+                        voice.gesture(Gesture::Cancel, cmd)?;
                     }
                 } else if !dragged && key == over && !probe {
                     match key {
                         Key::Fold => {
                             if expanded {
-                                voice.cancel()
+                                voice.gesture(Gesture::Cancel, cmd)?;
                             }
                             expanded = !expanded;
                             over = Key::None;
                             spring.aim(if expanded { 1. } else { 0. }, motion);
                         }
-                        Key::Do(a) => cmd(a, None)?,
-                        Key::Dismiss => voice.cancel(),
-                        Key::Confirm => {
-                            if let Some(s) = voice.confirm() {
-                                let (action, _) = lumi_core::suggestion(&s);
-                                cmd(action, (action == Action::Draft).then_some(s.as_str()))?
+                        Key::Do(a) => {
+                            if a == Action::Hide {
+                                voice.gesture(Gesture::Cancel, cmd)?;
                             }
+                            cmd(a, None)?;
                         }
-                        Key::Speak => {
-                            if voice.phase() == Phase::Speaking {
-                                voice.stop()
-                            } else if let Some(s) = voice.preview().map(str::to_owned) {
-                                voice.speak(&s)
-                            }
-                        }
+                        Key::Dismiss => voice.gesture(Gesture::Cancel, cmd)?,
+                        Key::Confirm => voice.gesture(Gesture::Confirm, cmd)?,
+                        Key::Speak => voice.gesture(Gesture::Audition, cmd)?,
                         _ => (),
                     }
                 }
@@ -186,7 +238,7 @@ fn run(probe: bool) -> Result<()> {
                     continue;
                 }
                 if down == Key::Talk {
-                    voice.cancel()
+                    voice.gesture(Gesture::Cancel, cmd)?;
                 }
                 down = Key::None;
                 over = Key::None;
@@ -204,7 +256,7 @@ fn run(probe: bool) -> Result<()> {
             Event::Leave => {
                 over = Key::None;
                 if down == Key::Talk {
-                    voice.cancel();
+                    voice.gesture(Gesture::Cancel, cmd)?;
                     down = Key::None;
                     window.end_capture();
                 }
@@ -217,15 +269,17 @@ fn run(probe: bool) -> Result<()> {
         let t = spring.value().clamp(0., 1.);
         let (x, w, h, r) = ui::bounds(t);
         window.clip(x, 0., w, h, r)?;
+        let display = voice.display();
         let v = View {
             state: &state,
             t,
             over,
             down,
-            phase: voice.phase(),
-            level: voice.level(),
-            transcript: voice.preview(),
-            error: voice.error(),
+            phase: display.phase,
+            level: display.level,
+            transcript: display.text,
+            error: display.error,
+            voice_name: display.voice_name,
         };
         renderer.draw(|c| ui::paint(c, v))?;
         if first {
@@ -246,15 +300,11 @@ fn run(probe: bool) -> Result<()> {
         }
         window.interval(if spring.active() {
             16
-        } else if matches!(
-            v.phase,
-            Phase::Listening | Phase::Speaking | Phase::Transcribing
-        ) {
+        } else if voice.needs_timer() {
             40
         } else {
             0
         });
     }
-    voice.cancel();
     Ok(())
 }

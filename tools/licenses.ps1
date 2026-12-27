@@ -5,7 +5,7 @@ try {
   $metadata = cargo metadata --offline --locked --format-version 1 | ConvertFrom-Json
   if ($LASTEXITCODE -ne 0) {throw 'Fetch locked dependencies first'}
   $text = [Text.StringBuilder]::new()
-  [void]$text.AppendLine('# Lumi Music 3.0 | Rust dependencies')
+  [void]$text.AppendLine('# Lumi Music 3.1 | Rust dependencies')
   foreach ($p in ($metadata.packages | Sort-Object name,version)) {
     if (!$p.source) {
       $dir = Split-Path -Parent $p.manifest_path

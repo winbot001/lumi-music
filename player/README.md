@@ -1,10 +1,10 @@
-# Lumi Music 3.0 播放器
+# Lumi Music 3.1 播放器
 
 Windows 音乐空间、曲库工作台与 AI 桌面伴侣。3.0 在原有播放器、桌宠和 Friction 动效上加入 Rust 原生灵动岛悬浮条，保留黑胶盘的 64 条环形频谱。
 
-[播放器开发日志与踩坑记录](docs/3.0-native-island.md) · [本地语音说明](../docs/voice.md) · [分模块许可](../LICENSES.md) · [Friction 工程说明](art/friction/README.md)
+[3.1 开发日志与踩坑记录](../docs/development.md) · [本地语音说明](../docs/voice.md) · [分模块许可](../LICENSES.md) · [Friction 工程说明](art/friction/README.md)
 
-完整解压后运行 `Lumi Music 3.0\Lumi Music.exe`。请将同目录的 `lumi-island.exe` 和资源文件一起保留。首次启动默认显示悬浮条，可在 **设置 → 播放器 → 灵动岛悬浮条** 或托盘菜单中切换。锁屏或开启全屏抑制后，悬浮条会在相应场景暂时隐藏。
+完整解压后运行 `Lumi Music 3.1\Lumi Music.exe`。请将同目录的 `lumi-island.exe` 和资源文件一起保留。首次启动默认显示悬浮条，可在 **设置 → 播放器 → 灵动岛悬浮条** 或托盘菜单中切换。锁屏或开启全屏抑制后，悬浮条会在相应场景暂时隐藏。
 
 ![动效预览](docs/motion-showcase.png)
 
@@ -22,10 +22,10 @@ npm test
 npm start
 ```
 
-3.0 在 Windows 默认使用 `%APPDATA%\Lumi Music 3.0`，与 2.1 隔离。首次启动不会自动复制旧配置、曲库、记忆或密钥。无模型配置也可使用本地能力。
+3.1 延续 3.0 的 Windows 配置目录 `%APPDATA%\Lumi Music 3.0`，与 2.1 隔离。首次启动不会自动复制旧配置、曲库、记忆或密钥。无模型配置也可使用本地能力。
 
 ## 打包
-完整构建需 Windows x64、PowerShell 7、Rust 工具链、已校验的 Electron 45.8.2 运行时和 winCodeSign 2.6.0 的 rcedit。开发环境直接运行 npm start 时，若 Electron 可执行文件旁没有原生程序，播放器会禁用悬浮条开关。
+请先按照 [项目构建步骤](../README.md) 准备语音模型和运行库。完整构建需 Windows x64、PowerShell 7、Rust 工具链、已校验的 Electron 45.8.2 运行时和 winCodeSign 2.6.0 的 rcedit。开发环境直接运行 npm start 时，若 Electron 可执行文件旁没有原生程序，播放器会禁用悬浮条开关。
 ```powershell
 $env:LUMI_MOTION_RUNTIME = '完整解压的 2.1 Motion 程序目录'
 npm run build

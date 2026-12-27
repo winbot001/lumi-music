@@ -6,7 +6,7 @@ const source = process.env.LUMI_MOTION_RUNTIME;
 if (!source) throw Error('Set LUMI_MOTION_RUNTIME to an extracted, verified Lumi Music 2.1 Motion x64 runtime');
 const probe = process.argv.includes('--probe');
 const project=path.dirname(root);
-const out = probe ? path.resolve(project,'../.agent-progress/lumi30-motion-check') : path.join(project,'dist/Lumi Music 3.0');
+const out = probe ? path.resolve(project,'../.agent-progress/lumi31-motion-check') : path.join(project,'dist/Lumi Music 3.1');
 const app = path.join(out,'resources/app');
 const digest = b => crypto.createHash('sha256').update(b).digest('hex').toUpperCase();
 const hash = f => digest(fs.readFileSync(f));
@@ -57,9 +57,15 @@ if (probe) {
   if (!src.includes(hook)) throw Error('snapshot entry missing');
   const harness = `
     const qa = { samples:0, action:onIslandCommand, status:islandStatus,
+      fakeCapture(){
+        const original=studio.io;
+        studio.allow=()=>false; // never grant device permission in the QA app
+        studio.io={...original,allowed:()=>true,inputEnabled:()=>true,islandActive:()=>false,confirm:()=>{}};
+        return studio;
+      },
       start(){
         island = new NativeIsland({executable:islandExecutable,probe:true,
-          snapshot:()=>({player:lastPlayerState,lyrics:lastLyrics,focus:focusTimer?.getSnapshot(),profile:userDir()}),
+          snapshot:()=>({player:lastPlayerState,lyrics:lastLyrics,sharedVoice:true,focus:focusTimer?.getSnapshot(),profile:userDir()}),
           onCommand:()=>{},onStatus:publishIslandStatus});
         const publish=island.levels.bind(island);
         island.levels=bands=>{ if (bands.length===5 && bands.every(Number.isFinite)) qa.samples++;publish(bands) };
@@ -69,6 +75,6 @@ if (probe) {
     };
     return require("./motion-probe.cjs")({app,mainWindow,petWindow,createLyricsWindow,getLyrics:()=>lyricsWindow,userDir,BrowserWindow,qa});
   `;
-  fs.writeFileSync(path.join(app,'main.js'),src.replace(hook,hook+harness));
+  fs.writeFileSync(path.join(app,'main.js'),src.replace(hook,hook+harness).replace('const studioRoot=voiceRoot();','const studioRoot='+JSON.stringify(project)+';'));
 }
 console.log(JSON.stringify({out,files:files.length,probe,runtime:'45.8.2'}));

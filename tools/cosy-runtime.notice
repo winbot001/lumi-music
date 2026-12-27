@@ -1,0 +1,7 @@
+Lumi Music offline Mandarin speech runtime for Windows x64
+Embedded CPython 3.12.10 is distributed with LICENSE.txt.
+The configuration adds ../engine and Lib/site-packages to python312._pth.
+Third-party CPU libraries in Lib/site-packages retain their individual
+licences and notices under <name>-<version>.dist-info. Static development
+libraries, generated entry points and caches are omitted. This package is
+for inference only. See THIRD-PARTY.txt and the original licences.

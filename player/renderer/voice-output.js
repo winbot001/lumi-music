@@ -37,18 +37,18 @@
    return active;
   }
   function start(text,voice,options={}){
-   const request={mode:options?.mode==='audition'?'audition':'normal',mood:options?.mood};
+   const request={mode:['audition','island'].includes(options?.mode)?options.mode:'normal',mood:options?.mood};
    if(typeof text!=='string'||!text.trim()||!voice||!canSpeak(request)||!adapter)return false;
    stop('replaced');
    const id=++serial;
-   const sentence=text.trim().slice(0,90);
+   const sentence=text.trim().slice(0,request.mode==='island'?220:90);
    current={id,lastBoundary:-1};publish('queued','');
    const valid=()=>current?.id===id;
    const end=(reason)=>{if(!valid())return;current=null;clear();publish('idle',reason);};
-   timer=setTimer(()=>{if(valid())stop('start-timeout');},startTimeout);
+   timer=setTimer(()=>{if(valid())stop('start-timeout');},voice.cosy?150000:startTimeout);
    try{
     adapter.speak(sentence,voice,{
-     start:()=>{if(!valid()||state!=='queued')return;if(!canSpeak(request)){stop('suppressed');return;}clear();publish('speaking','');timer=setTimer(()=>{if(valid())stop('speech-timeout');},speechTimeout);},
+     start:()=>{if(!valid()||state!=='queued')return;if(!canSpeak(request)){stop('suppressed');return;}clear();publish('speaking','');timer=setTimer(()=>{if(valid())stop('speech-timeout');},voice.cosy?150000:speechTimeout);},
      boundary:event=>{
       if(!valid()||state!=='speaking')return;
       if(!canSpeak(request)){stop('suppressed');return;}

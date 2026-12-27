@@ -109,7 +109,7 @@ impl Window {
             let hwnd = CreateWindowExW(
                 WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 class,
-                w!("Lumi Music 3.0"),
+                w!("Lumi Music 3.1"),
                 WS_POPUP,
                 (work.left + work.right - size.0) / 2,
                 work.top + (14. * scale) as i32,

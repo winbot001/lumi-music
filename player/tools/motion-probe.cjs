@@ -180,6 +180,38 @@ module.exports = async ({app,mainWindow:win,petWindow:pet,createLyricsWindow,get
       check('gallery narrow',await run(gallery,'document.documentElement.scrollWidth<=innerWidth'));
       gallery.destroy();
     }
+    check('offline speech idle, no wake by default',await main('LumiStudio.asr && LumiStudio.cosy && !LumiStudio.wake && LumiStudio.phase==="idle" && document.querySelector("#voiceDeck").hidden'));
+    check('shared voices',await main('Array.from(document.querySelector("#voiceOutputName").options).filter(o=>o.value.startsWith("CosyVoice")).length===2') &&
+      await pup('LumiSynthesis.resolve("CosyVoice · 中文女",()=>null,true).cosy===true'));
+    const work=await main('(async()=>{const ctx=new OfflineAudioContext(1,48000,48000);await ctx.audioWorklet.addModule("voice-worklet.js");const w=new AudioWorkletNode(ctx,"lumi-capture",{numberOfInputs:2});let n=0;w.port.onmessage=e=>n+=e.data.mic?.length||0;const s=ctx.createBufferSource();s.buffer=ctx.createBuffer(1,48000,48000);s.connect(w);w.connect(ctx.destination);s.start();const result=await ctx.startRendering();await new Promise(r=>setTimeout(r,160));return [n,result.getChannelData(0).every(v=>v===0)]})()');
+    console.log('worklet samples and silence',work);
+    check('worklet downsamples without monitor',work[0]===15360&&work[1]);
+    await pup('window.lumi.onPetSettings(s=>window.__voiceInPet=s.voiceOutputName);true');
+    await main('window.lumi.voiceOutputSetPreference("CosyVoice · 中文女")');
+    await wait(150);
+    check('preference reaches pet and island status',await pup('window.__voiceInPet==="CosyVoice · 中文女"') &&
+      await main('window.lumi.voiceStudio("status").then(s=>s.voiceName==="CosyVoice · 中文女")'));
+    await main('window.__snapshot("settings")');
+    await main('document.querySelector("[data-category=ai]").click();document.querySelector(".studio-card").scrollIntoView({block:"center"})');
+    await wait(450);
+    check('voice card layout',await main('(()=>{const s=document.querySelector(".studio-card");return s.offsetWidth>230&&s.scrollWidth<=s.offsetWidth+2})()'));
+    await shot(win,'voice-settings');
+    if(process.env.LUMI_QA_SPEECH){
+      const fixture=fs.readFileSync(process.env.LUMI_QA_SPEECH);
+      if(fixture.length>500000||fixture.toString('ascii',0,4)!=='RIFF')throw Error('Invalid speech fixture');
+      // A synthetic MediaStream. No device access or speaker connection.
+      await main('(async()=>{audio.pause();audio.muted=true;ensureGraph();await ctx.resume();const src=ctx.createBufferSource();src.buffer=await ctx.decodeAudioData(Uint8Array.from(atob("'+fixture.toString('base64')+'"),c=>c.charCodeAt(0)).buffer);const out=ctx.createMediaStreamDestination();src.connect(out);window.__fakeTrack=out.stream.getAudioTracks()[0];Object.defineProperty(navigator.mediaDevices,"getUserMedia",{value:async opts=>{if(opts.video||!opts.audio.echoCancellation)throw Error("constraints");src.start(ctx.currentTime+.4);return out.stream}});return true})()');
+      const capture=qa.fakeCapture();
+      await main('window.lumi.voiceStudio("wake")');
+      for(let n=0;n<130&&!['idle','preview'].includes(capture.phase);n++)await wait(100);
+      const end=capture.snapshot();
+      console.log('synthetic capture',end.phase,end.action,end.error,await main('window.__fakeTrack.readyState'));
+      if(end.phase!=='preview'||end.mode!=='main'||end.action!=='pause'||await main('window.__fakeTrack.readyState')!=='ended')throw Error('Speech capture failed');
+      await main('window.lumi.voiceStudio("wake")');
+    }else win.webContents.send('studio:state',{type:'voice',phase:'preview',asr:true,cosy:true,mode:'main',text:'暂停播放',voiceName:'CosyVoice · 中文女',action:'pause'});
+    await wait(100);
+    check('review before applying',await main('!document.querySelector("#voiceDeck").hidden&&document.querySelector("#deckOk").textContent==="确认 · 暂停播放"'));
+    await shot(win,'voice-review');
     check('no console errors',!errors.length);
     console.log('errors',errors,'total',Object.keys(checks).length);
     clearTimeout(guard);app.exit(Object.values(checks).every(Boolean)?0:1);

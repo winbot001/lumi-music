@@ -3141,7 +3141,7 @@ function renderCompanionStatus(config) {
   }
   if (voiceHint) {
     voiceHint.textContent = state.voiceEnabled
-      ? '语音已开启：仅在桌宠说话时朗读短句，免打扰 / 专注 / 深夜自动静默。'
+      ? '语音朗读已开启。免打扰、专注或深夜时保持静默。'
       : '语音朗读已关闭。可在桌宠设置中开启。';
   }
   const baseInput = $('#companionBaseUrl');
@@ -3980,6 +3980,12 @@ async function refreshVoiceProvider() {
   try {
     const result = await window.lumi.voiceStatus();
     const note = $('#voiceProviderStatus');
+    if(window.LumiStudio?.enhanced&&window.LumiStudio?.asr){
+      const active=!!state.systemSettings.voiceInputEnabled;
+      if(note)note.textContent=active?'主窗口与灵动岛使用 SenseVoice，本机处理。点击确认后才能执行口令或填入草稿。':'请开启语音输入，再用主窗口录音或启用唤醒词。灵动岛支持手动按住说话。';
+      const b=$('#companionVoice');if(b)b.title=active?'本地识别 · 说完自动断句':'请先开启语音输入';
+      return;
+    }
     if (note) note.textContent = !result.enabled ? '语音输入默认关闭。开启后还需手动录音及确认转写。'
       : result.available ? '转写目的地：' + result.origin + ' · 模型：' + result.model + '。录音不自动发送。'
       : '请先保存独立转写服务配置；文字模型仍可正常使用。';
@@ -4016,7 +4022,7 @@ function bindVoiceInput() {
       cancel: id => window.lumi.voiceCancel(id),
       transcribe: payload => window.lumi.voiceTranscribe(payload),
     },
-    getMedia: constraints => navigator.mediaDevices.getUserMedia(constraints),
+    getMedia: () => navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false}),
     makeRecorder: stream => {
       const mime = ['audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'].find(type => MediaRecorder.isTypeSupported(type));
       return new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
@@ -4041,6 +4047,13 @@ function bindVoiceInput() {
   });
   button?.addEventListener('click', async () => {
     if (phase7.sending || phase7.clearing) return;
+    if(window.LumiStudio?.asr&&window.LumiStudio.enhanced&&!voiceCapture.busy()){
+      const v=window.LumiStudio;
+      if(v.mode==='main'&&v.phase==='listening')await v.request('release');
+      else if(v.phase==='idle'||v.mode==='wake')await v.request('press');
+      else toast('请先完成本轮语音确认');
+      return;
+    }
     if (voiceCapture.phase() === 'recording') await voiceCapture.submit();
     else if (!voiceCapture.busy()) await voiceCapture.start();
     refreshVoiceProvider();
@@ -4054,6 +4067,7 @@ function bindVoiceInput() {
   refreshVoiceProvider();
 }
 bindVoiceInput();bindVoiceServiceConfig();
+window.lumiLegacyMicActive=()=>!!voiceCapture?.busy();
 
 function sendCompanionMessage() {
   const input = $('#companionInput');
@@ -4429,12 +4443,13 @@ function renderOutputVoiceChoices(){
   outputVoiceList=window.LumiVoiceOutput?.localChineseVoices(raw)||[];
   const unique=new Map(outputVoiceList.map(v=>[v.name,v]));
   const automatic=window.LumiVoiceOutput?.selectLocalChineseVoice(outputVoiceList)?.name;
+  if(window.LumiStudio?.cosy)for(const name of ['CosyVoice · 中文女','CosyVoice · 中文男'])unique.set(name,{name});
   select.replaceChildren(new Option(automatic?'自动推荐 · '+automatic.replace(/ - Chinese.*$/i,''):'自动推荐',''));
   for(const [name] of unique)select.append(new Option(name.replace(/ - Chinese.*$/i,''),name));
   if(outputVoicePreference&&!unique.has(outputVoicePreference))select.append(new Option('暂不可用 · '+outputVoicePreference,outputVoicePreference));
   select.value=outputVoicePreference;
-  preview.disabled=outputVoiceBusy||!outputVoiceList.length||(!!outputVoicePreference&&!unique.has(outputVoicePreference));
-  if(!outputVoiceBusy)outputVoiceStatus(outputVoiceList.length?'已识别 '+outputVoiceList.length+' 种本地中文声音；不联网。':'暂无可用本机中文声音。');
+  preview.disabled=outputVoiceBusy||!unique.size||(!!outputVoicePreference&&!unique.has(outputVoicePreference));
+  if(!outputVoiceBusy)outputVoiceStatus(unique.size?'可用 '+unique.size+' 种本地中文音色，灵动岛与桌宠共用。':'暂无可用本机中文声音。');
 }
 async function initOutputVoiceChoices(){
   try{const result=await window.lumi.voiceOutputGetPreference?.();if(result?.ok)outputVoicePreference=String(result.name||'');}catch{}
@@ -4443,7 +4458,7 @@ async function initOutputVoiceChoices(){
 window.speechSynthesis?.addEventListener?.('voiceschanged',renderOutputVoiceChoices);
 $('#voiceOutputName')?.addEventListener('change',async(event)=>{
   const value=event.target.value;event.target.disabled=true;
-  try{const result=await window.lumi.voiceOutputSetPreference?.(value);if(!result?.ok){outputVoiceStatus('没能保存音色选择。');return;}outputVoicePreference=result.name;renderOutputVoiceChoices();outputVoiceStatus('已保存；仅应用于本地朗读。');}
+  try{const result=await window.lumi.voiceOutputSetPreference?.(value);if(!result?.ok){outputVoiceStatus('没能保存音色选择。');return;}outputVoicePreference=result.name;renderOutputVoiceChoices();outputVoiceStatus('已同步灵动岛与桌宠的本地音色。');}
   catch{outputVoiceStatus('暂时无法保存。');}
   finally{event.target.disabled=false;event.target.value=outputVoicePreference;}
 });

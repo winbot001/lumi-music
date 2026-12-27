@@ -1166,7 +1166,7 @@
 
   function pickChineseVoice(name=voiceOutputName,strict=false) {
     if (!speechVoices.length) refreshVoices();
-    return window.LumiVoiceOutput.selectLocalChineseVoice(speechVoices,name,strict);
+    return window.LumiSynthesis.resolve(name,(n,s)=>window.LumiVoiceOutput.selectLocalChineseVoice(speechVoices,n,s),strict);
   }
 
   // 系统没有可用语音 / 免打扰 / 专注 / 深夜时一律静默：主进程已经把前三类算好，
@@ -1194,20 +1194,40 @@
       if(mouthOwner===event.id&&body.classList.contains('voice-mouth-active'))body.dataset.speechShape='small';
     },135);
   }
+  const synthesizer=window.LumiSynthesis.create(window.lumi);
+  let auditionFromStudio=false;
+  const sentences=window.LumiSynthesis.queue(text=>{
+    const voice=pickChineseVoice();
+    return voice&&!auditionFromStudio&&voiceOutput.start(text,voice,{mood:'idle'});
+  });
+  window.lumi.onStudioSentence?.(s=>sentences.push(s));
+  window.lumi.onStudioAudition?.(({name,text})=>{
+    sentences.stop();voiceOutput.stop('replaced');
+    const v=pickChineseVoice(name,true);
+    auditionFromStudio=true;
+    if(!v||!voiceOutput.start(text,v,{mode:'island',mood:'calm'})){
+      auditionFromStudio=false;window.lumi.studioSpoken('unavailable');
+    }
+  });
   const voiceOutput=window.LumiVoiceOutput.createVoiceOutput({
-    canSpeak:request=>!state.snapLock&&!document.hidden&&!body.classList.contains('presence-asleep')&&
-      (state.voiceEnabled||request?.mode==='audition')&&!p5.suppressDnd&&!p5.suppressFocus&&!voiceInputActive,
+    canSpeak:request=>!state.snapLock&&(!document.hidden||request.mode==='island')&&!body.classList.contains('presence-asleep')&&
+      (state.voiceEnabled||request?.mode==='audition'||request.mode==='island')&&!p5.suppressDnd&&!p5.suppressFocus&&!voiceInputActive,
     adapter:{
       speak:(sentence,voice,events,prosody)=>{
+        if(voice.cosy)return synthesizer.speak(sentence,events,prosody.volume);
         const utter=new SpeechSynthesisUtterance(sentence);utter.voice=voice;utter.lang='zh-CN';utter.rate=prosody.rate;utter.pitch=prosody.pitch;utter.volume=prosody.volume;
         utter.onstart=events.start;utter.onend=events.end;utter.onerror=events.error;
         utter.onboundary=event=>events.boundary({charIndex:event.charIndex,name:event.name});
         window.speechSynthesis.speak(utter);
       },
-      cancel:()=>window.speechSynthesis?.cancel()
+      cancel:()=>{synthesizer.cancel();window.speechSynthesis?.cancel()}
     },
     notifyBoundary:applyVoiceBoundary,
     notify:status=>{
+      if(status.state==='idle'){
+        sentences.ended(status.reason==='completed');
+        if(auditionFromStudio){auditionFromStudio=false;window.lumi.studioSpoken(status.reason)}
+      }
       applyVoiceMouth(status);
       const active=status.state==='queued'||status.state==='speaking';
       const stop=controls.querySelector('[data-cmd="voice-stop"]');if(stop)stop.hidden=!active;
@@ -1218,7 +1238,7 @@
   });
   function speakCompanionLine(text, plan, mood) {
     const voicePlan=plan&&typeof plan==='object'?plan:{};
-    if(!voicePlan.speak||typeof window.speechSynthesis==='undefined')return false;
+    if(!voicePlan.speak||auditionFromStudio)return false;
     const voice=pickChineseVoice();
     if(!voice)return false;
     return voiceOutput.start(String(voicePlan.text||text||''),voice,{mood});
@@ -1226,7 +1246,7 @@
   window.lumi.onPetVoicePreview?.((payload)=>{
     if(!Number.isSafeInteger(payload?.id))return;
     const localVoice=pickChineseVoice(typeof payload.name==='string'?payload.name:'',true);
-    if(!localVoice||typeof window.speechSynthesis==='undefined'){
+    if(!localVoice||(!localVoice.cosy&&typeof window.speechSynthesis==='undefined')){
       window.lumi.petVoicePreviewResult?.({id:payload.id,reason:'unavailable'});return;
     }
     // Fixed sample, no arbitrary renderer text. Only a direct user audition request
@@ -1234,7 +1254,7 @@
     const started=voiceOutput.start('你好，我是 Lumi。今天想听点什么呢？',localVoice,{mode:'audition',mood:'calm'});
     window.lumi.petVoicePreviewResult?.({id:payload.id,reason:started?'started':'suppressed'});
   });
-  window.lumi.onPetVoiceStop?.(()=>{if(!voiceOutput.stop('explicit-stop'))window.lumi.petVoiceState?.({state:'idle'});});
+  window.lumi.onPetVoiceStop?.(()=>{sentences.stop();if(!voiceOutput.stop('explicit-stop'))window.lumi.petVoiceState?.({state:'idle'});});
   window.addEventListener('beforeunload',()=>voiceOutput.stop('closed'));
 
   function replyMoodToBubble(mood) {
@@ -1771,7 +1791,7 @@
   function applySpeechSuppression() {
     const on = p5.suppressFocus || p5.suppressDnd;
     body.classList.toggle('pet-fx-quiet', on);
-    if(on||!state.voiceEnabled)voiceOutput.stop(on?'suppressed':'disabled');
+    if(on||(!state.voiceEnabled&&!auditionFromStudio))voiceOutput.stop(on?'suppressed':'disabled');
     const reason = p5.suppressFocus ? 'focus' : p5.suppressDnd ? 'dnd' : 'manual';
     try {
       window.lumiSpeech?.setSuppressProactive?.(on, reason);
@@ -1897,7 +1917,9 @@
       p5.suppressDnd = !!(settings && settings.dnd);
       // Phase 7：语音开关与桌面歌词状态下发给桌宠，气泡/口型据此决定是否朗读。
       state.voiceEnabled = !!(settings && settings.voiceEnabled);
-      if(typeof settings?.voiceOutputName==='string')voiceOutputName=settings.voiceOutputName;
+      if(typeof settings?.voiceOutputName==='string'&&settings.voiceOutputName!==voiceOutputName){
+        sentences.stop();voiceOutput.stop('voice-changed');voiceOutputName=settings.voiceOutputName;
+      }
       body.classList.toggle('voice-enabled', state.voiceEnabled);
       applySpeechSuppression();
     });

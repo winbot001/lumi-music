@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 use lumi_compose::{
     rgba,
     Align::{Center, Left, Right},
@@ -37,6 +38,7 @@ pub struct View<'a> {
     pub transcript: Option<&'a str>,
     pub error: Option<&'a str>,
     pub level: f32,
+    pub voice_name: Option<&'a str>,
 }
 pub fn bounds(t: f32) -> (f32, f32, f32, f32) {
     let w = 340. + (W - 340.) * t;
@@ -240,6 +242,24 @@ fn pill(
     )
 }
 
+/// Keep the newest characters visible during dictation. Never use this
+/// abbreviated string for matching commands or updating the draft.
+fn caption(text: &str, live: bool) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    const LIMIT: usize = 24;
+    let mut chars = text.char_indices();
+    if chars.nth(LIMIT).is_none() {
+        return Cow::Borrowed(text);
+    }
+    if live {
+        let i = text.char_indices().rev().nth(LIMIT - 2).unwrap().0;
+        Cow::Owned(format!("…{}", &text[i..]))
+    } else {
+        let i = text.char_indices().nth(LIMIT - 1).unwrap().0;
+        Cow::Owned(format!("{}…", &text[..i]))
+    }
+}
+
 fn speech(c: &mut Canvas<'_>, v: View<'_>, a: f32) {
     let (suggestion, confirm) = lumi_core::suggestion(v.transcript.unwrap_or(""));
     let header = if suggestion == Draft {
@@ -248,28 +268,69 @@ fn speech(c: &mut Canvas<'_>, v: View<'_>, a: f32) {
         "本地口令 · 确认后执行"
     };
     let (label, value) = match v.phase {
-        Phase::Listening => ("正在聆听", "松开转写，移出按钮松开取消"),
-        Phase::Transcribing => ("正在本地转写", "声音留在本机"),
-        Phase::Preview => (v.error.unwrap_or(header), v.transcript.unwrap_or("")),
-        Phase::Speaking => ("正在试听 · 本地语音", v.transcript.unwrap_or("")),
+        Phase::Listening => ("正在聆听", v.transcript.unwrap_or("请说话…")),
+        Phase::Transcribing => ("正在转写", v.transcript.unwrap_or("正在整理识别结果…")),
+        Phase::Preview => (header, v.transcript.unwrap_or("")),
+        Phase::Speaking => ("正在试听", v.transcript.unwrap_or("")),
         Phase::Idle => ("语音提示", v.error.unwrap_or("请重试")),
     };
-    c.text(label, 28., 105., 456., 24., 12., 600, tint(COOL, a), Center);
+    let label = if v.phase == Phase::Idle {
+        label
+    } else {
+        v.error.unwrap_or(label)
+    };
+    let accent = if v.error.is_some() { 0xffffc8a3 } else { COOL };
+    let live = matches!(v.phase, Phase::Listening | Phase::Transcribing);
     c.text(
-        value,
+        label,
+        28.,
+        105.,
+        456.,
         24.,
-        132.,
+        12.,
+        600,
+        tint(accent, a),
+        Center,
+    );
+    c.text(
+        &caption(value, live),
+        24.,
+        128.,
         464.,
         36.,
-        17.,
+        if v.phase == Phase::Idle { 15. } else { 17. },
         600,
         tint(WHITE, a),
         Center,
     );
     if v.phase == Phase::Listening {
-        c.rect(190., 174., 132. * v.level, 3., 1.5, tint(COOL, a));
+        for i in 0..26 {
+            let fill = if (i as f32) < 26. * v.level {
+                COOL
+            } else {
+                0x25ffffff
+            };
+            c.rect(179. + 6. * i as f32, 171., 4., 8., 2., tint(fill, a));
+        }
+    } else if matches!(v.phase, Phase::Preview | Phase::Speaking) {
+        if let Some(name) = v.voice_name {
+            let label = format!("音色 · {}", name);
+            c.text(&label, 28., 162., 456., 20., 11., 400, tint(SUB, a), Center);
+        }
     }
     pill(c, v, Dismiss, 28., 120., 192., "取消", false, a);
+    if v.phase == Phase::Listening {
+        let help = if v.down == Talk {
+            if v.over == Talk {
+                "松开转写，移出按钮松开取消"
+            } else {
+                "松开取消，移回按钮继续"
+            }
+        } else {
+            "说完后稍作停顿即可转写"
+        };
+        c.text(help, 164., 192., 318., 36., 12., 400, tint(SUB, a), Center);
+    }
     if matches!(v.phase, Phase::Preview | Phase::Speaking) {
         pill(
             c,
@@ -363,7 +424,7 @@ pub fn paint(c: &mut Canvas<'_>, v: View<'_>) {
     } else if s.has_track {
         "已暂停"
     } else {
-        "LUMI  MUSIC   /   3.0"
+        "LUMI  MUSIC   /   3.1"
     };
     c.text(tag, 148., 16., 244., 20., 11., 600, tint(COOL, a), Left);
     for (x, key) in [(430., Do(Hide)), (470., Fold)] {
@@ -483,7 +544,9 @@ pub fn paint(c: &mut Canvas<'_>, v: View<'_>) {
     pill(c, v, Do(Focus), 21., 137., 245., &s.focus_label(), false, a);
     let mic = match v.phase {
         Phase::Listening => {
-            if v.over == Talk {
+            if v.down != Talk {
+                "正在聆听"
+            } else if v.over == Talk {
                 "松开转写"
             } else {
                 "松开取消"
@@ -499,6 +562,25 @@ pub fn paint(c: &mut Canvas<'_>, v: View<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_caption_preserves_recent_speech_without_reclassifying_commands() {
+        let text = "不要把比较长的说话内容裁剪成简短的播放口令，尤其是最后的几个字🎧下一首";
+        let live = caption(text, true);
+        assert!(live.ends_with("🎧下一首"));
+        assert!(live.starts_with('…'));
+        assert_eq!(live.chars().count(), 24);
+        assert!(caption(text, false).starts_with("不要"));
+        assert_eq!(caption("语音预览", true), "语音预览");
+        assert_eq!(lumi_core::suggestion(text).0, Draft);
+    }
+    #[test]
+    fn release_outside_mic_cancels_even_after_a_preview_arrives() {
+        assert!(mic_hit(171., 244.));
+        assert!(!mic_hit(343., 244.));
+        assert!(!mic_hit(170., 235.));
+        assert_eq!(hit(200., 260., true, Phase::Preview, false), None);
+        assert_eq!(hit(200., 260., true, Phase::Transcribing, false), None);
+    }
     #[test]
     fn controls_match_rendered_positions() {
         for (x, y, k) in [

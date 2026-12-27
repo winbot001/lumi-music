@@ -1,4 +1,67 @@
-# 3.0.0 开发日志与踩坑记录
+# Lumi Music 3.1.0 开发日志与踩坑记录
+
+2026-12-27 · Windows x64 · 独立便携构建
+
+## 本次交付
+
+基于 3.0 的播放器、原生灵动岛和桌宠实现六项升级。保留黑胶唱盘及 64 条频谱，语音读取已有音频分析节点作为回声参考。3.1 沿用同一 Windows 账户的 3.0 配置目录，独立打包。开发和测试只用临时档案，未操作正式账户、桌面快捷方式及线上发行版。
+
+| 项目 | 已实现 | 入口 |
+|---|---|---|
+| 中文语音识别 | SenseVoiceSmall INT8，分段预览，整句复核 | [识别器](../engine/recognition.py) |
+| 自动断句 | Silero VAD，512 点一帧，约 850 ms 静音后收尾，可随时手动结束 | [识别服务](../engine/service.py) |
+| 本地唤醒 | sherpa-onnx + WenetSpeech Zipformer，「你好露米」手动开启，单轮待机最多 15 分钟 | [会话](../player/lib/voice-studio.js) |
+| 回声消除 | 请求浏览器 AEC，另用播放器播放信号估计延迟和自适应滤波 | [采样](../player/renderer/voice-worklet.js) · [滤波](../player/renderer/voice-aec.js) |
+| 语音合成 | CosyVoice-300M-SFT 的普通话男女声 CPU 推理，22.05 kHz 分段传回 | [推理](../engine/cosy_sft.py) · [子进程](../engine/cosy_worker.py) |
+| 流式对话 | 模型正文增量按句排队，关闭朗读、开始听写和中断回复均可停止，已朗读的回答不重复念摘要 | [主进程](../player/main.js) · [输出队列](../player/renderer/voice-synthesis.js) |
+
+### 共享音色
+
+播放器只持久化一个 voiceOutputName。设置变更时向桌宠广播，同时向原生窗口发送当前音色。手动试听和自动朗读统一在桌宠侧解析。保留系统中文音色和「自动推荐」，不强改用户原先保存的选择。3.1 主机声明 sharedVoice，原生侧只显示状态、发送手势。旧主机的 WASAPI 和 SAPI 路径保留用于兼容。
+
+### 踩坑与修正
+
+1. **窗口抢占与迟到的识别结果**。麦克风会话绑定主窗口、一次性会话 ID 和短时权限。取消、断句、隐藏或锁屏后关闭音轨。未命中唤醒词时拒绝预览和执行消息，识别文本只在点击确认后路由。
+2. **临时预览与实际口令不同**。SenseVoice 整段推理的前缀会修订，不把预览当作最终口令。按键松开时先排空工作线程的最后一小段音频。唤醒词和指令建议短暂停顿。
+3. **播放声进入麦克风**。播放器参考和输入用同一个采样时钟，避免两路计时漂移。低相关性时冻结滤波器，预测变差则使用原始信号。合成测试的消衰值不能推断实际房间里的效果。
+4. **两个 Python 环境与 Windows 管道**。识别与合成的 NumPy 依赖分别隔离。Windows 下长连接读取标准输入与 NumPy 延迟导入曾互相阻塞，调整初始化顺序后用同一进程连续合成三次。首次加载权重耗时明显，空闲约 120 秒后释放。
+5. **流式朗读重复与跨片段文本**。只将正文交给分句器，跳过推理字段。非末段预留 8 字观察区，覆盖 72 字附近被切断的 URL 和常见密钥前缀。限制单次回答的朗读量，停止后过滤同轮迟到片段。该过滤不能代替完整的信息脱敏。
+6. **构建可复现性**。Windows PowerShell 5.1 含中文的测试脚本保留 UTF-8 BOM。沙盒内系统语音列表不可用时，在本机用 SAPI 直接输出临时 WAV，测试结束删除。运行库和模型共 5518 项独立 SHA-256 校验，另核对四个引擎脚本。打包只接纳清单内的解释器、依赖和模型，保留公开 CA 证书及上游许可。
+
+## 本地验收
+
+| 测试 | 结果 |
+|---|---|
+| Rust 工作区 | 43 项通过，含隐藏原生子进程协议 |
+| 播放器 Node | 693 项通过，无跳过。含 20 项语音会话与进程测试，7 项渲染、回声与队列测试 |
+| 识别与唤醒 | 8 项通过。3 条含唤醒词的合成样本均命中，4 条对照未触发。临时 WAV 经过主进程、识别进程和灵动岛确认流程，确认前执行次数为零 |
+| 回声与采样 | 44.1 / 48 kHz 输入各生成 16000 点每秒。137 ms 延迟、二次反射和固定随机噪声的合成测试稳定段衰减约 39 dB |
+| 合成 | 11 项协议单测通过，交付目录两种音色、三轮实际生成均取得有效 PCM。冷启动首帧约 7 秒，预热后约 1 至 3 秒 |
+| 隐藏界面与静音联动 | 57 项和 14 项通过。测试应用把合成 WAV 作为 MediaStream 输入，经 AudioWorklet、AEC、模型和 IPC 识别为暂停播放，预览时轨道已结束。共享音色广播可达桌宠和灵动岛状态。无页面控制台错误 |
+
+以上为本地自动化验证。真实麦克风、真人语音、连续播放音乐时的误触发率、远场回声、扬声器听感及线上模型的首句时间尚未实测。未用用户密钥或聊天记录。
+
+### 复验
+
+先按 [构建说明](../README.md) 准备依赖。以下命令在项目根目录执行。最后一项使用独立测试目录，可额外设置 LUMI_QA_SPEECH 为 16 kHz、单声道、PCM16 的合成「你好露米。暂停播放。」WAV 绝对路径，替代模拟预览。
+
+```powershell
+cargo test --workspace --locked --offline -- --include-ignored --test-threads=1
+Push-Location player
+node --test
+Pop-Location
+powershell.exe -NoProfile -File ./tools/recognition-test.ps1
+./cosy-runtime/python.exe -I -B engine/test_cosy_worker.py
+node tools/cosy-smoke.cjs 'dist/Lumi Music 3.1/resources/voice'
+node tools/pack-voice.cjs --verify
+./player/tools/check-motion.ps1 -SilentRuns 1
+```
+
+[操作说明](voice.md) · [灵动岛](island-voice.md) · [识别与唤醒](recognition.md) · [合成](cosyvoice.md) · [分模块许可](../LICENSES.md)
+
+---
+
+# 3.0.0 开发日志与踩坑记录（历史版本）
 
 2026-12-27 · Windows x64 · 本地便携构建
 
