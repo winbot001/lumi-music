@@ -45,3 +45,42 @@ test('unreadable file is preserved, notification attempts are never automaticall
   assert.equal(store.claimNext(true),null);
   assert.equal(store.list().tasks[0].id,task.id);
 });
+
+test('a system toast cannot consume a due reminder during cooldown; retry once, preserving DND and durable claim',t=>{
+  const {make,set}=setup(t);
+  const {runReminderTick}=require('../lib/agent-tasks');
+  const {createNotificationPolicy,evaluateNotification,DEFAULT_SETTINGS}=require('../lib/system-shell');
+  const policy=createNotificationPolicy();
+  let now=1000,store=make(),quiet=false,dispatches=0;
+  const step=v=>{now=v;set(v);return runReminderTick({
+    tasks:store,canAnnounce:!quiet,
+    preflight:()=>evaluateNotification({kind:'system',settings:DEFAULT_SETTINGS,now,lastAt:policy.lastNotifiedAt('system'),cooldownMs:policy.cooldownMs}),
+    present:task=>{assert.equal(store.list().tasks.find(x=>x.id===task.id).attemptedAt,now);assert.equal(policy.shouldNotify({kind:'system',settings:DEFAULT_SETTINGS,now}),true);dispatches++;return {shown:true};}
+  });};
+  const first=store.createAt('测试提醒',2000).task;
+  assert.equal(policy.shouldNotify({kind:'system',settings:DEFAULT_SETTINGS,now}),true);
+  assert.equal(step(2000),2000);
+  assert.equal(store.list().tasks.find(x=>x.id===first.id).attemptedAt,null);
+  assert.equal(policy.lastNotifiedAt('system'),1000);
+  assert.equal(dispatches,0);
+  assert.equal(step(3999),20);quiet=true;
+  assert.equal(step(4000),null);assert.equal(dispatches,0);
+  quiet=false;assert.equal(step(5000),null);assert.equal(dispatches,1);
+  store=make();assert.equal(step(9000),null);assert.equal(dispatches,1);
+  assert.equal(store.list().tasks[0].delivery,'shown');
+  const cancelled=store.createAt('取消测试',10000).task;
+  assert.equal(policy.shouldNotify({kind:'system',settings:DEFAULT_SETTINGS,now:9000}),true);
+  assert.equal(step(10000),2000);
+  assert.equal(store.change(cancelled.id,'cancelled').ok,true);
+  assert.equal(step(12000),null);assert.equal(dispatches,1);
+});
+
+test('overlapping pending time wins over cooldown retry and an already claimed reminder is not replayed',t=>{
+  const {make,set}=setup(t);const {runReminderTick}=require('../lib/agent-tasks');let store=make();
+  store.createAt('第一项',2000);store.createAt('第二项',2500);
+  set(2000);
+  const blocked=()=>({notify:false,reason:'cooldown',retryInMs:1800});
+  assert.equal(runReminderTick({tasks:store,canAnnounce:true,preflight:blocked,present:()=>assert.fail('cooldown dispatch')}),500);
+  const claimed=store.claimNext(true);assert.ok(claimed);store=make();
+  assert.equal(runReminderTick({tasks:store,canAnnounce:true,preflight:()=>({notify:true}),present:()=>assert.fail('replayed claim')}),500);
+});

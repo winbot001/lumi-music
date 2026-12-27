@@ -43,6 +43,55 @@
       .toLowerCase();
   }
 
+  // A search is a metadata filter, not an exact recording resolver or play command.
+  // Normalize the query once; each whitespace-delimited term must occur somewhere
+  // in title, artist or album. Keep library ordering and separate recording rows.
+  function createTrackSearchPredicate(query) {
+    const normalize = value => String(value ?? '').replace(/\s+/gu, ' ').trim().toLowerCase();
+    const q = normalize(query);
+    if (!q) return () => true;
+    const terms = [...new Set(q.split(' '))];
+    return track => {
+      const fields = [track?.title, track?.artist, track?.album].map(normalize);
+      return terms.every(term => fields.some(field => field.includes(term)));
+    };
+  }
+
+  // Keep existing 30-second ranking units. Credit only observed, plausible media
+  // progress within the same track/source epoch, never wall-clock ticks or seeks.
+  // Partial units are volatile and per track (bounded to avoid retaining old IDs).
+  function createListenProgress() {
+    const partial = new Map();
+    let previous = null;
+    function resetBaseline() { previous = null; }
+    function clear() { previous = null; partial.clear(); }
+    function sample({track, epoch, now, position, active, rate=1}) {
+      if (!active || !track?.id || !Number.isFinite(now) ||
+          !Number.isFinite(position) || position < 0 || !Number.isFinite(rate) || rate <= 0) {
+        resetBaseline();
+        return null;
+      }
+      const current = {id:track.id, epoch, now, position, rate};
+      const last = previous;
+      previous = current;
+      if (!last || current.id !== last.id || epoch !== last.epoch || rate !== last.rate) return null;
+      const elapsed = (now-last.now)/1000;
+      const moved = (position-last.position)/rate;
+      // A suspended renderer or implausible jump is deliberately undercounted.
+      if (elapsed <= 0 || elapsed > 5 || moved <= 0 || moved > elapsed+0.35) return null;
+      const credit = (partial.get(track.id)||0) + Math.min(moved,elapsed);
+      partial.delete(track.id);
+      if (credit >= 30) {
+        if (credit > 30) partial.set(track.id,credit-30);
+        return {kind:'listen',seconds:30,title:track.title,artist:track.artist};
+      }
+      partial.set(track.id,credit);
+      if (partial.size > 512) partial.delete(partial.keys().next().value);
+      return null;
+    }
+    return {sample,resetBaseline,clear};
+  }
+
   // 旧曲库有缺少标题的记录，优先保留文件名。重复 id 会让队列定位到错误的行。
   function validTracks(input) {
     const ids = new Set();
@@ -279,6 +328,8 @@
     FREQUENT_TRACK_LIMIT,
     clamp,
     normalizeLabel,
+    createTrackSearchPredicate,
+    createListenProgress,
     validTracks,
     hasSource,
     localPathKey,

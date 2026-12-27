@@ -1,0 +1,66 @@
+@import url("motion-curves.css");
+#lumiMark, #agentSignal {
+  display:inline-grid; place-items:center; color:#84f4eb; vertical-align:middle;
+  background:none; box-shadow:none; flex:none; width:21px; height:21px;
+}
+#agentSignal { margin-right:3px; }
+#agentSignal[data-state="idle"] { color:var(--accent-text,#b7f8f4); }
+.ma-icon { display:block; width:100%; height:100%; flex:none; pointer-events:none; overflow:visible; }
+.ma-icon *, .ma-emblem * { transform-box:fill-box; transform-origin:center; }
+.ma-icon:is(.ma-listening,.ma-executing) { color:var(--accent-text,#ffdaa1); }
+.ma-icon.ma-failed { color:#ff9488; animation: ma-deny .34s ease both; }
+.ma-icon.ma-success { color:#80edba; }
+#companionVoice .ma-icon,#agentEyesOcr .ma-icon {
+  display:inline-block; width:15px; height:15px; vertical-align:-3px; margin-right:5px;
+}
+#companionVoice:has(.ma-icon) { white-space:nowrap; }
+@media (max-width:520px) {
+  #companionVoice:has(.ma-icon) { position:relative; }
+  #companionVoice .ma-icon { position:absolute; width:18px; height:13px; left:50%; top:-15px; margin-left:-9px; }
+  .companion-card-title:has(#agentSignal:not([data-state="idle"])) #companionCardBadge { display:none; }
+}
+.ma-wave { animation:ma-level .85s ease-in-out infinite; stroke-width:2.5; }
+.ma-wave:nth-child(2),.ma-thought:nth-child(2) { animation-delay:-.64s; }
+.ma-wave:nth-child(3),.ma-thought:nth-child(3) { animation-delay:-.43s; }
+.ma-wave:nth-child(4) { animation-delay:-.22s; }
+.ma-thought { fill:currentColor; stroke:none; animation:ma-bob .9s infinite; }
+.ma-icon .ma-rotor,.ma-icon .ma-dial { transform-box:view-box; animation:ma-orbit 1.8s linear infinite; }
+.ma-icon .ma-dial { animation-duration:1.15s; animation-direction:reverse; }
+.ma-meter { transition:stroke-dasharray .26s ease-out; }
+.ma-scan { animation:ma-read 1.6s infinite; }
+.ma-blip { animation:ma-ping 1.8s ease-out infinite; }
+.ma-crown { animation:ma-arrive .45s cubic-bezier(.2,.8,.23,1.3) both; }
+.ma-tick { stroke-dasharray:1 1; animation:ma-trace .36s .12s ease-out both; }
+@keyframes ma-level { 0%,100% { transform:scaleY(.45); } 50% { transform:scaleY(1); } }
+@keyframes ma-ping { 0% {opacity:1} 75%,100% {opacity:.18} }
+@keyframes ma-arrive { from {transform:scale(.64);opacity:0} }
+@keyframes ma-trace { from {stroke-dashoffset:1} to {stroke-dashoffset:0} }
+@keyframes ma-deny { 0%,100% {transform:translateX(0)} 30% {transform:translateX(-1.6px)} 65% {transform:translateX(1px)} }
+/* Only opacity is composited across the window. No backdrop blur or input capture. */
+.ma-intro {
+  position:fixed; inset:0; z-index:150; display:grid; place-items:center;
+  pointer-events:none; -webkit-app-region:no-drag;
+  background:radial-gradient(ellipse at 50% 40%,#11343c,#0a1921 51%,#08131a 100%);
+  animation:ma-exit 1.46s ease-in-out both;
+}
+.ma-logo { display:grid; justify-items:center; gap:14px; color:#eaffff; }
+.ma-emblem { width:120px; height:120px; overflow:visible; }
+.ma-logo strong { font:670 22px/1.15 "Segoe UI",sans-serif; letter-spacing:.035em; }
+.ma-logo strong span { color:#95c5ca; font-weight:350; }
+.ma-intro .ma-logo strong { animation:ma-name .5s .34s both; }
+.ma-intro .ma-record { animation:ma-turn 1.35s cubic-bezier(.14,.65,.2,1) both; }
+.ma-intro .ma-shell { animation:ma-wake .65s cubic-bezier(.3,.7,.2,1.2) both; }
+.ma-intro .ma-led { animation:ma-arrive .38s .25s both; }
+.ma-intro .ma-eyes { animation:ma-blink .82s .08s both; }
+.ma-intro .ma-glint { animation:ma-light .6s .48s both; }
+@keyframes ma-exit { 0%,70% {opacity:1} 100% {opacity:0} }
+@keyframes ma-turn { from {opacity:0;transform:rotate(-154deg) scale(.6)} to {transform:rotate(12deg)} }
+@keyframes ma-wake { from {opacity:.32;transform:translateY(15px) scale(.82)} }
+@keyframes ma-name { from {opacity:0;transform:translateY(6px)} }
+@keyframes ma-blink { 0%,24%,70% {transform:scaleY(.11)} 42%,61%,86%,100% {transform:scaleY(1)} }
+@keyframes ma-light { from {opacity:0;transform:scale(.1) rotate(-60deg)} 42% {opacity:1;transform:scale(1.25)} to {opacity:0;transform:scale(0) rotate(60deg)} }
+.ma-suspended .ma-icon,.ma-suspended .ma-icon * { animation-play-state:paused !important; }
+@media (prefers-reduced-motion:reduce) {
+  .ma-intro { display:none; }
+  .ma-icon,.ma-icon * { animation:none !important; transition:none !important; }
+}

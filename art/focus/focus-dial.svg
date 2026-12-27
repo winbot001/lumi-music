@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384" viewBox="-6 -6 44 44">
+  <title>Lumi • 专注花环</title>
+  <desc>在 Friction 导入后，将焦点放在 16,16。花瓣的缩放从 .77 至 1，旋转从 -8 至 21 度，专注时每轮 6.6 秒，休息时 8.4 秒。进度取自计时快照。</desc>
+  <g id="dial" fill="none" stroke-width="2" stroke-linecap="round">
+    <circle id="base" cx="16" cy="16" r="15.7" fill="#2a2a25"/>
+    <circle id="track" cx="16" cy="16" r="13.3" stroke="#ffcf86" opacity=".24"/>
+    <path id="elapsed" d="M16 2.7A13.3 13.3 0 1 1 2.7 16" stroke-width="2.3" stroke="#ffcf86"/>
+  </g>
+  <g id="flower" fill="#ffcf86">
+    <path id="leaf-north-south" d="M16 16C10 12 12 6.5 16 6.5S22 12 16 16ZM16 16C22 20 20 25.5 16 25.5S10 20 16 16Z"/>
+    <path id="leaf-east-west" opacity=".78" d="M16 16C20 10 25.5 12 25.5 16S20 22 16 16ZM16 16C12 22 6.5 20 6.5 16S12 10 16 16Z"/>
+    <circle id="core" cx="16" cy="16" r="1.4" fill="#ffffff"/>
+  </g>
+</svg>

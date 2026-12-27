@@ -238,7 +238,8 @@ test('companion: 听歌时长与最常听歌手回答可用', () => {
 
   const top = ask('最常听谁', CTX);
   assert.equal(top.reply.includes('林间电台'), true);
-  assert.equal(top.reply.includes('18'), true);
+  assert.match(top.reply,/听歌记录里排第一/);
+  assert.doesNotMatch(top.reply,/18\s*次/);
   assert.equal(top.reply.includes('Aurora'), true);
 
   const topEmpty = ask('最常听谁', { ...CTX, memory: { ...CTX.memory, topArtists: [] } });
@@ -246,6 +247,9 @@ test('companion: 听歌时长与最常听歌手回答可用', () => {
 
   const track = ask('最常听的歌是哪首', CTX);
   assert.equal(track.reply.includes('雨巷收音机'), true);
+  assert.match(track.reply,/听歌记录里排第一/);
+  assert.doesNotMatch(track.reply,/9\s*次|循环最多的是/);
+  assert.match(ask('循环最多',CTX).reply,/这不是单曲循环次数/);
 });
 
 test('companion: 关系度问答使用记忆数据', () => {
@@ -588,9 +592,6 @@ test('companion: Pack A 生活活动指令全部落在白名单内', () => {
   const cases = [
     ['敲木鱼', ACTIONS.WOODEN_FISH],
     ['敲会儿木鱼', ACTIONS.WOODEN_FISH],
-    ['假装工作', ACTIONS.TYPING_WORK],
-    ['敲代码', ACTIONS.TYPING_WORK],
-    ['扫地', ACTIONS.SWEEPING_TIDY],
     ['整理曲库', ACTIONS.LIBRARY_TIDY],
     ['喝杯茶', ACTIONS.CHARGING_SIP],
     ['歇会儿', ACTIONS.CHARGING_SIP],
@@ -1274,4 +1275,28 @@ test('retired cloud preset is not offered, explicit custom provider stays possib
  assert.equal(isRetiredPreset(' QWEN '),true);assert.equal(findPreset('qwen'),null);
  assert.equal(isRetiredPreset('custom'),false);assert.equal(resolvePreset('custom').id,'custom');
  assert.equal(resolvePreset('qwen').id,'deepseek');
+});
+test('retired pet performances never become commands or model tools; ordinary coding remains chat', async () => {
+  let modelCalls=0;
+  const options={router:{complete:async()=>{modelCalls++;return {ok:true,text:'编程帮助正常。 [[ACTION:{"action":"activity-typing-work"}]] [[ACTION:{"action":"activity-sweeping-tidy"}]]'};}}};
+  for (const x of ['扫地','你扫一下桌面','假装工作','假装敲代码','敲代码','敲键盘','敲电脑','桌面漫游']) {
+    const local=await converse(x,CTX,options);
+    assert.equal(local.reason,'retired-pet-motion',x);
+    assert.equal(local.action,'none');
+    assert.deepEqual(local.actions,[]);
+    assert.match(local.reply,/已取消/);
+  }
+  assert.equal(modelCalls,0);
+  for (const action of ['activity-typing-work','activity-sweeping-tidy']) {
+    assert.ok(!ACTION_LIST.includes(action));
+    assert.equal(sanitizeAction(action).action,'none');
+    assert.deepEqual(sanitizeActions(extractActionMarkers('正文 [[ACTION:'+JSON.stringify({action})+']]').actions),[]);
+    assert.ok(!buildModelMessages({context:CTX,text:'你好'})[0].content.includes(action));
+  }
+  assert.equal(parseIntent('整理曲库').action,ACTIONS.LIBRARY_TIDY);
+  assert.equal(parseIntent('敲木鱼').action,ACTIONS.WOODEN_FISH);
+  const help=await converse('帮我写代码实现一个排序函数',CTX,options);
+  assert.equal(help.source,'model');
+  assert.equal(help.action,'none');
+  assert.equal(modelCalls,1);
 });

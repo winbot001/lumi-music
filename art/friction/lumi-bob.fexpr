@@ -1,0 +1,13 @@
+[General]
+author=Lumi Music
+bindings="fps = $scene.fps;\nframe = $frame;\nbase = $value;"
+categories=Lumi
+definitions=
+description="Apply to Thinking dot Y at 24 x 24. Period 0.9 s."
+highlighters=
+id=music.lumi.bob
+license=MIT
+script="var t = (frame / fps / 0.9) % 1; return base + -3.8*Math.pow(Math.sin(Math.PI*t),4);"
+title=Lumi Thinking dot Y
+url=
+version=1

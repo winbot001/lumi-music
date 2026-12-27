@@ -1,0 +1,462 @@
+<!doctype html>
+<!-- Generated from renderer/pet.html by node tools/motion-pet-preview.cjs -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' file: 'unsafe-inline'; script-src 'self' file:; img-src 'self' file: data:; media-src 'self' file:">
+    <title>Lumi 表情与动作预览</title>
+    <link rel="stylesheet" href="../renderer/pet.css">
+    <link rel="stylesheet" href="../renderer/pet-performance-v2.css">
+    <link rel="stylesheet" href="../renderer/pet-motion-fx.css">
+    <link rel="stylesheet" href="motion-pet.css">
+  </head>
+  <body class="awake">
+    <div class="scene" id="scene">
+      <div class="pet-shadow" aria-hidden="true"></div>
+      <div class="pet-wrap" id="petWrap">
+        <video id="petActionVideo" class="pet-action-video" muted playsinline preload="none" aria-hidden="true"></video>
+        <!-- Show only after the selected clip actually starts. The video hides lean-layer. -->
+        <svg class="pet-stage-fx" display="none" aria-hidden="true" focusable="false" viewBox="0 0 96 96" stroke-linecap="round" stroke-linejoin="round">
+          <g data-act="dance">
+            <g class="beat-ring" fill="none">
+              <ellipse cx="48" cy="86" rx="24" ry="4.7" stroke="#13aeba" stroke-width="1.3"/>
+              <path d="M17 85c0 9 60 9 62 0" stroke="#99f9e8" stroke-width="1.8"/>
+            </g>
+            <g class="note-rise" fill="#15a9b6">
+              <path d="M9 39V27l9-2v4l-7 1v9c0 4-8 5-8 1 0-2 3-3 6-3Z"/>
+              <path d="M15 44q.5 3 3 3-2.5.5-3 4-.5-3.5-3-4 2.5 0 3-3Z" fill="#ffbd58"/>
+            </g>
+            <g class="note-rise note-rise-b" fill="#fa9c54">
+              <path d="M80 30v-9l11-3v11c0 3-7 4-7 1 0-2 2-3 5-3v-5l-7 2v7c0 3-7 4-7 1 0-2 2-3 5-3Z"/>
+              <path d="M90 37q.5 3 3 3-2.5.5-3 4-.5-3.5-3-4 2.5 0 3-3Z" fill="#56ece1"/>
+            </g>
+          </g>
+          <g data-act="kungfu">
+            <g class="chi-orbit">
+              <path d="M5 59Q-2 27 32 9 3 28 5 59Z" fill="#bb4933"/>
+              <path d="M91 37Q98 69 64 87 93 68 91 37Z" fill="#bd7931"/>
+              <path d="M12 57Q6 36 24 19m60 20q6 21-12 38" fill="none" stroke="#ffd785" stroke-width="1.4"/>
+              <circle cx="25" cy="16" r="2" fill="#f9b657"/>
+              <circle cx="71" cy="80" r="2" fill="#e45239"/>
+            </g>
+            <g class="chi-pulse" fill="none">
+              <ellipse cx="48" cy="86" rx="26" ry="4.7" stroke="#d99347" stroke-width="1.6"/>
+              <path d="M26 87c10 4 34 5 47 0" stroke="#ffe6b0" stroke-width="1.5"/>
+            </g>
+          </g>
+          <g data-act="sword_dance">
+            <g class="blade-stroke">
+              <path d="M3 67C1 36 23 18 69 8 33 20 10 39 3 67Z" fill="#159497"/>
+              <path d="M7 66Q17 28 58 16 20 32 7 66Z" fill="#6beeeb"/>
+              <path d="M15 39Q29 19 62 12" fill="none" stroke="#b8ffff" stroke-width="1.3"/>
+              <path d="M20 16l2 6 6 2-6 2-2 6-2-6-6-2 6-2Z" fill="#ffbd56"/>
+            </g>
+            <g transform="rotate(180 48 48)">
+              <g class="blade-stroke blade-return">
+                <path d="M3 64C4 29 34 7 76 7 33 12 12 33 3 64Z" fill="#147984"/>
+                <path d="M8 59Q17 17 69 12 23 24 8 59Z" fill="#59d8d2"/>
+                <path d="M29 22Q44 11 58 11" fill="none" stroke="#dffffa" stroke-width="1.5"/>
+                <path d="M14 32l1 4 5 2-5 1-1 5-2-5-4-1 4-2Z" fill="#ffd67a"/>
+              </g>
+            </g>
+          </g>
+          <g data-act="sword_flight">
+            <g class="flight-current" stroke="#f5fffe" stroke-width="1.8" fill="none">
+              <path d="M-4 82h25c6 0 8-7 4-9-4-1-6 2-5 4M65 84h27m-85 4h7m9 0h8M62 79h15"/>
+              <path d="M70 88h15M-9 76h16" stroke="#218891" stroke-width="1.3"/>
+            </g>
+            <g class="flight-current flight-alt" stroke="#f9fff9" stroke-width="1.4" fill="none">
+              <path d="M8 13h17q7 0 9 4M-6 18h20m2 49h-24m85-6h28M-2 23h6"/>
+            </g>
+            <g class="flight-petals" fill="#df6535">
+              <path d="M3 53q6-4 8-2-3 4-8 2Zm77 15q3-5 9-4-3 4-9 4Z"/>
+            </g>
+          </g>
+        </svg>
+        <div class="lean-layer">
+          <div class="dance-layer">
+            <!-- ZZZ 放在 HTML 层而不是 SVG 内部：SVG 内的 transform 动画会让
+                 整张矢量图每帧重新栅格化，睡眠态实测多吃掉约 10% 单核。 -->
+            <div class="sleep-zzz" aria-hidden="true">
+              <span class="sleep-z sleep-z-1">Z</span>
+              <span class="sleep-z sleep-z-2">Z</span>
+              <span class="sleep-z sleep-z-3">Z</span>
+            </div>
+            <svg class="pet-svg" id="petSvg" viewBox="0 0 280 300" aria-hidden="true">
+              <defs>
+                <linearGradient id="shellGrad" x1="86" y1="60" x2="194" y2="250" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#FBFDFE" />
+                  <stop offset="0.32" stop-color="#E4EAF0" />
+                  <stop offset="0.68" stop-color="#C6D0DA" />
+                  <stop offset="1" stop-color="#A8B5C1" />
+                </linearGradient>
+                <linearGradient id="shellSide" x1="94" y1="168" x2="186" y2="242" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#DDE4EA" />
+                  <stop offset="1" stop-color="#9FACB8" />
+                </linearGradient>
+                <linearGradient id="visorGrad" x1="100" y1="80" x2="180" y2="142" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#2A343E" />
+                  <stop offset="0.5" stop-color="#161C22" />
+                  <stop offset="1" stop-color="#0B0F13" />
+                </linearGradient>
+                <linearGradient id="cyanGrad" x1="120" y1="92" x2="120" y2="126" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#D6FFFF" />
+                  <stop offset="0.36" stop-color="#6DF3F5" />
+                  <stop offset="1" stop-color="#22B9CC" />
+                </linearGradient>
+                <radialGradient id="coreGrad" cx="0" cy="0" r="1" gradientTransform="translate(140 196) scale(15)" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#F2FFFF" />
+                  <stop offset="0.42" stop-color="#7AF6F7" />
+                  <stop offset="1" stop-color="#1FA5BC" />
+                </radialGradient>
+                <linearGradient id="armGrad" x1="70" y1="172" x2="210" y2="232" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#D4DCE4" />
+                  <stop offset="1" stop-color="#96A3AF" />
+                </linearGradient>
+                <linearGradient id="baseGrad" x1="108" y1="246" x2="172" y2="268" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#5A6672" />
+                  <stop offset="1" stop-color="#242B33" />
+                </linearGradient>
+                <!-- 光晕用静态径向渐变代替 feGaussianBlur：滤镜在父元素做位移动画时
+                     每帧都要重新光栅化，睡眠/呼吸动画下实测吃掉约 40% 单核 CPU。 -->
+                <radialGradient id="haloGrad" cx="0.5" cy="0.5" r="0.5">
+                  <stop offset="0" stop-color="#8CFBFD" stop-opacity=".58" />
+                  <stop offset="0.42" stop-color="#5DEEF2" stop-opacity=".22" />
+                  <stop offset="1" stop-color="#3AD8E4" stop-opacity="0" />
+                </radialGradient>
+                <linearGradient id="scanGrad" x1="88" y1="82" x2="88" y2="89" gradientUnits="userSpaceOnUse">
+                  <stop offset="0" stop-color="#87FFAD" stop-opacity="0" />
+                  <stop offset="0.5" stop-color="#87FFAD" stop-opacity="0.85" />
+                  <stop offset="1" stop-color="#87FFAD" stop-opacity="0" />
+                </linearGradient>
+                <clipPath id="visorClip">
+                  <rect x="84" y="76" width="112" height="66" rx="22" />
+                </clipPath>
+              </defs>
+
+              <g id="hoverBase">
+                <path d="M107 249 H173 L165 260 C161 264 152 266 140 266 C128 266 119 264 115 260 Z" fill="url(#baseGrad)" />
+                <ellipse cx="140" cy="249" rx="33" ry="7.2" fill="#66727E" />
+                <ellipse cx="140" cy="249" rx="23" ry="4.8" fill="#151A20" />
+                <ellipse class="base-glare" cx="140" cy="249.4" rx="24" ry="6.4" fill="url(#haloGrad)" />
+                <ellipse class="base-core" cx="140" cy="249.4" rx="12" ry="2.8" fill="#6EF4F6" />
+                <ellipse class="base-tint" cx="140" cy="249.4" rx="16" ry="3.6" />
+              </g>
+
+              <g id="body">
+                <path d="M104 159 C112 154 168 154 176 159 L186 214 C187 230 168 241 140 241 C112 241 93 230 94 214 Z"
+                  fill="url(#shellGrad)" stroke="#94A1AD" stroke-width="1.3" />
+                <path d="M100 166 C108 160 118 158 132 158" fill="none" stroke="#FFFFFF" stroke-opacity=".72" stroke-width="4" stroke-linecap="round" />
+                <path d="M182 214 C182 226 168 234 156 236" fill="none" stroke="#7E8B97" stroke-opacity=".5" stroke-width="2" stroke-linecap="round" />
+                <circle cx="140" cy="196" r="25" fill="#262E37" stroke="#717E8A" stroke-width="1.4" />
+                <circle cx="140" cy="196" r="19.5" fill="#11161B" />
+                <circle class="core-ring" cx="140" cy="196" r="15.5" fill="none" stroke="#56E6EC" stroke-width="2" opacity=".72" />
+                <!-- Phase 7 · 胸口弧形音量条：只用 stroke-dashoffset / opacity，无滤镜。
+                     轨道与填充各自一圈，rotate(135) 让缺口正好落在正下方。 -->
+                <circle class="volume-arc-track" cx="140" cy="196" r="21" fill="none" stroke="#7AF6F7" stroke-width="2.4" stroke-linecap="round" transform="rotate(135 140 196)" />
+                <circle class="volume-arc" cx="140" cy="196" r="21" fill="none" stroke="#6EF4F6" stroke-width="2.4" stroke-linecap="round" transform="rotate(135 140 196)" />
+                <text class="volume-label" id="volumeLabel" x="140" y="233" text-anchor="middle" dominant-baseline="middle">0%</text>
+                <circle class="core-halo" cx="140" cy="196" r="17" fill="url(#haloGrad)" />
+                <circle class="core-light" cx="140" cy="196" r="7.5" fill="url(#coreGrad)" />
+                <circle class="core-tint" cx="140" cy="196" r="11.5" />
+                <circle cx="140" cy="196" r="2.2" fill="#F4FFFF" />
+                <circle cx="112" cy="224" r="2" fill="#6D7A86" />
+                <circle cx="168" cy="224" r="2" fill="#6D7A86" />
+              </g>
+
+              <!-- 肩甲与上臂绑定到协同分组：耸肩只移动整组，手臂本体只做绕肩关节纯旋转 -->
+              <g id="shoulderRigL">
+              <g id="armL">
+                <g class="arm-pose">
+                  <path d="M90 178 C84 190 80 202 79 214" fill="none" stroke="url(#armGrad)" stroke-width="12" stroke-linecap="round" />
+                  <g id="forearmL">
+                    <circle cx="79" cy="214" r="6.6" fill="#3C4650" stroke="#76838F" stroke-width="1.2" />
+                    <path d="M79 214 C78 222 78 228 78 234" fill="none" stroke="#C4CED8" stroke-width="9.5" stroke-linecap="round" />
+                    <rect x="68.5" y="230" width="19" height="15" rx="7.5" fill="#E8EEF3" stroke="#94A1AD" stroke-width="1.1" />
+                  </g>
+                </g>
+              </g>
+
+              <g id="shoulderL">
+                <rect x="80" y="164" width="22" height="30" rx="10" fill="#3D4751" stroke="#727F8B" stroke-width="1" />
+                <circle cx="88" cy="179" r="4" fill="#7C8995" />
+              </g>
+              </g>
+              <g id="shoulderRigR">
+              <g id="armR">
+                <g class="arm-pose">
+                  <path d="M190 178 C196 190 200 202 201 214" fill="none" stroke="url(#armGrad)" stroke-width="12" stroke-linecap="round" />
+                  <g id="forearmR">
+                    <circle cx="201" cy="214" r="6.6" fill="#3C4650" stroke="#76838F" stroke-width="1.2" />
+                    <path d="M201 214 C202 222 202 228 202 234" fill="none" stroke="#C4CED8" stroke-width="9.5" stroke-linecap="round" />
+                    <rect x="191.5" y="230" width="19" height="15" rx="7.5" fill="#E8EEF3" stroke="#94A1AD" stroke-width="1.1" />
+                  </g>
+                </g>
+              </g>
+              <g id="shoulderR">
+                <rect x="178" y="164" width="22" height="30" rx="10" fill="#3D4751" stroke="#727F8B" stroke-width="1" />
+                <circle cx="192" cy="179" r="4" fill="#7C8995" />
+              </g>
+              </g>
+
+              <g id="neck">
+                <rect x="121" y="148" width="38" height="14" rx="5" fill="#3B444E" />
+                <rect x="116" y="155" width="48" height="9" rx="4.5" fill="#596570" stroke="#8996A2" stroke-width=".8" />
+              </g>
+
+              <g id="head">
+                <g id="antenna">
+                  <path d="M140 59 V41" stroke="#8D9AA6" stroke-width="6" stroke-linecap="round" />
+                  <path d="M140 41 V32" stroke="#B7C3CE" stroke-width="3" stroke-linecap="round" opacity=".72" />
+                  <rect x="132.5" y="21" width="15" height="21" rx="7.5" fill="url(#shellSide)" stroke="#8D9AA6" stroke-width="1" />
+                  <circle class="antenna-halo" cx="140" cy="30" r="9.5" fill="url(#haloGrad)" />
+                  <circle class="antenna-tip" cx="140" cy="30" r="4.6" fill="#7DF7F8" />
+                </g>
+                <g id="headLook">
+                <rect x="69" y="57" width="142" height="103" rx="35" fill="#8E9BA7" opacity=".38" transform="translate(0 3)" />
+                <rect x="69" y="55" width="142" height="103" rx="35" fill="url(#shellGrad)" stroke="#9AA7B3" stroke-width="1.4" />
+                <path d="M80 82 C87 65 103 58 122 58 H158 C177 58 193 65 200 82" fill="none" stroke="#FFFFFF" stroke-opacity=".68" stroke-width="3.4" stroke-linecap="round" />
+                <path d="M76 128 C80 140 92 150 106 153" fill="none" stroke="#7E8B97" stroke-opacity=".45" stroke-width="2" stroke-linecap="round" />
+
+                <rect x="60" y="90" width="13" height="36" rx="6.5" fill="#39434D" stroke="#677480" stroke-width="1" />
+                <rect x="207" y="90" width="13" height="36" rx="6.5" fill="#39434D" stroke="#677480" stroke-width="1" />
+                <circle class="side-light side-light-left" cx="66.5" cy="108" r="2.3" fill="#67EFF2" />
+                <circle class="side-light side-light-right" cx="213.5" cy="108" r="2.3" fill="#67EFF2" />
+
+                <rect x="83" y="75" width="114" height="68" rx="23" fill="url(#visorGrad)" stroke="#080B0E" stroke-width="1.6" />
+                <path d="M96 83 C111 78 169 78 184 83" fill="none" stroke="#FFFFFF" stroke-opacity=".13" stroke-width="2.4" stroke-linecap="round" />
+
+                <g class="matrix-screen" clip-path="url(#visorClip)" aria-hidden="true">
+                  <rect x="84" y="76" width="112" height="66" fill="#020A08" />
+                  <g class="matrix-rain-column matrix-rain-1" data-rain-column><text x="91" y="82" data-matrix>0</text><text x="91" y="89" data-matrix>1</text><text x="91" y="96" data-matrix>0</text><text x="91" y="103" data-matrix>1</text><text x="91" y="110" data-matrix>0</text><text x="91" y="117" data-matrix>1</text><text x="91" y="124" data-matrix>0</text><text x="91" y="131" data-matrix>1</text><text x="91" y="138" data-matrix>0</text></g>
+                  <g class="matrix-rain-column matrix-rain-2" data-rain-column><text x="104" y="82" data-matrix>1</text><text x="104" y="89" data-matrix>0</text><text x="104" y="96" data-matrix>1</text><text x="104" y="103" data-matrix>0</text><text x="104" y="110" data-matrix>1</text><text x="104" y="117" data-matrix>0</text><text x="104" y="124" data-matrix>1</text><text x="104" y="131" data-matrix>0</text><text x="104" y="138" data-matrix>1</text></g>
+                  <g class="matrix-rain-column matrix-rain-3" data-rain-column><text x="117" y="82" data-matrix>0</text><text x="117" y="89" data-matrix>1</text><text x="117" y="96" data-matrix>0</text><text x="117" y="103" data-matrix>1</text><text x="117" y="110" data-matrix>0</text><text x="117" y="117" data-matrix>1</text><text x="117" y="124" data-matrix>0</text><text x="117" y="131" data-matrix>1</text><text x="117" y="138" data-matrix>0</text></g>
+                  <g class="matrix-rain-column matrix-rain-4" data-rain-column><text x="130" y="82" data-matrix>1</text><text x="130" y="89" data-matrix>0</text><text x="130" y="96" data-matrix>1</text><text x="130" y="103" data-matrix>0</text><text x="130" y="110" data-matrix>1</text><text x="130" y="117" data-matrix>0</text><text x="130" y="124" data-matrix>1</text><text x="130" y="131" data-matrix>0</text><text x="130" y="138" data-matrix>1</text></g>
+                  <g class="matrix-rain-column matrix-rain-5" data-rain-column><text x="143" y="82" data-matrix>0</text><text x="143" y="89" data-matrix>1</text><text x="143" y="96" data-matrix>0</text><text x="143" y="103" data-matrix>1</text><text x="143" y="110" data-matrix>0</text><text x="143" y="117" data-matrix>1</text><text x="143" y="124" data-matrix>0</text><text x="143" y="131" data-matrix>1</text><text x="143" y="138" data-matrix>0</text></g>
+                  <g class="matrix-rain-column matrix-rain-6" data-rain-column><text x="156" y="82" data-matrix>1</text><text x="156" y="89" data-matrix>0</text><text x="156" y="96" data-matrix>1</text><text x="156" y="103" data-matrix>0</text><text x="156" y="110" data-matrix>1</text><text x="156" y="117" data-matrix>0</text><text x="156" y="124" data-matrix>1</text><text x="156" y="131" data-matrix>0</text><text x="156" y="138" data-matrix>1</text></g>
+                  <g class="matrix-rain-column matrix-rain-7" data-rain-column><text x="169" y="82" data-matrix>0</text><text x="169" y="89" data-matrix>1</text><text x="169" y="96" data-matrix>0</text><text x="169" y="103" data-matrix>1</text><text x="169" y="110" data-matrix>0</text><text x="169" y="117" data-matrix>1</text><text x="169" y="124" data-matrix>0</text><text x="169" y="131" data-matrix>1</text><text x="169" y="138" data-matrix>0</text></g>
+                  <g class="matrix-rain-column matrix-rain-8" data-rain-column><text x="182" y="82" data-matrix>1</text><text x="182" y="89" data-matrix>0</text><text x="182" y="96" data-matrix>1</text><text x="182" y="103" data-matrix>0</text><text x="182" y="110" data-matrix>1</text><text x="182" y="117" data-matrix>0</text><text x="182" y="124" data-matrix>1</text><text x="182" y="131" data-matrix>0</text><text x="182" y="138" data-matrix>1</text></g>
+                  <rect class="matrix-scan" x="88" y="82" width="104" height="7" rx="3.5" fill="url(#scanGrad)" />
+                  <rect class="matrix-glint" x="88" y="100" width="104" height="1" />
+                </g>
+
+                <!-- 面罩微屏：位于代码雨之下、眼条之上。只用 transform / opacity 驱动，
+                     无 filter / 模糊；睡眠、隐藏、暂停与 prefers-reduced-motion 下整层停摆。 -->
+                <g class="visor-display" data-mode="off" clip-path="url(#visorClip)" aria-hidden="true">
+                  <g class="visor-mode visor-eq">
+                    <rect class="visor-eq-bar" data-eq-bar x="120" y="128" width="4" height="13" rx="2" />
+                    <rect class="visor-eq-bar" data-eq-bar x="129" y="128" width="4" height="13" rx="2" />
+                    <rect class="visor-eq-bar" data-eq-bar x="138" y="128" width="4" height="13" rx="2" />
+                    <rect class="visor-eq-bar" data-eq-bar x="147" y="128" width="4" height="13" rx="2" />
+                    <rect class="visor-eq-bar" data-eq-bar x="156" y="128" width="4" height="13" rx="2" />
+                  </g>
+                  <g class="visor-mode visor-wave">
+                    <rect class="visor-wave-bar" x="99" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="106.4" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="113.8" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="121.2" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="128.6" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="136" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="143.4" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="150.8" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="158.2" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="165.6" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="173" y="136" width="2.4" height="5" rx="1.2" />
+                    <rect class="visor-wave-bar" x="180.4" y="136" width="2.4" height="5" rx="1.2" />
+                  </g>
+                  <g class="visor-mode visor-radar">
+                    <circle class="visor-radar-ring" cx="140" cy="109" r="32" />
+                    <circle class="visor-radar-sweep" cx="140" cy="109" r="32" />
+                    <circle class="visor-radar-blip" cx="170" cy="124" r="1.7" />
+                  </g>
+                  <g class="visor-mode visor-ring">
+                    <circle class="visor-charge-ring" cx="140" cy="109" r="32" />
+                    <path class="visor-corner-bracket" d="M92 96 A10 10 0 0 1 102 86" />
+                    <path class="visor-corner-bracket" d="M188 96 A10 10 0 0 0 178 86" />
+                    <path class="visor-corner-bracket" d="M92 122 A10 10 0 0 0 102 132" />
+                    <path class="visor-corner-bracket" d="M188 122 A10 10 0 0 1 178 132" />
+                  </g>
+                  <g class="visor-mode visor-glyph">
+                    <path class="glyph-star glyph-star-left" d="M97 81 l1.4 3.1 3.3.4-2.4 2.2.7 3.3-3-1.7-3 1.7.7-3.3-2.4-2.2 3.3-.4z" />
+                    <path class="glyph-star glyph-star-right" d="M184 80 l1.1 2.4 2.6.3-1.9 1.7.6 2.6-2.4-1.4-2.4 1.4.6-2.6-1.9-1.7 2.6-.3z" />
+                    <ellipse class="glyph-dizzy" cx="140" cy="84" rx="14" ry="4.2" />
+                    <circle class="glyph-dizzy-dot" cx="126" cy="84" r="1.5" />
+                    <circle class="glyph-dizzy-dot" cx="154" cy="84" r="1.5" />
+                    <path class="glyph-moon" d="M182 127.5a6.4 6.4 0 1 0 4.6 10.8 5.1 5.1 0 1 1-4.6-10.8z" />
+                    <circle class="glyph-drowse-dot" cx="176" cy="127" r="1" />
+                  </g>
+                </g>
+
+                <g class="eyes">
+                  <rect class="eye-halo eye-halo-left" x="108" y="82" width="24" height="54" rx="11" fill="url(#haloGrad)" />
+                  <rect class="eye-halo eye-halo-right" x="148" y="82" width="24" height="54" rx="11" fill="url(#haloGrad)" />
+                  <!-- 青色眼条与白色高光绑定在同一变换分组：mood/blink/WAAPI 的缩放与位移
+                       同时作用于高光，避免高光留在原地从眼眶顶部穿出。 -->
+                  <g class="eye-bar eye-left">
+                    <rect class="eye-cyan" x="115" y="91" width="10" height="36" rx="5" fill="url(#cyanGrad)" />
+                    <rect class="eye-core" x="118.2" y="94" width="3.6" height="27" rx="1.8" fill="#F4FFFF" opacity=".9" />
+                  </g>
+                  <g class="eye-bar eye-right">
+                    <rect class="eye-cyan" x="155" y="91" width="10" height="36" rx="5" fill="url(#cyanGrad)" />
+                    <rect class="eye-core" x="158.2" y="94" width="3.6" height="27" rx="1.8" fill="#F4FFFF" opacity=".9" />
+                  </g>
+                </g>
+
+                <!-- Small side accents follow headLook. Eye motion and speech stay independent. -->
+                <g class="pet-face-fx" display="none" clip-path="url(#visorClip)" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                  <g data-mood="idle" stroke="#6dcbd9" opacity=".68">
+                    <path d="M92 109h6m84 0h6" stroke-width="2.8"/>
+                  </g>
+                  <g data-mood="curious" stroke="#9cfff2">
+                    <path d="M174 96c0-9 13-9 13-1 0 5-7 5-7 10m0 7v.4" stroke-width="4"/>
+                  </g>
+                  <g data-mood="happy" fill="#ffd175">
+                    <path d="M99 92q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Zm82 0q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Z"/>
+                  </g>
+                  <g data-mood="surprised" stroke="#ffdb88">
+                    <path d="M101 96l-4-8m1 15-7-3m88-4 4-8m-1 15 7-3" stroke-width="3.8"/>
+                  </g>
+                  <g data-mood="focus" stroke="#75e5fb">
+                    <path d="M98 103l5 6-5 6m84-12-5 6 5 6" stroke-width="3.8"/>
+                  </g>
+                  <g data-mood="listen" stroke="#8ef6d3" stroke-width="3">
+                    <path d="M103 103q-4 6 0 12m74-12q4 6 0 12"/>
+                    <path d="M97 98q-8 11 0 22m86-22q8 11 0 22"/>
+                  </g>
+                  <g data-mood="thinking" fill="#9af9ff">
+                    <circle cx="130" cy="120" r="2.8"/>
+                    <circle cx="140" cy="120" r="2.8"/>
+                    <circle cx="150" cy="120" r="2.8"/>
+                  </g>
+                  <g data-mood="wink" fill="#ffb4b3">
+                    <path d="M99 108C78 96 95 87 99 95c4-8 21 1 0 13Z"/>
+                  </g>
+                  <g data-mood="proud" stroke="#ffe099">
+                    <path d="M130 86l4 8h12l4-8-6 4-4-7-4 7Z" stroke-width="2.8"/>
+                  </g>
+                  <g data-mood="sleep" stroke="#a9bfdf" opacity=".8">
+                    <path d="M172 92h11l-11 11h11" stroke-width="3.2"/>
+                  </g>
+                  <g data-mood="drowsy" stroke="#b2bdeb" opacity=".85">
+                    <path d="M94 108q5 3 10 0m72 0q5 3 10 0" stroke-width="3.6"/>
+                  </g>
+                  <g data-mood="shy" stroke="#ffacaf">
+                    <path d="M96 124l4-8m3 9 4-8m66 8 4-8m3 9 4-8" stroke-width="3.8"/>
+                  </g>
+                  <g data-mood="sulky" stroke="#ff986d">
+                    <path d="M174 94q5 0 5-5m6 0q0 5 5 5m0 6q-5 0-5 5m-6 0q0-5-5-5" stroke-width="3"/>
+                  </g>
+                  <g data-mood="starry" fill="#fff1b2">
+                    <path d="M99 99l2 7 6 3-6 3-2 7-2-7-6-3 6-3Zm82 0 2 7 6 3-6 3-2 7-2-7-6-3 6-3Z"/>
+                  </g>
+                  <g data-mood="dizzy" stroke="#ffc482">
+                    <path d="M94 111a5 5 0 1 0 9 1q-1-4-5-1m88-4a5 5 0 1 0-9-1q1 4 5 1" stroke-width="2.8"/>
+                  </g>
+                  <g data-mood="calm_closed" stroke="#97e3d7" opacity=".68">
+                    <path d="M99 118l5 1m72 0 5-1" stroke-width="3"/>
+                  </g>
+                </g>
+
+                <g class="expression-lights">
+                  <path class="expression-tick tick-left" d="M97 109h9" />
+                  <path class="expression-tick tick-right" d="M174 109h9" />
+                  <path class="expression-brow brow-left" d="M114 86l5-2" />
+                  <path class="expression-brow brow-right" d="M161 84l5 2" />
+                  <circle class="expression-dot" cx="140" cy="132" r="1.7" />
+                </g>
+
+                <circle cx="86" cy="65" r="2.1" fill="#7C8995" />
+                <circle cx="194" cy="65" r="2.1" fill="#7C8995" />
+                <circle cx="86" cy="148" r="2.1" fill="#7C8995" />
+                <circle cx="194" cy="148" r="2.1" fill="#7C8995" />
+
+                </g>
+              </g>
+
+              <!-- Pack A · 生活化道具层：纯矢量、默认 display:none，
+                   只有 body.stance-<activity> 命中时才显形。
+                   全部动画只用 transform / opacity，无 feGaussianBlur；
+                   睡眠 / 隐藏 / 暂停 / reduced-motion 由 pet.css 统一停摆。 -->
+﻿              <g id="propLayer" data-prop="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="woodFishGrad" x1="112" y1="214" x2="168" y2="250" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stop-color="#6B523C" />
+                    <stop offset="0.5" stop-color="#3A2A1D" />
+                    <stop offset="1" stop-color="#1C1510" />
+                  </linearGradient>
+                  <linearGradient id="woodGrainGrad" x1="112" y1="220" x2="168" y2="244" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stop-color="#FFE3A6" stop-opacity="1" />
+                    <stop offset="0.5" stop-color="#F2B45C" stop-opacity=".8" />
+                    <stop offset="1" stop-color="#FFD88A" stop-opacity=".35" />
+                  </linearGradient>
+                  <radialGradient id="fishGlowGrad" cx="0.5" cy="0.5" r="0.5">
+                    <stop offset="0" stop-color="#FFD27A" stop-opacity=".34" />
+                    <stop offset="0.6" stop-color="#FFB35C" stop-opacity=".12" />
+                    <stop offset="1" stop-color="#FFB35C" stop-opacity="0" />
+                  </radialGradient>
+                  <radialGradient id="cupGlowGrad" cx="0.5" cy="0.5" r="0.5">
+                    <stop offset="0" stop-color="#FFE6B0" stop-opacity=".95" />
+                    <stop offset="0.55" stop-color="#FFC96B" stop-opacity=".4" />
+                    <stop offset="1" stop-color="#FFB35C" stop-opacity="0" />
+                  </radialGradient>
+                </defs>
+
+                <!-- 1) 敲木鱼：圆润深色科技木鱼 + 暖金木纹高光 + 右手小木槌 -->
+                <g class="prop prop-wooden-fish">
+                  <ellipse class="fish-shadow" cx="140" cy="249" rx="29" ry="4.2" />
+                  <ellipse class="fish-glow" cx="140" cy="234" rx="32" ry="17" />
+                  <g class="fish-bob">
+                    <path class="fish-body" d="M112 236 C109 224 121 214 140 214 C159 214 171 224 168 236 C166 246 154 250 140 250 C126 250 114 246 112 236 Z" />
+                    <path class="fish-lip" d="M128 230 C134 225 146 225 152 230 C146 237 134 237 128 230 Z" />
+                    <path class="fish-grain" d="M115 234 C117 224 126 218 136 216" />
+                    <path class="fish-grain grain-2" d="M120 243 C128 238 142 237 156 241" />
+                    <path class="fish-grain grain-3" d="M118 226 C126 221 138 220 152 224" />
+                    <circle class="fish-led" cx="161" cy="227" r="1.8" />
+                    <circle class="fish-led led-2" cx="165" cy="233" r="1.2" />
+                  </g>
+                  <circle class="fish-spark" cx="151" cy="212" r="1.8" />
+                  <g class="prop-mallet">
+                    <path class="mallet-handle" d="M195 237 C176 233 160 226 146 218" />
+                    <g class="mallet-head" transform="rotate(-18 147 219)">
+                      <rect x="136" y="210" width="19" height="12" rx="5.6" />
+                      <rect class="mallet-band" x="137" y="213.5" width="7" height="2.2" rx="1.1" />
+                    </g>
+                  </g>
+                </g>
+
+                <!-- 2) 捧杯休息：发暖光的迷你能量杯 + 两缕柔和蒸汽 -->
+                <g class="prop prop-charging">
+                  <ellipse class="cup-glow" cx="140" cy="232" rx="30" ry="21" />
+                  <g class="steam steam-1">
+                    <path d="M131 220 C122 212 133 203 126 193" />
+                  </g>
+                  <g class="steam steam-2">
+                    <path d="M150 221 C159 213 148 204 155 194" />
+                  </g>
+                  <g class="cup-rig">
+                    <path class="cup-body" d="M124 224 L156 224 L154 242 C152 248 128 248 126 242 Z" />
+                    <path class="cup-handle" d="M156 227 C164 227 164 237 155 237" />
+                    <ellipse class="cup-liquid" cx="140" cy="225" rx="12" ry="3.4" />
+                    <ellipse class="cup-rim" cx="140" cy="224" rx="14" ry="4" />
+                    <path class="cup-band" d="M126 233 L154 233" />
+                    <circle class="cup-chip" cx="140" cy="239" r="2" />
+                  </g>
+                </g>
+              </g>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="particles" id="particles" aria-hidden="true"></div>
+    </div>
+    <script src="../renderer/pet-motion-library.js"></script>
+    <script src="../renderer/pet-performance-v2.js"></script>
+    <script src="../renderer/pet-performance-face.js"></script>
+    <script src="../renderer/pet-director.js"></script>
+    <script src="../renderer/pet-motion.js"></script>
+    <script src="../renderer/pet-video-actions.js"></script>
+    <script src="motion-pet.js"></script>
+  </body>
+</html>

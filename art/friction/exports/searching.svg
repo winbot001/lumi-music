@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Friction - https://friction.graphics -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" height="240" xmlns:xlink="http://www.w3.org/1999/xlink" width="240">
+ <g transform="translate(0 0)">
+  <g transform="translate(0 0)">
+   <g transform="rotate(0)">
+    <g transform="scale(10 10)">
+     <g transform="skewX(0) skewY(0)">
+      <g opacity="1" transform="translate(0 0)">
+       <g id="searching">
+        <g transform="translate(0 0)">
+         <g transform="translate(0 0)">
+          <g transform="rotate(0)">
+           <g transform="scale(1 1)">
+            <g transform="skewX(0) skewY(0)">
+             <g opacity="0.42" transform="translate(0 0)">
+              <ellipse stroke-linecap="round" stroke-width="1.8" id="Circle" cx="12" ry="9.5" cy="12" rx="9.5" fill="none" stroke="rgba(60, 189, 192, 1)" stroke-linejoin="round"/>
+             </g>
+            </g>
+           </g>
+          </g>
+         </g>
+        </g>
+        <g transform="translate(0 0)">
+         <g transform="translate(0 0)">
+          <g transform="rotate(0)">
+           <g transform="scale(1 1)">
+            <g transform="skewX(0) skewY(0)">
+             <g opacity="0.45" transform="translate(0 0)">
+              <ellipse stroke-linecap="round" stroke-width="1.8" id="Circle0" cx="12" ry="5" cy="12" rx="5" fill="none" stroke="rgba(60, 189, 192, 1)" stroke-linejoin="round"/>
+             </g>
+            </g>
+           </g>
+          </g>
+         </g>
+        </g>
+        <g transform="translate(12 12)">
+         <g transform="translate(0 0)">
+          <g>
+           <animateTransform values="0;0;6.66667;13.3333;20;26.6667;33.3333;40;46.6667;53.3333;60;66.6667;73.3333;80;86.6667;93.3333;100;106.667;113.333;120;126.667;133.333;140;146.667;153.333;160;166.667;173.333;180;186.667;193.333;200;206.667;213.333;220;226.667;233.333;240;246.667;253.333;260;266.667;273.333;280;286.667;293.333;300;306.667;313.333;320;326.667;333.333;340;346.667;353.333;360" keySplines="0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1" attributeName="transform" dur="1.8s" keyTimes="0;0;0.0185185;0.037037;0.0555556;0.0740741;0.0925926;0.111111;0.12963;0.148148;0.166667;0.185185;0.203704;0.222222;0.240741;0.259259;0.277778;0.296296;0.314815;0.333333;0.351852;0.37037;0.388889;0.407407;0.425926;0.444444;0.462963;0.481481;0.5;0.518519;0.537037;0.555556;0.574074;0.592593;0.611111;0.62963;0.648148;0.666667;0.685185;0.703704;0.722222;0.740741;0.759259;0.777778;0.796296;0.814815;0.833333;0.851852;0.87037;0.888889;0.907407;0.925926;0.944444;0.962963;0.981481;1" type="rotate" repeatCount="indefinite" calcMode="spline"/>
+           <g transform="scale(1 1)">
+            <g transform="skewX(0) skewY(0)">
+             <g opacity="1" transform="translate(-12 -12)">
+              <g id="Radar">
+               <g transform="translate(0 0)">
+                <g transform="translate(0 0)">
+                 <g transform="rotate(0)">
+                  <g transform="scale(1 1)">
+                   <g transform="skewX(0) skewY(0)">
+                    <g opacity="1" transform="translate(0 0)">
+                     <path stroke-linecap="round" stroke-width="1.8" id="Path" d="M12 12C12 12 18.72 5.28 18.72 5.28C16.9374 3.49871 14.5201 2.49868 12 2.5" fill="none" fill-rule="evenodd" stroke="rgba(60, 189, 192, 1)" stroke-linejoin="round"/>
+                    </g>
+                   </g>
+                  </g>
+                 </g>
+                </g>
+               </g>
+               <g transform="translate(0 0)">
+                <g transform="translate(0 0)">
+                 <g transform="rotate(0)">
+                  <g transform="scale(1 1)">
+                   <g transform="skewX(0) skewY(0)">
+                    <g opacity="0.25" transform="translate(0 0)">
+                     <path stroke-linecap="round" stroke-width="1" id="Path0" d="M12 12C12 12 18.72 5.28 18.72 5.28C15.0095 1.5667 8.99055 1.5667 5.28 5.28C5.28 5.28 12 12 12 12Z" fill="rgba(60, 189, 192, 1)" fill-rule="evenodd" stroke="none" stroke-linejoin="round"/>
+                    </g>
+                   </g>
+                  </g>
+                 </g>
+                </g>
+               </g>
+              </g>
+             </g>
+            </g>
+           </g>
+          </g>
+         </g>
+        </g>
+        <g transform="translate(0 0)">
+         <g transform="translate(0 0)">
+          <g transform="rotate(0)">
+           <g transform="scale(1 1)">
+            <g transform="skewX(0) skewY(0)">
+             <g opacity="1" transform="translate(0 0)">
+              <ellipse stroke-linecap="round" stroke-width="1.8" id="mablip" cx="16" ry="1.4" cy="8" rx="1.4" fill="rgba(60, 189, 192, 1)" stroke="rgba(60, 189, 192, 1)" stroke-linejoin="round"/>
+             </g>
+            </g>
+           </g>
+          </g>
+         </g>
+        </g>
+       </g>
+      </g>
+     </g>
+    </g>
+   </g>
+  </g>
+ </g>
+ <defs/>
+</svg>

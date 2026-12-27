@@ -50,6 +50,9 @@ contextBridge.exposeInMainWorld('lumi', {
   },
 
   searchOnline: (payload) => ipcRenderer.invoke('online:search', payload),
+  linkedMusicConnect: payload=>ipcRenderer.invoke('linked-music:connect',payload),
+  linkedMusicDisconnect: ()=>ipcRenderer.invoke('linked-music:disconnect'),
+  linkedMusicStatus: ()=>ipcRenderer.invoke('linked-music:status'),
   probeOnline: () => ipcRenderer.invoke('online:probe'),
 
   openExternal: (url) => ipcRenderer.invoke('shell:open', url),
@@ -64,7 +67,7 @@ contextBridge.exposeInMainWorld('lumi', {
   enterMini: () => ipcRenderer.invoke('win:enter-mini'),
   exitMini: () => ipcRenderer.invoke('win:exit-mini'),
   toggleMax: () => ipcRenderer.invoke('win:toggle-max'),
-  toggleCompact: () => ipcRenderer.invoke('win:toggle-compact'),
+  toggleCompact: target => ipcRenderer.invoke('win:toggle-compact', target),
   getPinned: () => ipcRenderer.invoke('win:get-pin'),
   setWindowMaterial: (mode) => ipcRenderer.invoke('appearance:set-material', mode),
   togglePin: (force) => ipcRenderer.invoke('win:toggle-pin', force),

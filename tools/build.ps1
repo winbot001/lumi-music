@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$ElectronDist = "",
   [ValidateSet("electron37","electron45")][string]$RuntimeTarget = "electron45",
   [string]$ElectronArchive = ""
@@ -8,9 +8,9 @@ $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\portable.ps1"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$distRoot = Join-Path $projectRoot $(if($RuntimeTarget -eq 'electron45'){'dist-performance-final-agent-electron45-eval'}else{'dist-performance-final-agent'})
+$distRoot = Join-Path $projectRoot $(if($RuntimeTarget -eq 'electron45'){'dist\motion-45'}else{'dist\motion-37'})
 $runtimeVersion = if($RuntimeTarget -eq 'electron45'){'45.8.2'}else{'37.10.3'}
-$profileLabel = if($RuntimeTarget -eq 'electron45'){'Agent Performance Lab Electron45 Eval'}else{'Agent Performance Lab'}
+$profileLabel = if($RuntimeTarget -eq 'electron45'){'Motion Studio 45'}else{'Motion Studio'}
 $version = (Get-Content -Raw -Encoding UTF8 -LiteralPath "$projectRoot\package.json" | ConvertFrom-Json).version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid package version' }
 $cert = Get-LumiSigner
@@ -129,9 +129,9 @@ $files['Lumi Music.exe'] = $signedHash
 Write-LumiShortcut "$outputDir\启动 Lumi Music.lnk"
 
 $readme = @(
-  "Runtime $runtimeVersion · $profileLabel · 独立启动尚未经现场验收。Electron45 版本是兼容性候选，不是可运行正式版。",
-  '完整智能体 Agent Performance Lab 预览（独立配置）。本包为实验候选，非正式发布；Electron 37 已停止支持；Electron45 仅为兼容性候选。独立 exe 启动尚未确认。',
-  '请优先使用本机验证版快捷方式。AI 设置中的智能体能力指南包含计划、工作目录、主动检查与窗口观察入口。',
+  "Lumi Music 2.1 Motion · Electron $runtimeVersion · $profileLabel",
+  '桌宠表演、黑胶频谱、助手状态与专注计时会跟随实际事件。',
+  'AI 设置中的智能体能力指南包含计划、工作目录、主动检查与窗口观察入口。',
   "Lumi Music v$version（Windows 绿色免安装版）",
   '',
   '【启动方法】',
@@ -140,7 +140,7 @@ $readme = @(
   '3. 请保留整个文件夹结构。快捷方式图标来自 resources\app\assets\icon.ico。',
   "4. 签名主体为 $($cert.Subject)。自签证书仅在已信任它的系统上有效，Windows 仍可能显示安全提示。",
   '',
-  '【2.1 独立体验版】',
+  '【2.1 Motion】',
   "- 本版本使用独立 Lumi Music 2.1 $profileLabel 用户数据目录，不会迁移或覆盖 2.0 或其他实验版的曲库、设置或密钥。",
   '- 左侧三形态入口：音乐空间、曲库工作台、AI 桌面伴侣；共享同一播放状态。',
   '- 设置中经典、水晶、流光、暗夜材质可单独切换并实时调节；水晶模式在支持的 Windows 11 请求原生 Acrylic，实际效果受系统合成设置影响。',
@@ -200,10 +200,10 @@ Set-Content -LiteralPath (Join-Path $outputDir "使用说明.txt") -Value $readm
 foreach ($name in @('启动 Lumi Music.lnk','使用说明.txt')) {
   $files[$name] = (Get-FileHash -LiteralPath "$outputDir\$name").Hash
 }
-Copy-Payload "$projectRoot\docs\final-field-acceptance.md" '现场验收清单.md'
+Copy-Payload "$projectRoot\docs\2.1-motion.md" '现场验收清单.md'
 Assert-LumiPackage $outputDir $files $cert $version $signedHash
 
-$zipName = if($RuntimeTarget -eq 'electron45'){"Lumi-Music-v$version-agent-performance-lab-final-agent-electron45-eval.zip"}else{"Lumi-Music-v$version-agent-performance-lab-final-agent-preview.zip"}
+$zipName = if($RuntimeTarget -eq 'electron45'){"Lumi-Music-v$version-Motion-win-x64.zip"}else{"Lumi-Music-v$version-Motion-legacy37-win-x64.zip"}
 $zip = Join-Path $stage $zipName
 [IO.Compression.ZipFile]::CreateFromDirectory($outputDir, $zip, 'Optimal', $true, [Text.Encoding]::UTF8)
 $check = Join-Path $stage 'unpacked'

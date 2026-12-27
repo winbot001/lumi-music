@@ -6,6 +6,9 @@
   "main": "main.js",
   "scripts": {
     "test": "node --test",
+    "motion:art": "node tools/motion-art.cjs && node tools/motion-pet-preview.cjs",
+    "motion:build": "node tools/build-motion.cjs",
+    "motion:check": "node tools/motion-gallery-check.cjs",
     "start": "electron .",
     "pet:preview": "electron . --pet-preview",
     "snapshot": "electron . --snapshot",

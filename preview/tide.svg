@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="560" viewBox="0 0 560 560">
+<defs>
+<linearGradient id="sky" x2=".3" y2="1"><stop stop-color="#10172e"/><stop offset=".44" stop-color="#243859"/><stop offset=".72" stop-color="#7686a3"/><stop offset="1" stop-color="#f9baa0"/></linearGradient>
+<linearGradient id="water" x2=".4" y2="1"><stop stop-color="#526c87"/><stop offset="1" stop-color="#0f2334"/></linearGradient>
+<radialGradient id="glow"><stop stop-color="#ffe5be" stop-opacity=".7"/><stop offset="1" stop-color="#ffa574" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="560" height="347" fill="url(#sky)"/>
+<circle cx="357" cy="252" r="193" fill="url(#glow)"/>
+<circle cx="357" cy="252" r="64" fill="#ffe1ac"/>
+<g fill="#ecfaff"><circle cx="273" cy="60" r="1.3"/><circle cx="322" cy="145" r="1.4"/><circle cx="98" cy="140" r="1"/><circle cx="42" cy="237" r="2"/><circle cx="443" cy="94" r="2"/><circle cx="269" cy="114" r="1.5"/><circle cx="212" cy="174" r="1"/><circle cx="518" cy="51" r="1"/><path d="M175 73q0 9-8 9 8 0 8 9 0-9 8-9-8 0-8-9"/></g>
+<path fill="#586581" d="M0 305 72 263 93 275 150 243 185 275 223 268 267 301 304 292 350 319 396 294 427 300 524 227 560 245V348H0Z"/>
+<path fill="#354969" d="M0 272 43 244 136 304 186 295 256 326 276 319 333 345 426 315 455 303 485 309 560 253V349H0Z"/>
+<path fill="#1f334f" d="M0 302 127 327 185 322 300 346H0ZM382 348 446 326 484 326 560 296V350Z"/>
+<path fill="url(#water)" d="M0 346H560V560H0Z"/>
+<g fill="none" stroke-linecap="round"><path stroke="#f2bc94" stroke-width="3" d="M264 347h163m-136 6h108m-78 7h94m-82 11h45m-64 7h82m-53 6h36m-45 17h60m-44 41h12m-26-15h33"/><path opacity=".44" stroke="#a3b8d4" stroke-width="2" d="M0 365h158m54 11h63m-186 9h85m-141 14h183m13 25h46m145-53h122m-52 14h-48m-38 27h156m-80 14h-62m-194 39h145m35 12h66m-175 28h44"/></g>
+<path fill="#152437" d="M0 346 102 352 164 373 234 373 175 381 0 392ZM560 411 489 442 385 463 468 460 560 454Z"/>
+<path fill="#0c1a2a" d="M0 390q73 38 138 63l115 10-53 19 127 38 93 13 140-26v53H0Z"/>
+<g fill="#fff6e3" font-family="Georgia,serif" font-size="21" letter-spacing="7"><text x="36" y="49">TIDAL</text><text x="36" y="75">NORTH</text></g>
+<path stroke="#fff6e3" stroke-width="2" d="M37 517h54m5 0h4m5 0h8"/>
+</svg>

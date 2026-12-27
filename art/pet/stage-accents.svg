@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 192 192" stroke-linecap="round" stroke-linejoin="round">
+  <title>Lumi · Stage accents</title>
+  <desc>Four transparent 96×96 tiles. Clockwise from top left: dance, kungfu, sword flight, sword dance. The centre is left free for the original WebM clip.</desc>
+  <g id="clip-dance" transform="translate(0 0)">
+    <g data-act="dance">
+      <g class="beat-ring" fill="none">
+        <ellipse cx="48" cy="86" rx="24" ry="4.7" stroke="#13aeba" stroke-width="1.3"/>
+        <path d="M17 85c0 9 60 9 62 0" stroke="#99f9e8" stroke-width="1.8"/>
+      </g>
+      <g class="note-rise" fill="#15a9b6">
+        <path d="M9 39V27l9-2v4l-7 1v9c0 4-8 5-8 1 0-2 3-3 6-3Z"/>
+        <path d="M15 44q.5 3 3 3-2.5.5-3 4-.5-3.5-3-4 2.5 0 3-3Z" fill="#ffbd58"/>
+      </g>
+      <g class="note-rise note-rise-b" fill="#fa9c54">
+        <path d="M80 30v-9l11-3v11c0 3-7 4-7 1 0-2 2-3 5-3v-5l-7 2v7c0 3-7 4-7 1 0-2 2-3 5-3Z"/>
+        <path d="M90 37q.5 3 3 3-2.5.5-3 4-.5-3.5-3-4 2.5 0 3-3Z" fill="#56ece1"/>
+      </g>
+    </g>
+  </g>
+  <g id="clip-kungfu" transform="translate(96 0)">
+    <g data-act="kungfu">
+      <g class="chi-orbit">
+        <path d="M5 59Q-2 27 32 9 3 28 5 59Z" fill="#bb4933"/>
+        <path d="M91 37Q98 69 64 87 93 68 91 37Z" fill="#bd7931"/>
+        <path d="M12 57Q6 36 24 19m60 20q6 21-12 38" fill="none" stroke="#ffd785" stroke-width="1.4"/>
+        <circle cx="25" cy="16" r="2" fill="#f9b657"/>
+        <circle cx="71" cy="80" r="2" fill="#e45239"/>
+      </g>
+      <g class="chi-pulse" fill="none">
+        <ellipse cx="48" cy="86" rx="26" ry="4.7" stroke="#d99347" stroke-width="1.6"/>
+        <path d="M26 87c10 4 34 5 47 0" stroke="#ffe6b0" stroke-width="1.5"/>
+      </g>
+    </g>
+  </g>
+  <g id="clip-sword_dance" transform="translate(0 96)">
+    <g data-act="sword_dance">
+      <g class="blade-stroke">
+        <path d="M3 67C1 36 23 18 69 8 33 20 10 39 3 67Z" fill="#159497"/>
+        <path d="M7 66Q17 28 58 16 20 32 7 66Z" fill="#6beeeb"/>
+        <path d="M15 39Q29 19 62 12" fill="none" stroke="#b8ffff" stroke-width="1.3"/>
+        <path d="M20 16l2 6 6 2-6 2-2 6-2-6-6-2 6-2Z" fill="#ffbd56"/>
+      </g>
+      <g transform="rotate(180 48 48)">
+        <g class="blade-stroke blade-return">
+          <path d="M3 64C4 29 34 7 76 7 33 12 12 33 3 64Z" fill="#147984"/>
+          <path d="M8 59Q17 17 69 12 23 24 8 59Z" fill="#59d8d2"/>
+          <path d="M29 22Q44 11 58 11" fill="none" stroke="#dffffa" stroke-width="1.5"/>
+          <path d="M14 32l1 4 5 2-5 1-1 5-2-5-4-1 4-2Z" fill="#ffd67a"/>
+        </g>
+      </g>
+    </g>
+  </g>
+  <g id="clip-sword_flight" transform="translate(96 96)">
+    <g data-act="sword_flight">
+      <g class="flight-current" stroke="#f5fffe" stroke-width="1.8" fill="none">
+        <path d="M-4 82h25c6 0 8-7 4-9-4-1-6 2-5 4M65 84h27m-85 4h7m9 0h8M62 79h15"/>
+        <path d="M70 88h15M-9 76h16" stroke="#218891" stroke-width="1.3"/>
+      </g>
+      <g class="flight-current flight-alt" stroke="#f9fff9" stroke-width="1.4" fill="none">
+        <path d="M8 13h17q7 0 9 4M-6 18h20m2 49h-24m85-6h28M-2 23h6"/>
+      </g>
+      <g class="flight-petals" fill="#df6535">
+        <path d="M3 53q6-4 8-2-3 4-8 2Zm77 15q3-5 9-4-3 4-9 4Z"/>
+      </g>
+    </g>
+  </g>
+</svg>

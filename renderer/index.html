@@ -7,10 +7,13 @@
       content="default-src 'self'; img-src 'self' data: https: file:; media-src 'self' file: https: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:;"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Lumi Music Agent Performance Lab</title>
+    <title>Lumi Music 2.1 · Motion</title>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="pet-chat.css" />
     <link rel="stylesheet" href="material-theme.css" />
+    <link rel="stylesheet" href="motion-agent.css" />
+    <link rel="stylesheet" href="motion-player.css" />
+    <link rel="stylesheet" href="motion-focus-lyrics.css" />
   </head>
   <body>
     <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -71,7 +74,7 @@
               <button class="tl tl-zoom" data-act="max" title="最大化 / 还原窗口" aria-label="最大化"><span></span></button>
             </div>
             <div class="brand">
-              <span class="brand-dot"></span>
+              <span class="brand-dot" id="lumiMark" aria-hidden="true"></span>
               <span class="brand-name">Lumi Agent</span>
             </div>
             <button class="icon-btn drawer-close-btn" data-close-menu aria-label="关闭导航" type="button">
@@ -315,7 +318,9 @@
                     <h2>在线音乐</h2>
                   </div>
                   <div id="sourceSeg" class="seg-pill">
-                    <button class="active" data-src="itunes" type="button">Apple Music</button>
+                    <button class="active" data-src="domestic" type="button">国内音乐</button>
+                    <button data-src="linked" type="button">授权曲库</button>
+                    <button data-src="itunes" type="button">Apple Music</button>
                     <button data-src="audius" type="button">Audius</button>
                   </div>
                 </div>
@@ -326,6 +331,13 @@
                   </label>
                   <button id="onlineSubmit" class="page-add accent-primary" type="button">搜索</button>
                 </div>
+                <section id="linkedLibraryPanel" hidden style="padding:12px 0">
+                  <p class="online-hint">连接你有权访问的 HTTPS WebDAV 音乐文件夹；搜索文件名并在 Lumi 内播放。仅本次会话保留登录凭据，不从公共网页抓取音源。</p>
+                  <div class="library-tools"><label class="field"><input id="linkedLibraryUrl" type="url" aria-label="WebDAV HTTPS 音乐目录" placeholder="https://你的文件库/music/" autocomplete="off" /></label></div>
+                  <div class="library-tools"><label class="field"><input id="linkedLibraryUser" type="text" placeholder="用户名（可选）" aria-label="WebDAV 用户名" autocomplete="off" /></label><label class="field"><input id="linkedLibraryPassword" type="password" placeholder="密码（可选）" aria-label="WebDAV 密码" autocomplete="off" /></label></div>
+                  <label><input id="linkedLibraryConsent" type="checkbox" /> 我有权访问此音乐文件库，允许 Lumi 读取曲目和我选择的音频文件</label>
+                  <div class="library-tools"><button id="linkedLibraryConnect" class="page-add accent-primary" type="button">连接并索引</button><button id="linkedLibraryDisconnect" class="page-add" type="button">断开</button><span id="linkedLibraryStatus" role="status">未连接</span></div>
+                </section>
                 <div id="onlineHint" class="online-hint" role="status">选择音源，输入关键词按回车搜索</div>
                 <div id="onlineList" class="list"></div>
               </div>
@@ -444,12 +456,7 @@
                     </button>
                     <button class="setting-row" data-system-toggle="lyricsAutoFetch" type="button" aria-pressed="true">
                       <span class="setting-icon"><svg><use href="#i-note" /></svg></span>
-                      <span><b>自动联网获取歌词</b><small>本地没有同名 .lrc 时，自动到 LRCLIB / lyrics.ovh 检索逐行同步歌词</small></span>
-                      <span class="switch" aria-hidden="true"></span>
-                    </button>
-                    <button class="setting-row" data-system-toggle="lyricsAiGenerate" type="button" aria-pressed="true">
-                      <span class="setting-icon"><svg><use href="#i-robot" /></svg></span>
-                      <span><b>允许大模型生成歌词</b><small>仅在联网未找到时使用，内容可能不完全准确</small></span>
+                      <span><b>自动联网获取歌词</b><small>本地没有同名 .lrc 时，到 LRCLIB / lyrics.ovh 检索；不会让大模型编造歌词</small></span>
                       <span class="switch" aria-hidden="true"></span>
                     </button>
                   </div>
@@ -1126,6 +1133,7 @@
       <div id="companionCard" class="companion-card" hidden>
         <div class="companion-card-head">
           <div class="companion-card-title">
+            <span id="agentSignal" aria-hidden="true"></span>
             <span class="companion-chat-title">Lumi</span><span id="companionCardBadge" class="companion-card-badge" hidden></span>
             <span id="companionCardPhase" class="companion-card-phase" role="status"></span>
           </div>
@@ -1226,12 +1234,16 @@
     <script src="color-utils.js"></script>
     <script src="beat-energy.js"></script>
     <script src="player-ui-logic.js"></script>
+    <script src="agent-music-search.js"></script>
     <script src="agent-player-actions.js"></script>
     <script src="material-theme.js"></script>
     <script src="product-forms.js"></script>
     <script src="voice-input.js"></script>
     <script src="voice-output.js"></script>
     <script src="agent-eyes-ui.js"></script>
+    <script src="motion-agent.js"></script>
     <script src="app.js"></script>
+    <script src="motion-player.js"></script>
+    <script src="motion-focus-lyrics.js"></script>
   </body>
 </html>

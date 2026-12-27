@@ -1705,3 +1705,4 @@ body.focus-paused .focus-capsule { border-color: rgba(255, 255, 255, 0.16); }
 .voice-output-actions{display:flex;gap:6px;align-items:center;align-self:center;flex-shrink:0}
 .voice-output-panel #voiceOutputStatus{display:block;color:var(--text-tertiary);line-height:1.55}
 @media(max-width:640px){.voice-output-actions{align-self:flex-start}}
+.music-source-result { max-width:100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }

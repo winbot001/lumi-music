@@ -39,8 +39,8 @@
       return true;
     }
     function trigger(event){
-      const family=choose(event), manual=event?.kind==='manual', now=clock();
-      if(!family||!video||!canPlay(manual))return false;
+      const kind=event?.kind, family=choose(event), manual=kind==='manual', now=clock();
+      if(!family||!video||!canPlay(manual,kind))return false;
       if(!manual){
         if(active||now-lastAutomatic<60000||now-(familyLast.get(family)??-Infinity)<cooldowns[family])return false;
         if(event.id&&seen.has(event.id))return false;
@@ -53,7 +53,7 @@
       video.muted=true;video.loop=false;video.playbackRate=1;
       video.onplaying=()=>{
         if(token!==serial||active?.playing)return;
-        if(!canPlay(manual)){stop();return;}
+        if(!canPlay(manual,kind)){stop();return;}
         active.playing=true;
         variants.set(family,(i+1)%clips.length);
         if(!manual){
@@ -62,7 +62,7 @@
         }
         body.dataset.videoAction=family;
         body.classList.add('video-action-active');
-        try{onActive(true);}catch{}
+        try{onActive(true,kind);}catch{}
       };
       video.onended=()=>{if(token===serial)stop();};
       video.onerror=()=>{if(token===serial)stop();};

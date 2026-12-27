@@ -1,0 +1,18 @@
+/* A transparent viewport, sized to the visible part of the production rig.
+   The original head, eye, shoulder and antenna pivots stay in scene units. */
+html, body { color-scheme:light dark; background: transparent; cursor: default; overflow: hidden; }
+.scene {
+  left: calc(50% - 44px);
+  top: calc(50% - 76px);
+  transform-origin: 44px 76px;
+  transform: scale(var(--portrait-scale, 1));
+  pointer-events: none;
+}
+body.video-action-active .scene {
+  top: calc(50% - 72px);
+  transform-origin: 44px 72px;
+  transform: scale(var(--stage-scale, 1));
+}
+.pet-wrap { cursor: default; }
+.pet-action-video { box-shadow: none; }
+.pet-shadow { top: 108px; }

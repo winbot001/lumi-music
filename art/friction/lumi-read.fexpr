@@ -1,0 +1,13 @@
+[General]
+author=Lumi Music
+bindings="fps = $scene.fps;\nframe = $frame;\nbase = $value;"
+categories=Lumi
+definitions=
+description="Apply to OCR scan Y at 24 x 24. Period 1.6 s."
+highlighters=
+id=music.lumi.read
+license=MIT
+script="var t = (frame / fps / 1.6) % 1; return base + -6*Math.cos(2*Math.PI*t);"
+title=Lumi OCR scan Y
+url=
+version=1

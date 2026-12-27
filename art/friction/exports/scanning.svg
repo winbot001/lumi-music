@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Friction - https://friction.graphics -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" height="240" xmlns:xlink="http://www.w3.org/1999/xlink" width="240">
+ <g transform="translate(0 0)">
+  <g transform="translate(0 0)">
+   <g transform="rotate(0)">
+    <g transform="scale(10 10)">
+     <g transform="skewX(0) skewY(0)">
+      <g opacity="1" transform="translate(0 0)">
+       <g id="scanning">
+        <g transform="translate(0 0)">
+         <g transform="translate(0 0)">
+          <g transform="rotate(0)">
+           <g transform="scale(1 1)">
+            <g transform="skewX(0) skewY(0)">
+             <g opacity="1" transform="translate(0 0)">
+              <path stroke-linecap="round" stroke-width="1.8" id="Path" d="M3 8C3 8 3 5 3 5C3 3.66666 3.66666 3 5 3C5 3 8 3 8 3M16 3C16 3 19 3 19 3C20.3333 3 21 3.66666 21 5C21 5 21 8 21 8M3 16C3 16 3 19 3 19C3 20.3333 3.66666 21 5 21C5 21 8 21 8 21M16 21C16 21 19 21 19 21C20.3333 21 21 20.3333 21 19C21 19 21 16 21 16" fill="none" fill-rule="evenodd" stroke="rgba(60, 189, 192, 1)" stroke-linejoin="round"/>
+             </g>
+            </g>
+           </g>
+          </g>
+         </g>
+        </g>
+        <g transform="translate(0 0)">
+         <g transform="translate(0 0)">
+          <g transform="rotate(0)">
+           <g transform="scale(1 1)">
+            <g transform="skewX(0) skewY(0)">
+             <g opacity="0.55" transform="translate(0 0)">
+              <path stroke-linecap="round" stroke-width="1.8" id="Path0" d="M8 8C8 8 16 8 16 8M8 16C8 16 13 16 13 16" fill="none" fill-rule="evenodd" stroke="rgba(60, 189, 192, 1)" stroke-linejoin="round"/>
+             </g>
+            </g>
+           </g>
+          </g>
+         </g>
+        </g>
+        <g transform="translate(0 0)">
+         <g>
+          <animateTransform values="0 -6;0 -6;0 -5.94867;0 -5.79555;0 -5.54328;0 -5.19615;0 -4.76012;0 -4.24264;0 -3.65257;0 -3;0 -2.2961;0 -1.55291;0 -0.783157;0 -3.67394e-16;0 0.783157;0 1.55291;0 2.2961;0 3;0 3.65257;0 4.24264;0 4.76012;0 5.19615;0 5.54328;0 5.79555;0 5.94867;0 6;0 5.94867;0 5.79555;0 5.54328;0 5.19615;0 4.76012;0 4.24264;0 3.65257;0 3;0 2.2961;0 1.55291;0 0.783157;0 6.43125e-15;0 -0.783157;0 -1.55291;0 -2.2961;0 -3;0 -3.65257;0 -4.24264;0 -4.76012;0 -5.19615;0 -5.54328;0 -5.79555;0 -5.94867;0 -6" keySplines="0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1;0 0 1 1" attributeName="transform" dur="1.6s" keyTimes="0;0;0.0208333;0.0416667;0.0625;0.0833333;0.104167;0.125;0.145833;0.166667;0.1875;0.208333;0.229167;0.25;0.270833;0.291667;0.3125;0.333333;0.354167;0.375;0.395833;0.416667;0.4375;0.458333;0.479167;0.5;0.520833;0.541667;0.5625;0.583333;0.604167;0.625;0.645833;0.666667;0.6875;0.708333;0.729167;0.75;0.770833;0.791667;0.8125;0.833333;0.854167;0.875;0.895833;0.916667;0.9375;0.958333;0.979167;1" type="translate" repeatCount="indefinite" calcMode="spline"/>
+          <g transform="rotate(0)">
+           <g transform="scale(1 1)">
+            <g transform="skewX(0) skewY(0)">
+             <g opacity="1" transform="translate(0 0)">
+              <path stroke-linecap="round" stroke-width="1.8" id="Scan" d="M3 12C3 12 21 12 21 12" fill="none" fill-rule="evenodd" stroke="rgba(60, 189, 192, 1)" stroke-linejoin="round"/>
+             </g>
+            </g>
+           </g>
+          </g>
+         </g>
+        </g>
+       </g>
+      </g>
+     </g>
+    </g>
+   </g>
+  </g>
+ </g>
+ <defs/>
+</svg>

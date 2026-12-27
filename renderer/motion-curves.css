@@ -1,0 +1,59 @@
+/* Generated with node tools/motion-art.cjs from the Friction curve definitions. */
+@keyframes ma-orbit {
+  0% { transform:rotate(0deg); }
+  100% { transform:rotate(360deg); }
+}
+@keyframes ma-bob {
+  0% { transform:translateY(0px); }
+  4.167% { transform:translateY(-0.001px); }
+  8.333% { transform:translateY(-0.017px); }
+  12.5% { transform:translateY(-0.081px); }
+  16.667% { transform:translateY(-0.237px); }
+  20.833% { transform:translateY(-0.522px); }
+  25% { transform:translateY(-0.95px); }
+  29.167% { transform:translateY(-1.505px); }
+  33.333% { transform:translateY(-2.137px); }
+  37.5% { transform:translateY(-2.769px); }
+  41.667% { transform:translateY(-3.308px); }
+  45.833% { transform:translateY(-3.672px); }
+  50% { transform:translateY(-3.8px); }
+  54.167% { transform:translateY(-3.672px); }
+  58.333% { transform:translateY(-3.308px); }
+  62.5% { transform:translateY(-2.769px); }
+  66.667% { transform:translateY(-2.137px); }
+  70.833% { transform:translateY(-1.505px); }
+  75% { transform:translateY(-0.95px); }
+  79.167% { transform:translateY(-0.522px); }
+  83.333% { transform:translateY(-0.237px); }
+  87.5% { transform:translateY(-0.081px); }
+  91.667% { transform:translateY(-0.017px); }
+  95.833% { transform:translateY(-0.001px); }
+  100% { transform:translateY(0px); }
+}
+@keyframes ma-read {
+  0% { transform:translateY(-6px); }
+  4.167% { transform:translateY(-5.796px); }
+  8.333% { transform:translateY(-5.196px); }
+  12.5% { transform:translateY(-4.243px); }
+  16.667% { transform:translateY(-3px); }
+  20.833% { transform:translateY(-1.553px); }
+  25% { transform:translateY(0px); }
+  29.167% { transform:translateY(1.553px); }
+  33.333% { transform:translateY(3px); }
+  37.5% { transform:translateY(4.243px); }
+  41.667% { transform:translateY(5.196px); }
+  45.833% { transform:translateY(5.796px); }
+  50% { transform:translateY(6px); }
+  54.167% { transform:translateY(5.796px); }
+  58.333% { transform:translateY(5.196px); }
+  62.5% { transform:translateY(4.243px); }
+  66.667% { transform:translateY(3px); }
+  70.833% { transform:translateY(1.553px); }
+  75% { transform:translateY(0px); }
+  79.167% { transform:translateY(-1.553px); }
+  83.333% { transform:translateY(-3px); }
+  87.5% { transform:translateY(-4.243px); }
+  91.667% { transform:translateY(-5.196px); }
+  95.833% { transform:translateY(-5.796px); }
+  100% { transform:translateY(-6px); }
+}

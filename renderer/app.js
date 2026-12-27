@@ -42,7 +42,7 @@ const state = {
   isMorphing: false,
   cmdOpen: false,
   cmdIdx: 0,
-  onlineSource: 'itunes',
+  onlineSource: 'domestic',
   onlineItems: [],
   navDrawerWidth: 224,
   settingsDrawerWidth: 288,
@@ -66,7 +66,7 @@ const state = {
     companionNativeSearch: false,
     // Phase 9：自动联网歌词与大模型兜底歌词默认开启，与默认设置保持一致。
     lyricsAutoFetch: true,
-    lyricsAiGenerate: true,
+    lyricsAiGenerate: false,
   },
   shortcutStatuses: [],
   systemStatus: null,
@@ -852,7 +852,7 @@ const lyricsState = {
   synced: false,
   lines: [],
   activeIdx: 0,
-  // Phase 9：歌词来源（local / network / ai），驱动歌词区角标；空串表示无歌词。
+  // 歌词来源（local / network），空串表示无歌词。
   source: '',
   // Phase 7：最近一次真正渲染出来的高亮行，供桌面歌词窗推送使用。
   lastActiveIdx: 0,
@@ -871,17 +871,10 @@ function fetchLyricsFromBridge(payload) {
   return window.lumi.lyricsFetch(payload);
 }
 
-function generateLyricsFromBridge(payload) {
-  const bridge = window.__lyricsSnapshotBridge;
-  if (bridge && typeof bridge.aiGenerate === 'function') return bridge.aiGenerate(payload);
-  return window.lumi.lyricsAiGenerate(payload);
-}
-
 // 歌词来源角标：低调小字，只在真的拿到歌词时出现。
 const LYRICS_SOURCE_LABELS = Object.freeze({
   local: '本地歌词',
   network: '联网歌词',
-  ai: 'AI 生成（可能不完全准确）',
 });
 
 function setLyricsSource(kind) {
@@ -901,7 +894,7 @@ function setLyricsSource(kind) {
 }
 
 function cacheLyricsEntry(trackId, entry) {
-  if (!trackId) return;
+  if (!trackId || !entry?.synced || !['local','network'].includes(entry.source)) return;
   if (lyricsCache.size >= 64) lyricsCache.delete(lyricsCache.keys().next().value);
   lyricsCache.set(trackId, entry);
 }
@@ -916,7 +909,8 @@ function buildPendingLyrics(t) {
 }
 
 function applySyncedLyrics(trackId, lines, source, token) {
-  if (token !== lyricsReqToken) return;
+  if (token !== lyricsReqToken || !['local','network'].includes(source) ||
+      (source === 'network' && state.systemSettings.lyricsAutoFetch === false)) return;
   cacheLyricsEntry(trackId, { synced: true, lines, source });
   lyricsState.synced = true;
   lyricsState.lines = lines;
@@ -1086,6 +1080,7 @@ function renderSyncedLyrics(containers, lines, activeIdx, force) {
       node.tabIndex = clipped ? -1 : 0;
       node.classList.toggle('is-offscreen', clipped);
     });
+    window.LumiFocusLyrics?.line(box, nodes[activeIdx], lyricsState.trackId, activeIdx, state.playing && !audio.paused);
   });
 }
 
@@ -1169,23 +1164,9 @@ async function loadTrackLyrics(t) {
     return;
   }
 
-  if (lyricsCache.has(tid)) {
-    const cached = lyricsCache.get(tid);
-    lyricsState.synced = cached.synced;
-    lyricsState.lines = cached.lines;
-    lyricsState.activeIdx = 0;
-    setLyricsSource(cached.source || '');
-    renderLyrics(audio.currentTime || 0, true);
-    return;
-  }
-
   const canNetwork = state.systemSettings.lyricsAutoFetch !== false
     && ((window.__lyricsSnapshotBridge && typeof window.__lyricsSnapshotBridge.fetch === 'function')
       || (window.lumi && typeof window.lumi.lyricsFetch === 'function'));
-  const canAi = canNetwork
-    && state.systemSettings.lyricsAiGenerate !== false
-    && ((window.__lyricsSnapshotBridge && typeof window.__lyricsSnapshotBridge.aiGenerate === 'function')
-      || (window.lumi && typeof window.lumi.lyricsAiGenerate === 'function'));
 
   // 先画占位，避免切歌的瞬间歌词区空白；联网取词期间多一行「正在寻找歌词…」。
   lyricsState.synced = false;
@@ -1206,8 +1187,22 @@ async function loadTrackLyrics(t) {
     } catch {}
   }
 
+  if (token !== lyricsReqToken) return;
+  // Read the matching local sidecar first, even if an old network lyric was cached.
+  // Ignore retired model/negative entries and do not surface network cache while disabled.
+  const cached = lyricsCache.get(tid);
+  if (cached && !['local','network'].includes(cached.source)) lyricsCache.delete(tid);
+  if (canNetwork && state.systemSettings.lyricsAutoFetch !== false && cached?.synced && cached.source === 'network') {
+    lyricsState.synced = true;
+    lyricsState.lines = cached.lines;
+    lyricsState.activeIdx = 0;
+    setLyricsSource('network');
+    renderLyrics(audio.currentTime || 0, true);
+    return;
+  }
+
   // 2) 联网检索（LRCLIB 优先，lyrics.ovh 兜底），主进程负责缓存与出网开关。
-  if (canNetwork) {
+  if (canNetwork && state.systemSettings.lyricsAutoFetch !== false) {
     try {
       const result = await fetchLyricsFromBridge({
         title: t.title || '',
@@ -1215,42 +1210,22 @@ async function loadTrackLyrics(t) {
         duration: Number(t.duration) || 0,
       });
       if (token !== lyricsReqToken) return;
-      if (result && result.ok && result.syncedLrc) {
+      if (state.systemSettings.lyricsAutoFetch !== false && result?.ok && result.syncedLrc && ['lrclib','lyricsovh'].includes(result.source)) {
         const parsed = parseLrc(result.syncedLrc);
         if (parsed.length) {
-          applySyncedLyrics(tid, parsed, result.source === 'ai' ? 'ai' : 'network', token);
+          applySyncedLyrics(tid, parsed, 'network', token);
           return;
         }
       }
     } catch {}
   }
 
-  // 3) 大模型生成：仅在前两级都未命中、且用户开启「允许大模型生成歌词」时调用。
-  if (canAi && token === lyricsReqToken) {
-    try {
-      const result = await generateLyricsFromBridge({
-        title: t.title || '',
-        artist: t.artist || '',
-        duration: Number(t.duration) || 0,
-      });
-      if (token !== lyricsReqToken) return;
-      if (result && result.ok && result.syncedLrc) {
-        const parsed = parseLrc(result.syncedLrc);
-        if (parsed.length) {
-          applySyncedLyrics(tid, parsed, 'ai', token);
-          return;
-        }
-      }
-    } catch {}
-  }
-
-  // 4) 全部未命中：回到「歌名 + 歌手」，无角标、无报错。
+  // 3) 没有找到歌词：安静回退，不生成，也不永久缓存未命中。
   if (token === lyricsReqToken) {
     lyricsState.synced = false;
     lyricsState.lines = buildFallbackLyrics(t);
     lyricsState.activeIdx = 0;
     setLyricsSource('');
-    cacheLyricsEntry(tid, { synced: false, lines: lyricsState.lines, source: '' });
     renderLyrics(audio.currentTime || 0, true);
   }
 }
@@ -1800,8 +1775,8 @@ function makeFrequentRow(entry) {
 
   const count = document.createElement('span');
   count.className = 'frequent-count';
-  count.textContent = `${entry.count} 次`;
-  count.title = `已听 ${entry.count} 次`;
+  count.textContent = `${entry.count} 段`;
+  count.title = '听歌统计记录，不是歌曲播放次数';
 
   const tools = document.createElement('div');
   tools.className = 'row-tools';
@@ -2114,25 +2089,23 @@ function playFromList(track, list) {
 }
 
 function filteredLibrary() {
-  const q = ($('#libSearch')?.value || '').trim().toLowerCase();
-  return q
-    ? state.library.filter((t) =>
-        t.title.toLowerCase().includes(q) ||
-        (t.artist || '').toLowerCase().includes(q) ||
-        (t.album || '').toLowerCase().includes(q)
-      )
-    : state.library.slice();
+  const q = ($('#libSearch')?.value || '').trim();
+  return q ? state.library.filter(playerUi.createTrackSearchPredicate(q)) : state.library.slice();
 }
 
 // --------------------------------------------------------------- playback
 
-function playTrack(track, queue, autoplay = true, recovering = false) {
-  if (!track) return;
+function playTrack(track, queue, autoplay = true, recovering = false, exact = false) {
+  if (!track) return false;
   if (!playerUi.hasSource(track)) {
     toast('音源不可用，请移除失效条目或重新导入');
-    return;
+    return false;
   }
-  if(!recovering) failedPlaybackTracks.clear();
+  if(!recovering) {
+    failedPlaybackTracks.clear();
+    if(autoplay) beginPlaybackRun(exact);
+    else finishPlaybackRun(false);
+  }
   playbackIntent=autoplay;
   if (queue && queue.length) {
     state.queue = queue.filter(playerUi.hasSource);
@@ -2161,6 +2134,19 @@ let playRequest = 0;
 let playPending = false;
 let playStartupTimer=null,playbackIntent=false,mediaEpoch=0,failedMediaEpoch=-1;
 const failedPlaybackTracks=new Set();
+// One startup receipt spans the whole recovery chain, not a failed candidate.
+let playbackRun = null;
+function finishPlaybackRun(ok) {
+  if (!playbackRun) return;
+  const run=playbackRun;playbackRun=null;run.resolve(ok===true);
+}
+function beginPlaybackRun(exact=false) {
+  finishPlaybackRun(false);
+  let resolve;
+  const promise=new Promise(done=>{resolve=done;});
+  playbackRun={exact,promise,resolve};
+  return playbackRun;
+}
 
 function setPlayPending(pending) {
   playPending = pending;
@@ -2197,7 +2183,7 @@ function stopForPlaybackFailure(error) {
   if (!audio.src || !state.current || failedMediaEpoch===mediaEpoch) return;
   failedMediaEpoch=mediaEpoch;
   const failedTrack=state.current;
-  const shouldSkip=playbackIntent&&playerUi.isSkippablePlaybackFailure(error,audio.error,failedTrack);
+  const shouldSkip=playbackIntent&&!playbackRun?.exact&&playerUi.isSkippablePlaybackFailure(error,audio.error,failedTrack);
   const request=++playRequest;
   setPlayPending(false);
   stopBeatDetector();
@@ -2218,41 +2204,51 @@ function stopForPlaybackFailure(error) {
       setPlayPending(true);toast(`《${title}》无法播放，已跳过`);
       // The error event and rejected play promise can race; consume a source
       // epoch once and check the intent/request again before advancing.
-      queueMicrotask(()=>{if(request!==playRequest||!playbackIntent||state.current!==failedTrack)return;const nextIndex=state.queue.findIndex(t=>t.id===candidate.id);if(nextIndex<0||failedPlaybackTracks.has(candidate.id)||!playerUi.hasSource(candidate)){playbackIntent=false;setPlayPending(false);toast('没有可继续播放的歌曲');return;}void playTrack(candidate,null,true,true);});
+      queueMicrotask(()=>{if(request!==playRequest||!playbackIntent||state.current!==failedTrack)return;const nextIndex=state.queue.findIndex(t=>t.id===candidate.id);if(nextIndex<0||failedPlaybackTracks.has(candidate.id)||!playerUi.hasSource(candidate)){playbackIntent=false;setPlayPending(false);finishPlaybackRun(false);toast('没有可继续播放的歌曲');return;}void playTrack(candidate,null,true,true);});
       return;
     }
-    playbackIntent=false;toast('剩余队列没有可播放的歌曲，已停止');return;
+    playbackIntent=false;finishPlaybackRun(false);toast('剩余队列没有可播放的歌曲，已停止');return;
   }
-  playbackIntent=false;
+  playbackIntent=false;finishPlaybackRun(false);
   if (lastPlaybackFailure.key === failureKey && now - lastPlaybackFailure.at < 1500) return;
   lastPlaybackFailure = { key: failureKey, at: now };
   toast(`《${title}》无法播放：${reason}`);
 }
 
-async function play(continuing = false) {
-  if (!state.current) return;
-  if (!state.current.stream) return toast('音源不可用，请移除失效条目或重新导入');
+function play(continuing = false) {
+  if (!state.current) return false;
+  if (!state.current.stream) {toast('音源不可用，请移除失效条目或重新导入');return false;}
+  if (!continuing || !playbackRun) beginPlaybackRun();
+  const run=playbackRun;
   if(!continuing){failedPlaybackTracks.clear();if(audio.error||failedMediaEpoch===mediaEpoch)loadTrackSource(state.current);}
   playbackIntent=true;
   const request = ++playRequest;
   setPlayPending(false);
   setPlayPending(true);
   if(state.current.kind==='local')playStartupTimer=setTimeout(()=>{if(request===playRequest&&playPending&&playbackIntent)stopForPlaybackFailure({name:'PlaybackTimeoutError'});},12000);
-  ensureGraph();
-  try {
-    if (ctx && ctx.state === 'suspended') await ctx.resume();
-    if (request !== playRequest) return;
-    await audio.play();
-  } catch (err) {
-    if (request !== playRequest || err?.name === 'AbortError') return;
-    console.warn('[play] blocked', err);
-    stopForPlaybackFailure(err);
-  } finally {
-    if (request === playRequest) setPlayPending(false);
-  }
+  void (async()=>{
+    try {
+      ensureGraph();
+      if (ctx && ctx.state === 'suspended') await ctx.resume();
+      if (request !== playRequest) return;
+      await audio.play();
+      if (request===playRequest && state.playing && !audio.paused) {
+        setPlayPending(false);finishPlaybackRun(true);
+      }
+    } catch (err) {
+      if (request !== playRequest) return;
+      if (err?.name === 'AbortError') {
+        playbackIntent=false;setPlayPending(false);finishPlaybackRun(false);return;
+      }
+      console.warn('[play] blocked', err);
+      stopForPlaybackFailure(err);
+    }
+  })();
+  return run.promise;
 }
 
 function pause() {
+  finishPlaybackRun(false);
   playbackIntent=false;failedPlaybackTracks.clear();
   ++playRequest;
   setPlayPending(false);
@@ -2351,9 +2347,10 @@ audio.addEventListener('ended', () => {
   next(true);
 });
 audio.addEventListener('playing', () => {
-  if (audio.paused) return;
+  if (audio.paused || !playbackIntent) return;
   setPlayPending(false);
   state.playing = true;
+  finishPlaybackRun(true);
   startBeatDetector();
   startVisualizer();
   renderPlayIcons();
@@ -2418,7 +2415,10 @@ const volPopMute = $('#volPopMute');
 const volumeControl = $('#volumeControl');
 
 let lastPublishedVolume = '';
+let focusMuteOwned = false;
 function paintVolume() {
+  // Any real unmute (button, slider, explicit volume command) relinquishes focus ownership.
+  if (!state.muted) focusMuteOwned = false;
   const percentage = state.muted ? 0 : Math.round(state.volume * 100);
   const icon = state.muted ? 'i-volume-off' : 'i-volume';
   volFill.style.width = percentage + '%';
@@ -2463,6 +2463,21 @@ function toggleMute() {
   } else {
     if (state.volume > 0) state.lastVolume = state.volume;
     state.muted = true;
+  }
+  paintVolume();
+  persistSoon();
+}
+// Internal focus commands never touch volume or lastVolume and only release
+// the temporary flag they actually acquired, not a manual/pre-existing mute.
+function setFocusMute(muted) {
+  if (muted) {
+    if (state.muted) return;
+    focusMuteOwned = true;
+    state.muted = true;
+  } else {
+    if (!focusMuteOwned) return;
+    focusMuteOwned = false;
+    state.muted = false;
   }
   paintVolume();
   persistSoon();
@@ -2564,6 +2579,24 @@ const SETTINGS_WIDTH_RANGE = { min: 260, max: 360, def: 288 };
 
 function isWideLayout() { return window.innerWidth >= WIDE_BREAKPOINT; }
 
+let compactIntent = null;
+let expandedNarrowWidth = null;
+function compactActionTarget() {
+  if (compactIntent) return compactIntent === 'compact' ? 'wide' : 'compact';
+  if (expandedNarrowWidth !== null && window.innerWidth !== expandedNarrowWidth) expandedNarrowWidth = null;
+  return isWideLayout() || expandedNarrowWidth !== null ? 'compact' : 'wide';
+}
+function syncCompactToggle() {
+  const target = compactActionTarget();
+  const compactBtn = $('#btnCompact');
+  if (compactBtn) {
+    compactBtn.classList.toggle('active', target === 'wide');
+    compactBtn.title = target === 'compact' ? '切换到紧凑迷你窗' : '切换回宽屏窗口';
+  }
+  const compactVal = $('#settingsCompactVal');
+  if (compactVal) compactVal.textContent = target === 'compact' ? '切到迷你窗' : '切到宽屏';
+}
+
 function syncScrim() {
   const navOpen = !isWideLayout() && $('#navMenu').classList.contains('open');
   $('#menuScrim').classList.toggle('show', navOpen || state.queueOpen);
@@ -2572,13 +2605,7 @@ function syncScrim() {
 function syncLayoutTier() {
   const wide = isWideLayout();
   const nav = $('#navMenu');
-  const compactBtn = $('#btnCompact');
-  if (compactBtn) {
-    compactBtn.classList.toggle('active', !wide);
-    compactBtn.title = wide ? '切换到紧凑迷你窗' : '切换回宽屏窗口';
-  }
-  const compactVal = $('#settingsCompactVal');
-  if (compactVal) compactVal.textContent = wide ? '切到迷你窗' : '切到宽屏';
+  syncCompactToggle();
   if (wide) {
     nav.classList.remove('open');
     nav.setAttribute('aria-hidden', 'false');
@@ -2851,7 +2878,9 @@ function syncSystemSettingsUI() {
 function applySystemStatus(status) {
   if (!status || typeof status !== 'object') return;
   state.systemStatus = status;
-  if (status.settings) state.systemSettings = { ...state.systemSettings, ...status.settings };
+  const previousLyricsFetch = state.systemSettings.lyricsAutoFetch;
+  if (status.settings) state.systemSettings = { ...state.systemSettings, ...status.settings, lyricsAiGenerate:false };
+  if (previousLyricsFetch !== state.systemSettings.lyricsAutoFetch && state.current) void loadTrackLyrics(state.current);
   if (!state.systemSettings.voiceInputEnabled) voiceCapture?.cancel('disabled');
   if (Array.isArray(status.shortcuts)) state.shortcutStatuses = status.shortcuts;
   // Phase 7：歌词窗 / 在场守卫 / 可选模型对话的真实状态都在同一份 status 里。
@@ -2872,13 +2901,15 @@ async function refreshSystemStatus() {
 }
 
 async function toggleSystemSetting(key) {
-  if (!(key in state.systemSettings)) return;
+  if (!(key in state.systemSettings) || key === 'lyricsAiGenerate') return;
   state.systemSettings = { ...state.systemSettings, [key]: !state.systemSettings[key] };
+  if (key==='lyricsAutoFetch' && !state.systemSettings[key] && state.current) void loadTrackLyrics(state.current);
   syncSystemSettingsUI();
   try {
     // 配置统一走 state:save 持久化；主进程收到 settings patch 后即时重算快捷键 / 托盘 / 自启。
     await window.lumi.saveState({ settings: { [key]: state.systemSettings[key] } });
     await refreshSystemStatus();
+    if (key==='lyricsAutoFetch' && state.systemSettings[key] && state.current) void loadTrackLyrics(state.current);
   } catch {
     toast('设置保存失败，请重试');
     await refreshSystemStatus();
@@ -2899,7 +2930,6 @@ async function toggleSystemSetting(key) {
     companionAiEnabled: state.systemSettings.companionAiEnabled ? '已开启模型陪聊' : '已回到本地大脑',
     sfxEnabled: state.systemSettings.sfxEnabled ? '已开启轻拟声音效' : '已关闭轻拟声音效',
     lyricsAutoFetch: state.systemSettings.lyricsAutoFetch ? '已开启自动联网歌词' : '已关闭自动联网歌词',
-    lyricsAiGenerate: state.systemSettings.lyricsAiGenerate ? '已允许大模型生成歌词' : '已关闭大模型生成歌词',
   };
   toast(messages[key] || '设置已更新');
 }
@@ -3347,6 +3377,7 @@ async function sendOcrAnalysis(){
 function clearEyeOcr(){
   resetOcrAnalysis(true);
   eyeOcrEpoch++;eyeOcrToken=null;eyeOcrExpiry=0;clearTimeout(eyeOcrTimer);eyeOcrTimer=null;
+  window.LumiAgentMotion?.scan(false);
   const panel=$('#agentEyesOcrPanel'),text=$('#agentEyesOcrText'),status=$('#agentEyesOcrStatus'),btn=$('#agentEyesOcr');
   if(panel)panel.hidden=true;if(text){text.textContent='';text.hidden=true;}if(status)status.textContent='仅本机识别当前预览，不上传或存入聊天。每张截图识别一次；换语言请重新截取。';if(btn)btn.disabled=true;
   const copy=$('#agentEyesOcrCopy'),clear=$('#agentEyesOcrClear');if(copy)copy.hidden=true;if(clear)clear.hidden=true;
@@ -3361,11 +3392,12 @@ async function recognizeEyePreview(){
   const img=$('#agentEyesPreview'),button=$('#agentEyesOcr'),status=$('#agentEyesOcrStatus'),text=$('#agentEyesOcrText');
   if(img.hidden||button.disabled||!eyeOcrToken||Date.now()>=eyeOcrExpiry){clearEyeOcr();return;}
   const token=eyeOcrToken,epoch=eyeOcrEpoch;button.disabled=true;$('#agentEyesOcrLang').disabled=true;status.textContent='正在本机识别文字…';text.hidden=true;text.textContent='';
+  window.LumiAgentMotion?.scan(true);
   try{const result=await window.lumi.eyesOcr({token,image:img.src,language:$('#agentEyesOcrLang').value});if(epoch!==eyeOcrEpoch||token!==eyeOcrToken)return;
     if(result?.ok){text.textContent=result.text||'';text.hidden=!result.text?.trim();status.textContent=result.text?.trim()?'本机文字识别完成'+(result.truncated?'（结果已截取）':'')+'。请核对文字；没有执行或上传。':'未识别到文字。';$('#agentEyesOcrCopy').hidden=!result.text?.trim();$('#agentEyesOcrClear').hidden=false;$('#agentOcrAnalysis').hidden=!result.text?.trim();}
     else{status.textContent=result?.reason==='language-unavailable'?'此语言的本机识别引擎不可用。':'本地识别未完成，请重新截取窗口后再试。';$('#agentEyesOcrClear').hidden=false;}
   }catch{if(epoch===eyeOcrEpoch)status.textContent='本地识别未完成，请重新截取后再试。';}
-  finally{if(epoch===eyeOcrEpoch)$('#agentEyesOcrLang').disabled=false;}
+  finally{if(epoch===eyeOcrEpoch){$('#agentEyesOcrLang').disabled=false;window.LumiAgentMotion?.scan(false);}}
 }
 async function copyEyeOcr(){if(!eyeOcrToken||Date.now()>=eyeOcrExpiry)return;const epoch=eyeOcrEpoch;try{const r=await window.lumi.eyesOcrCopy(eyeOcrToken);if(epoch===eyeOcrEpoch)$('#agentEyesOcrStatus').textContent=r?.ok?'已复制到本机剪贴板。':'未复制：结果已过期或不可用。';}catch{if(epoch===eyeOcrEpoch)$('#agentEyesOcrStatus').textContent='复制未完成。';}}
 function closeEyesPanel(){
@@ -3492,6 +3524,12 @@ function renderAgentControls(result) {
     b.textContent=label;b.addEventListener('click',()=>{if(!phase7.sending)submitCompanionText(command,label);});
     return b;
   };
+  if(result?.route==='local-music-search'){
+    for(const item of (result.musicChoices||[]).slice(0,8)){if(Number.isInteger(item.index)&&/^[a-f0-9]{32}$/.test(item.token))wrap.append(button('播放 '+item.index+' · '+item.title+(item.artist?' / '+item.artist:'')+(item.source==='已连接曲库'?'（网络曲库）':''),'点播候选 '+item.index+' '+item.token));}
+    for(const row of window.LumiMusicSearch.pageResults(result.musicResults)){const b=document.createElement('button');b.type='button';b.className='companion-card-action music-source-result';b.textContent=row.source+' · '+row.title;b.title='打开公开曲目网页（非 Lumi 音源）';b.onclick=()=>window.lumi.openExternal(row.url);wrap.append(b);}
+    for(const link of window.LumiMusicSearch.links(result.musicQuery)){const b=document.createElement('button');b.type='button';b.className='companion-card-action';b.textContent='前往 '+link.label;b.title='在外部网页搜索（不直接播放）';b.onclick=()=>window.lumi.openExternal(link.url);wrap.append(b);}
+    wrap.hidden=wrap.children.length===0;return;
+  }
   if(typeof id==='string'&&/^[a-z0-9-]{1,40}$/i.test(id)){
     wrap.hidden=false;
     const isPlan=plan?.state==='awaiting-confirmation';
@@ -3580,6 +3618,7 @@ function renderCompanionSources(sources, wrap = $('#companionSources')) {
 
 function setCompanionCardState(options) {
   const config = options && typeof options === 'object' ? options : {};
+  window.LumiAgentMotion?.phase(config.motion, config.progress);
   const badge = $('#companionCardBadge');
   const phase = $('#companionCardPhase');
   if (badge && typeof config.badge === 'string') badge.textContent = badge.title = config.badge;
@@ -3725,7 +3764,7 @@ function finishCompanionRequest(request, result) {
   }
   const reply = typeof result?.reply === 'string' ? result.reply : '';
   if (!result?.ok || !(reply || phase7.streamRaw).trim()) {
-    setCompanionCardState({ badge: '回答中断' });
+    setCompanionCardState({ badge: '回答中断', motion: 'failed' });
     renderCompanionNotice({ tone: 'warn', message: '未收到完整回答，请重试。', action: 'retry' });
     renderCompanionBody(phase7.streamRaw, follow);
     return;
@@ -3736,7 +3775,8 @@ function finishCompanionRequest(request, result) {
   const count = renderCompanionSources(result.sources);
   renderCompanionNotice(result.routeNotice);
   const model = (result.source === 'model'||result.source === 'memory-model') ? companionModelLabel() : '本地回答';
-  setCompanionCardState({ badge: count ? model + ' · 已联网' : model });
+  setCompanionCardState({ badge: count ? model + ' · 已联网' : model,
+    motion: window.LumiAgentMotion?.outcome(result, request.executing) });
   renderCompanionBody(phase7.streamRaw, follow);
   $('#companionCopy').hidden = !phase7.streamRaw.trim();
 }
@@ -3860,7 +3900,7 @@ async function submitCompanionText(rawText, displayText) {
   renderCompanionNotice(null);
   renderCompanionBody('', true);
   const ready = phase7.companion?.enabled && phase7.companion.configured;
-  setCompanionCardState({ badge: ready ? companionModelLabel() : '本地回答', phase: '正在理解…' });
+  setCompanionCardState({ badge: ready ? companionModelLabel() : '本地回答', phase: '正在理解…', motion: 'thinking' });
   $('#companionInput').focus();
   let result;
   try {
@@ -3952,6 +3992,7 @@ function bindVoiceInput() {
       const active = phase !== 'idle';
       card?.classList.toggle('is-voice-active', active);
       button.textContent = phase === 'recording' ? '转写' : phase === 'transcribing' ? '转写中' : phase === 'requesting' ? '麦克风' : '语音';
+      window.LumiAgentMotion?.voice(phase);
       button.setAttribute('aria-pressed', String(active));
       button.disabled = phase === 'requesting' || phase === 'transcribing';
       cancel.hidden = !active;
@@ -4470,17 +4511,23 @@ if (typeof window.lumi.onCompanionDelta === 'function') {
     }
     if (payload.reasoning) {
       phase7.streamReasoning += String(payload.reasoning);
-      setCompanionCardState({ phase: '思考中…', phaseLive: true });
+      setCompanionCardState({ phase: '思考中…', phaseLive: true, motion: 'thinking' });
     }
   });
 }
 if (typeof window.lumi.onCompanionPhase === 'function') {
   window.lumi.onCompanionPhase((payload) => {
     if (!acceptsCompanionEvent(payload) || phase7.request.stopping) return;
-    if (payload.phase === 'searching') setCompanionCardState({ phase: '正在联网搜索…', phaseLive: true });
-    else if (payload.phase === 'executing') {const {step,total}=payload.progress||{};const valid=Number.isInteger(step)&&Number.isInteger(total)&&step>0&&total>=step&&total<=6;setCompanionCardState({phase:valid?'正在处理 '+step+'/'+total:'正在处理…',phaseLive:true});}
+    if (payload.phase === 'searching') setCompanionCardState({ phase: '正在联网搜索…', phaseLive: true, motion: 'searching' });
+    else if (payload.phase === 'executing') {
+      const { step, total } = payload.progress || {};
+      const valid = Number.isInteger(step) && Number.isInteger(total) && step > 0 && total >= step && total <= 6;
+      phase7.request.executing = true;
+      setCompanionCardState({phase:valid?'正在处理 '+step+'/'+total:'正在处理…',phaseLive:true,
+        motion: 'executing', progress: valid ? { step, total } : null});
+    }
     else if (payload.phase === 'thinking') {
-      setCompanionCardState({ phase: '思考中…', phaseLive: true });
+      setCompanionCardState({ phase: '思考中…', phaseLive: true, motion: 'thinking' });
     } else if (payload.phase === 'done') setCompanionCardState({ phase: '', phaseLive: false });
   });
 }
@@ -4571,6 +4618,7 @@ window.__companionPreview = (mode) => {
   setCompanionCardState({
     badge: 'DeepSeek · 已联网 (3 条来源)',
     phase: mode === 'done' ? '' : '思考中…',
+    motion: mode === 'done' ? 'idle' : 'thinking',
     phaseLive: mode !== 'done',
   });
   const phase = $('#companionCardPhase');
@@ -4712,6 +4760,7 @@ function renderFocusUI() {
     else if (phase === 'completed') status.innerHTML = '本轮完成 · 累计 <strong>' + completedCount + '</strong> 轮';
     else status.textContent = '未开始 · 准备好就按下';
   }
+  window.LumiFocusLyrics?.focus(snapshot);
 }
 
 async function refreshFocusState() {
@@ -4820,19 +4869,28 @@ async function togglePinWindow(force) {
 let morphSeq = 0;
 async function toggleCompactMode() {
   const seq = ++morphSeq;
-  const goingCompact = isWideLayout();
+  const target = compactActionTarget();
+  const goingCompact = target === 'compact';
+  compactIntent = target;
+  expandedNarrowWidth = null;
+  syncCompactToggle();
   closeOverlays();
   state.isMorphing = true;
   document.body.classList.remove('morph-to-compact', 'morph-to-wide');
   document.body.classList.add(goingCompact ? 'morph-to-compact' : 'morph-to-wide');
+  let result;
   try {
-    if (window.lumi.toggleCompact) await window.lumi.toggleCompact();
+    if (window.lumi.toggleCompact) result = await window.lumi.toggleCompact(target);
   } finally {
     if (seq !== morphSeq) return;
+    compactIntent = null;
+    if (target === 'wide' && result?.compact === false && !result.cancelled && !isWideLayout()) expandedNarrowWidth = window.innerWidth;
     state.isMorphing = false;
     document.body.classList.remove('morph-to-compact', 'morph-to-wide');
     syncLayoutTier();
     requestAnimationFrame(() => {
+      if (seq !== morphSeq) return;
+      if (target === 'wide' && result?.compact === false && !result.cancelled && !isWideLayout()) expandedNarrowWidth = window.innerWidth;
       syncLayoutTier();
       if (state.tab === 'library') scheduleLibraryPaint(true);
       if (isVisualizerVisible()) {
@@ -5096,7 +5154,7 @@ function buildCommands(query) {
   ];
   const songPool = state.library.concat(state.onlineItems);
   const matchedSongs = songPool
-    .filter((t) => !q || t.title.toLowerCase().includes(q) || (t.artist || '').toLowerCase().includes(q) || (t.album || '').toLowerCase().includes(q))
+    .filter(playerUi.createTrackSearchPredicate(q))
     .slice(0, q ? 12 : 4)
     .map((t) => ({
       label: `播放：${t.title}${t.artist ? ' — ' + t.artist : ''}`,
@@ -5420,6 +5478,7 @@ async function importPaths(paths) {
 }
 
 function releaseCurrentTrack() {
+  finishPlaybackRun(false);
   playbackIntent=false;failedPlaybackTracks.clear();++mediaEpoch;failedMediaEpoch=-1;
   ++playRequest;
   setPlayPending(false);
@@ -5571,6 +5630,7 @@ let searchSeq = 0;
 
 function syncOnlineSource() {
   $$('#sourceSeg button').forEach((button) => markSelected(button, button.dataset.src === state.onlineSource));
+  if($('#linkedLibraryPanel'))$('#linkedLibraryPanel').hidden=state.onlineSource!=='linked';
 }
 
 function resetSearch() {
@@ -5607,6 +5667,12 @@ async function doSearch() {
   const q = $('#onlineSearch').value.trim();
   resetSearch();
   if (!q) return;
+  if(state.onlineSource==='domestic'){
+    const seq=searchSeq;$('#onlineHint').textContent='正在检索公开音乐来源…';
+    for(const link of window.LumiMusicSearch.links(q)){const b=document.createElement('button');b.type='button';b.className='companion-card-action';b.textContent='前往 '+link.label;b.onclick=()=>window.lumi.openExternal(link.url);$('#onlineList').append(b);}
+    try{const result=await window.lumi.searchOnline({source:'domestic',query:q});if(seq!==searchSeq)return;const rows=window.LumiMusicSearch.pageResults(result?.results);for(const row of rows){const b=document.createElement('button');b.type='button';b.className='companion-card-action music-source-result';b.textContent=row.source+' · '+row.title;b.title='打开曲目网页（非 Lumi 音源）';b.onclick=()=>window.lumi.openExternal(row.url);$('#onlineList').append(b);}$('#onlineHint').textContent=window.LumiMusicSearch.discoveryMessage({...result,results:rows});}catch{if(seq===searchSeq)$('#onlineHint').textContent='搜索暂不可用，请选择来源。';}
+    return;
+  }
   const seq = searchSeq;
   const list = $('#onlineList');
   const hint = $('#onlineHint');
@@ -5638,6 +5704,32 @@ async function doSearch() {
   }
 }
 
+function isLinkedTrack(t){return t?.provider==='linked-library'||String(t?.stream||'').startsWith('lumi://linked/');}
+function clearLinkedTracks(){
+  if(isLinkedTrack(state.current)){pause();releaseCurrentTrack();state.current=null;renderNowPlaying();renderPlayIcons();paintSeek();}
+  state.queue=state.queue.filter(t=>!isLinkedTrack(t));
+  state.index=state.current?state.queue.findIndex(t=>t.id===state.current.id):-1;
+  state.likedOnline=state.likedOnline.filter(t=>!isLinkedTrack(t));
+  resetSearch();renderQueuePanel();persistSoon();
+}
+async function refreshLinkedStatus(){
+  const r=await window.lumi.linkedMusicStatus().catch(()=>null);
+  if($('#linkedLibraryStatus'))$('#linkedLibraryStatus').textContent=r?.connected?'已连接 · '+r.count+' 个音频'+(r.partial?'（部分索引）':''):'未连接';
+}
+let linkedConnecting=false;
+$('#linkedLibraryConnect').onclick=async()=>{
+  if(linkedConnecting)return;
+  if(!$('#linkedLibraryConsent').checked){$('#linkedLibraryStatus').textContent='请先确认你有权访问该文件库。';return;}
+  const payload={url:$('#linkedLibraryUrl').value.trim(),username:$('#linkedLibraryUser').value,password:$('#linkedLibraryPassword').value,authorized:true};
+  linkedConnecting=true;$('#linkedLibraryConnect').disabled=true;$('#linkedLibraryStatus').textContent='正在连接和索引…';
+  try{clearLinkedTracks();const r=await window.lumi.linkedMusicConnect(payload);$('#linkedLibraryPassword').value='';
+    const errors={'authorization-required':'需要确认访问授权','invalid-address':'仅支持 HTTPS WebDAV 文件夹地址','invalid-credentials':'凭据格式无效','authentication-failed':'账号或权限不正确','not-webdav':'该地址不是可读取的 WebDAV 文件夹','connection-failed':'连接失败，请检查地址和服务端','cancelled':'已取消连接','invalid-listing':'服务端曲库索引格式无效'};
+    $('#linkedLibraryStatus').textContent=r?.connected?'已连接 · '+r.count+' 个音频'+(r.partial?'（部分索引）':''):(errors[r?.reason]||'未连接');
+    if(r?.connected&&state.onlineSource==='linked'&&$('#onlineSearch').value.trim())void doSearch();
+  }catch{$('#linkedLibraryPassword').value='';$('#linkedLibraryStatus').textContent='连接失败';}
+  finally{linkedConnecting=false;$('#linkedLibraryConnect').disabled=false;}
+};
+$('#linkedLibraryDisconnect').onclick=async()=>{await window.lumi.linkedMusicDisconnect().catch(()=>{});clearLinkedTracks();$('#linkedLibraryPassword').value='';$('#linkedLibraryConsent').checked=false;await refreshLinkedStatus();};
 $('#onlineSubmit').onclick = doSearch;
 $('#onlineSearch').addEventListener('input', resetSearch);
 $('#onlineSearch').addEventListener('keydown', (event) => {
@@ -5647,6 +5739,7 @@ $$('#sourceSeg button').forEach((button) => {
   button.onclick = () => {
     state.onlineSource = button.dataset.src;
     syncOnlineSource();
+    if(state.onlineSource==='linked')void refreshLinkedStatus();
     persistSoon();
     doSearch();
   };
@@ -5737,6 +5830,9 @@ if (window.LumiAgentPlayer && typeof window.lumi.onAgentPlayerCommand === 'funct
       return null;
     },
     operations: {
+      'linked-play':async t=>{if(!isLinkedTrack(t)||t.stream!=='lumi://linked/'+t.id.slice(7))return false;const queue=state.queue.some(x=>x.id===t.id)?null:[...state.queue,t];return (await playTrack(t,queue,true,false,true))===true;},
+      'library-find': request=>window.LumiMusicSearch.find(state.library,request),
+      'library-play': async id=>{const track=state.library.find(t=>t.id===id&&window.LumiMusicSearch.isLocal(t));if(!track)return false;const queue=state.queue.some(t=>t.id===id)?null:[...state.queue,track];return (await playTrack(track,queue,true,false,true))===true;},
       play, pause, toggle, next: () => next(false), prev,
       like: () => toggleTrackLike(state.current),
       'mute-toggle': toggleMute,
@@ -5753,7 +5849,9 @@ if (window.LumiAgentPlayer && typeof window.lumi.onAgentPlayerCommand === 'funct
 }
 
 window.lumi.onHotkey((cmd) => {
-  if (cmd === 'toggle') toggle();
+  if (cmd === 'focus-mute-on') setFocusMute(true);
+  else if (cmd === 'focus-mute-off') setFocusMute(false);
+  else if (cmd === 'toggle') toggle();
   else if (cmd === 'play') play();
   else if (cmd === 'pause') pause();
   else if (cmd === 'next') next(false);
@@ -5817,16 +5915,18 @@ let playerStateReady = false;
 function savePlayerState() {
   if (!playerStateReady) return;
   clearTimeout(persistTimer);
+  const persistableTrack=t=>t?.provider!=='linked-library'&&!String(t?.stream||'').startsWith('lumi://linked/');
   const result = window.lumi.saveState({
     library: state.library,
-    queue: state.queue,
+    queue: state.queue.filter(persistableTrack),
     volume: state.volume,
     muted: state.muted,
+    focusMuteOwned,
     lastVolume: state.lastVolume,
     shuffle: state.shuffle,
     repeat: state.repeat,
     liked: state.liked,
-    likedOnline: state.likedOnline,
+    likedOnline: Array.isArray(state.likedOnline)?state.likedOnline.filter(persistableTrack):state.likedOnline,
     tab: state.tab,
     visualMode: state.visualMode,
     libLayout: state.libLayout,
@@ -5834,9 +5934,10 @@ function savePlayerState() {
     materialTheme: state.materialTheme,
     workbenchTab: state.productForm?.workbenchTab,
     onlineSource: state.onlineSource,
+    domesticSearchReady: true,
     navDrawerWidth: state.navDrawerWidth,
     settingsDrawerWidth: state.settingsDrawerWidth,
-    lastTrackId: state.current ? state.current.id : null,
+    lastTrackId: state.current&&persistableTrack(state.current) ? state.current.id : null,
   });
   Promise.resolve(result).then((saved) => {
     if (saved === false) toast('播放器状态保存失败');
@@ -5936,12 +6037,6 @@ window.__snapshotLyrics = (payload) => {
       syncedLrc: window.__lyricsSnapshot.lrc,
       reason: 'snapshot',
       query,
-    }),
-    aiGenerate: async () => ({
-      ok: false,
-      source: 'none',
-      syncedLrc: '',
-      reason: 'unconfigured',
     }),
   };
   state.systemSettings.lyricsAutoFetch = true;
@@ -6239,12 +6334,12 @@ function renderMemoryPanel() {
   renderMemoryTopList('#memoryTopArtists', data.topArtists, (item) => ({
     name: item.name,
     title: item.name,
-    count: String(item.count),
+    count: String(item.count) + ' 段',
   }));
   renderMemoryTopList('#memoryTopTracks', data.topTracks, (item) => ({
     name: item.name,
     title: item.artist ? item.name + ' · ' + item.artist : item.name,
-    count: String(item.count),
+    count: String(item.count) + ' 段',
   }));
 
   const hint = $('#memoryFileHint');
@@ -6297,7 +6392,9 @@ async function exportMemory() {
 async function clearMemory() {
   if (!window.lumi || typeof window.lumi.memoryClear !== 'function') return;
   try {
+    memoryListenProgress.clear();
     const result = await window.lumi.memoryClear();
+    memoryListenProgress.clear();
     applyMemoryPayload(result);
     setMemoryConfirm(false);
     toast('记忆已清空，关系和听歌记录都回到初始状态');
@@ -6326,28 +6423,34 @@ function bindMemoryPanel() {
   refreshMemoryPanel();
 }
 
-// 播放中每 30 秒增量上报：副歌听歌时长 + 当前歌手 / 曲目进入 Top5。
-let memoryListenTicker = 0;
+// Only credit a complete 30-second unit of observed playback for one track.
+// The first sample after any discontinuity establishes a new baseline.
+const memoryListenProgress = playerUi.createListenProgress();
+let memoryListenBound = false;
 function reportMemoryListenSlice() {
   if (!window.lumi || typeof window.lumi.memoryRecord !== 'function') return;
-  if (!state.current || audio.paused || !state.playing) return;
+  const payload = memoryListenProgress.sample({
+    track:state.current, epoch:mediaEpoch, now:performance.now(),
+    position:audio.currentTime, rate:audio.playbackRate,
+    active:state.playing&&!audio.paused&&!audio.seeking&&!audio.ended&&!audio.error&&audio.readyState>=2,
+  });
+  if (!payload) return;
   try {
-    Promise.resolve(
-      window.lumi.memoryRecord({
-        kind: 'listen',
-        seconds: 30,
-        title: state.current.title,
-        artist: state.current.artist,
-      })
-    ).catch(() => {});
+    Promise.resolve(window.lumi.memoryRecord(payload)).catch(() => {});
   } catch {
     /* 记忆写入失败不能影响播放 */
   }
 }
 
 function startMemoryListenReporting() {
-  window.clearInterval(memoryListenTicker);
-  memoryListenTicker = window.setInterval(reportMemoryListenSlice, 30000);
+  if (memoryListenBound) return;
+  memoryListenBound = true;
+  for (const event of ['seeking','seeked','pause','ended','waiting','stalled','emptied','error','ratechange']) {
+    audio.addEventListener(event, memoryListenProgress.resetBaseline);
+  }
+  audio.addEventListener('playing', reportMemoryListenSlice);
+  audio.addEventListener('seeked', reportMemoryListenSlice);
+  audio.addEventListener('timeupdate', reportMemoryListenSlice);
 }
 
 bindMemoryPanel();
@@ -6717,12 +6820,12 @@ startMemoryListenReporting();
     state.muted = !!saved.muted;
     state.lastVolume = Number.isFinite(saved.lastVolume) ? playerUi.clamp(saved.lastVolume, 0, 1) : state.volume || 0.85;
     if (state.lastVolume <= 0) state.lastVolume = 0.85;
-    if (state.muted && state.volume <= 0) state.volume = state.lastVolume;
+    // A saved zero stays zero even under mute. Only explicit Unmute restores lastVolume.
     state.shuffle = !!saved.shuffle;
     state.repeat = Number(saved.repeat) === 2 ? 2 : 0;
     state.liked = saved.liked || {};
     state.likedOnline = playerUi.validTracks(saved.likedOnline).filter((t) => t.kind === 'online' && state.liked[t.id]);
-    state.onlineSource = saved.onlineSource === 'audius' ? 'audius' : 'itunes';
+    state.onlineSource = saved.domesticSearchReady && ['domestic','itunes','audius','linked'].includes(saved.onlineSource) ? saved.onlineSource : 'domestic';
     state.visualMode = saved.visualMode === 'vinyl' ? 'vinyl' : 'cover';
     state.libLayout = saved.libLayout === 'list' ? 'list' : 'grid';
     state.skinMode = saved.skinMode !== undefined && saved.skinMode !== null ? String(saved.skinMode) : 'auto';
@@ -6781,4 +6884,5 @@ startMemoryListenReporting();
   // 离屏快照的就绪信标：boot 完成后主进程才调用 __snapshot，
   // 否则 loadState 的异步回填会把示例数据覆盖回空状态。
   window.__appReady = true;
+  window.LumiAgentMotion?.start();
 })();

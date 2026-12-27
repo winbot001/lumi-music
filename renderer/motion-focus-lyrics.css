@@ -1,0 +1,131 @@
+/* Lumi Motion • a focus ring, a four-leaf breath and a short line ornament.
+   The timer stays in the original 26px footprint; the rule never affects layout. */
+[data-lm-timer] {
+  --lm-tint: #ffcf86;
+  --lm-elapsed: 0;
+  position: relative;
+}
+[data-lm-timer="breaking"],
+[data-lm-timer="completed"] { --lm-tint: #96f1d9; }
+[data-lm-timer="paused"] { --lm-tint: #ffe0b4; }
+
+.focus-capsule-icon svg.lm-focus-dial {
+  display: none;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  stroke-width: 2;
+  pointer-events: none;
+}
+body .focus-capsule[data-lm-timer]:not([data-lm-timer="idle"]) .focus-capsule-icon {
+  border-radius: 50%;
+  color: var(--lm-tint);
+  background: color-mix(in srgb, var(--lm-tint) 9%, #181f25);
+  box-shadow: none;
+}
+.focus-capsule[data-lm-timer]:not([data-lm-timer="idle"]) .focus-capsule-icon svg:first-child {
+  display: none;
+}
+.focus-capsule[data-lm-timer]:not([data-lm-timer="idle"]) svg.lm-focus-dial { display: block; }
+.lm-dial-track { opacity: .24; }
+.lm-dial-progress { stroke-width: 2.3; }
+.lm-dial-flower {
+  transform-origin: 16px 16px;
+  fill: currentColor;
+  stroke: none;
+}
+[data-lm-timer="focusing"] .lm-dial-flower,
+[data-lm-timer="breaking"] .lm-dial-flower {
+  animation: lm-leaf-breath 6.6s ease-in-out infinite;
+}
+[data-lm-timer="breaking"] .lm-dial-flower { animation-duration: 8.4s; }
+.lm-dial-pause, .lm-dial-check, .lm-dial-rays {
+  display: none;
+  stroke-width: 3;
+}
+[data-lm-timer="paused"] .lm-dial-pause,
+[data-lm-timer="completed"] .lm-dial-check,
+.lm-focus-bloom .lm-dial-check { display: block; }
+[data-lm-timer="paused"] .lm-dial-flower,
+[data-lm-timer="completed"] .lm-dial-flower,
+.lm-focus-bloom .lm-dial-flower { display: none; }
+.lm-focus-bloom .lm-dial-check {
+  stroke-dasharray: 21;
+  animation: lm-timer-tick 370ms ease-out;
+}
+.lm-focus-bloom .lm-dial-rays {
+  display: block;
+  stroke-width: 1.9;
+  transform-origin: 16px 16px;
+  animation: lm-leaf-burst 960ms cubic-bezier(.17,.76,.3,1) both;
+}
+.focus-card-actions[data-lm-timer]:not([data-lm-timer="idle"])::before,
+.focus-card-actions[data-lm-timer]:not([data-lm-timer="idle"])::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -5px;
+  height: 2px;
+  border-radius: 2px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--lm-tint) 12%, transparent);
+}
+.focus-card-actions[data-lm-timer]:not([data-lm-timer="idle"])::after {
+  transform-origin: left center;
+  transform: scaleX(var(--lm-elapsed));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--lm-tint) 44%, transparent), var(--lm-tint));
+}
+@keyframes lm-leaf-breath {
+  0%, 100% { transform: scale(.77) rotate(-8deg); opacity: .74; }
+  46%, 53% { transform: scale(1) rotate(21deg); opacity: 1; }
+}
+@keyframes lm-leaf-burst {
+  0% { opacity: 0; transform: scale(.55) rotate(-14deg); }
+  22% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.19) rotate(15deg); }
+}
+@keyframes lm-timer-tick { from { stroke-dashoffset: 21; } to { stroke-dashoffset: 0; } }
+
+/* The flourish only follows the line index. It is intentionally short and
+   fixed-width so it cannot be mistaken for timed syllables. */
+.lyrics-box.is-synced .lyric-line.active,
+#lyricsCurrent { position: relative; }
+.lm-lyric-trace {
+  display: block;
+  pointer-events: none;
+  position: absolute;
+  inset: auto auto -1px 0;
+  width: min(4em, 90%);
+  height: 5px;
+  color: var(--accent-text, #8cece8);
+  transform-origin: 0 50%;
+  animation: lm-line-arrival 900ms cubic-bezier(.2,.69,.27,1) both;
+}
+#lyricsCurrent .lm-lyric-trace {
+  width: min(30%, calc(90px * var(--lyrics-scale)));
+  height: calc(5px * var(--lyrics-scale));
+  color: var(--lyrics-cyan);
+}
+.lm-lyric-trace svg { display: block; width: 100%; height: 100%; stroke: none; fill: currentColor; }
+@keyframes lm-line-arrival {
+  0% { opacity: 0; transform: scaleX(.22); }
+  26% { opacity: .92; transform: scaleX(1); }
+  65% { opacity: .78; transform: translateX(3px); }
+  100% { opacity: 0; transform: translateX(9px) scaleX(.92); }
+}
+@media (max-width: 759px) {
+  .lyrics-box .lm-lyric-trace { left: 50%; translate: -50% 0; transform-origin: center; }
+}
+body.lm-motion-quiet .lm-dial-flower,
+body.lm-motion-quiet .lm-dial-rays,
+body.lm-motion-quiet .lm-dial-check,
+body.lm-motion-quiet .lm-lyric-trace,
+body.lm-motion-quiet.playing .lyrics-live { animation: none; }
+body.lm-motion-quiet .lyrics-track,
+body.lm-motion-quiet .lyric-line { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  [data-lm-timer] .lm-dial-flower,
+  .lm-focus-bloom .lm-dial-rays,
+  .lm-focus-bloom .lm-dial-check,
+  body.playing:not(.nolyrics) .lyrics-live { animation: none; }
+  .lm-lyric-trace { display: none; animation: none; }
+}

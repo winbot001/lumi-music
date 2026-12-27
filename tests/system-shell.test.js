@@ -407,3 +407,9 @@ test('phase 7 optional shortcut stays out of the four core accelerators', () => 
   const core = SHORTCUTS.map((item) => item.accelerator);
   assert.equal(core.includes(COMPANION_SHORTCUT.accelerator), false);
 });
+test('retired model lyric generation cannot be re-enabled by a legacy profile or patch',()=>{
+  assert.equal(normalizeSettings({lyricsAiGenerate:true,lyricsAutoFetch:false}).lyricsAiGenerate,false);
+  const merged=mergeSettings({lyricsAiGenerate:true,lyricsAutoFetch:false},{lyricsAiGenerate:true,lyricsAutoFetch:true});
+  assert.equal(merged.lyricsAiGenerate,false);
+  assert.equal(merged.lyricsAutoFetch,true);
+});

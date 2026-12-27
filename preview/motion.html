@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'none'">
+  <title>Lumi Music 2.1 · 动效预览</title>
+  <link rel="stylesheet" href="../renderer/motion-agent.css">
+  <link rel="stylesheet" href="../renderer/motion-player.css">
+  <link rel="stylesheet" href="../renderer/motion-focus-lyrics.css">
+  <link rel="stylesheet" href="motion.css">
+</head>
+<body>
+<main>
+  <header>
+    <img src="../assets/icon.png" alt="" width="44" height="44">
+    <div><h1>Lumi <span>Motion</span></h1><small>MUSIC 2.1 &nbsp; / &nbsp; 动效预览</small></div>
+    <button id="start"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></svg>重播开场</button>
+  </header>
+  <div class="deck">
+    <section class="pet">
+      <div class="title"><h2>桌宠剧场</h2><label for="mood">表情</label><select id="mood" aria-label="选择桌宠表情"></select></div>
+      <div class="portrait">
+        <svg class="orbits" viewBox="0 0 500 288" aria-hidden="true">
+          <g stroke="#86d8d4" fill="none" stroke-width="1">
+            <circle opacity=".11" cx="250" cy="147" r="128"/><circle opacity=".22" stroke-dasharray="1 7" cx="250" cy="147" r="149"/>
+            <ellipse opacity=".19" cx="250" cy="148" rx="208" ry="58" transform="rotate(-17 250 148)"/>
+          </g>
+          <g fill="#99e9df"><circle cx="127" cy="112" r="3"/><circle cx="395" cy="60" r="2"/><circle cx="95" cy="190" r="1.5"/><circle cx="381" cy="241" r="2"/>
+            <path d="M80 88q0 10-9 10 9 0 9 10 0-10 9-10-9 0-9-10"/><path d="M421 170q0 13-12 13 12 0 12 13 0-13 12-13-12 0-12-13"/>
+          </g>
+        </svg>
+        <iframe id="portrait" src="motion-pet.html" title="Lumi 表情与动作预览"></iframe>
+      </div>
+      <div class="acts"><button data-action="dance">跳舞</button><button data-action="kungfu">练功</button><button data-action="sword_dance">舞剑</button><button data-action="sword_flight">御剑飞行</button><button id="stop" title="停止表演" aria-label="停止表演"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button></div>
+    </section>
+    <section class="music">
+      <div class="title"><h2>播放舞台</h2><div class="switch"><button id="cover" aria-pressed="true">封面</button><button id="vinyl" aria-pressed="false">黑胶</button></div></div>
+      <div class="scene">
+        <div class="sleeve">
+          <div id="art3dCard"><img src="tide.svg" alt="海上月升" id="album"></div>
+          <div id="artFrame" hidden><div class="record"><img src="tide.svg" alt="" id="label"></div></div>
+        </div>
+        <div class="info"><small id="sequence">01 / 03</small><h3 id="track"></h3>
+          <div id="lyricsBox" class="lyrics-box is-synced" aria-live="polite"></div>
+          <button id="changeLine">下一句 <svg viewBox="0 0 24 24"><path d="M7 7l5 5 5-5m-10 6 5 5 5-5"/></svg></button>
+        </div>
+      </div>
+      <div class="transport">
+        <button id="btnLike" class="like-btn" aria-label="收藏" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 20.2 4 12C-2 5 7 0 12 6 17 0 26 5 20 12Z"/></svg></button>
+        <button id="btnPrev" aria-label="上一首"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5 8 12l11 7Z"/></svg></button>
+        <button id="btnPlay" class="transport-play" aria-label="播放演示"><svg viewBox="0 0 24 24"><use href="#i-play"/></svg></button>
+        <button id="btnNext" aria-label="下一首"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 5l11 7-11 7Z"/></svg></button>
+        <button class="field" id="load" title="演示搜索和加载" aria-label="演示搜索和加载"><svg id="onlineSearch" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg></button>
+      </div>
+    </section>
+    <section class="agent">
+      <div class="title"><h2>助手状态</h2><span id="live"></span></div>
+      <div class="signals" id="signals"></div>
+    </section>
+    <section class="focus">
+      <div class="title"><h2>专注时光</h2><button id="finish">演示完成</button></div>
+      <button class="focus-capsule" id="btnFocusCapsule" aria-label="暂停或恢复专注演示">
+        <span class="focus-capsule-icon"><svg></svg></span>
+        <span><strong id="clock">09:30</strong><small id="clockState">专注中</small></span>
+        <svg id="timerBtn" viewBox="0 0 24 24"><path d="M9 6v12m6-12v12"/></svg>
+      </button>
+    </section>
+  </div>
+  <footer><span>本地静音演示 · 不访问麦克风、曲库或网络</span><span id="help">再次点击跳舞或练功可切换动作</span></footer>
+</main>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5Q7 3 8.5 4L20 12 8.5 20Q7 21 7 19.5Z"/></symbol><symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></symbol></svg>
+<script src="../renderer/motion-agent.js"></script>
+<script src="../renderer/motion-player.js"></script>
+<script src="../renderer/motion-focus-lyrics.js"></script>
+<script src="motion.js"></script>
+</body>
+</html>

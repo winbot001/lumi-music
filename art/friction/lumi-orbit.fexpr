@@ -1,0 +1,13 @@
+[General]
+author=Lumi Music
+bindings="fps = $scene.fps;\nframe = $frame;\nbase = $value;"
+categories=Lumi
+definitions=
+description="Apply to Radar rotation at 24 x 24. Period 1.8 s."
+highlighters=
+id=music.lumi.orbit
+license=MIT
+script="var t = (frame / fps / 1.8) % 1; return base + 360*t;"
+title=Lumi Radar rotation
+url=
+version=1

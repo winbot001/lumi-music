@@ -236,7 +236,8 @@ test('图 5: app.js 用纯逻辑匹配常听曲目并渲染次数 + 红心', () 
   assert.match(APP_JS, /syncFrequentTopTracks/);
   assert.match(APP_JS, /renderFrequentTracks/);
   assert.match(APP_JS, /makeFrequentRow/);
-  assert.match(APP_JS, /\$\{entry\.count\} 次/);
+  assert.match(APP_JS, /\$\{entry\.count\} 段/);
+  assert.match(APP_JS, /听歌统计记录，不是歌曲播放次数/);
   assert.match(APP_JS, /toggleTrackLike\(t\); \}/);
   // 红心为空但常听有数据时，不再显示空占位图
   assert.match(APP_JS, /items\.length === 0 && frequent\.length === 0/);
@@ -523,4 +524,36 @@ test('快照: snapSizes 支持多尺寸输出，且仍然不 show 主窗口', ()
   const body = MAIN_JS.slice(start, end);
   assert.doesNotMatch(body, /mainWindow\.(show|showInactive)\(/, '快照绝不能 show 主窗口');
   assert.match(body, /if \(petStates\.length\) petWindow\.showInactive\(\);/, 'petShots 为空时不能弹桌宠窗口');
+});
+
+test('compact button label and click share a target; in-flight reversal and clamped wide mode remain predictable', async()=>{
+  const vm=require('node:vm');
+  const controls={btnCompact:{classList:{toggle(){}},title:''},settingsCompactVal:{textContent:''}};
+  const pending=[],window={innerWidth:719,lumi:{toggleCompact:target=>new Promise(resolve=>pending.push({target,resolve}))}};
+  const context=vm.createContext({window,$:id=>controls[id.slice(1)],state:{tab:'now'},closeOverlays(){},
+    document:{body:{classList:{remove(){},add(){}}}},syncLayoutTier:()=>vm.runInContext('syncCompactToggle()',context),
+    requestAnimationFrame:fn=>fn(),isVisualizerVisible:()=>false});
+  vm.runInContext(APP_JS.slice(APP_JS.indexOf('const WIDE_BREAKPOINT = '),APP_JS.indexOf('function syncScrim()'))+
+    APP_JS.slice(APP_JS.indexOf('let morphSeq = 0;'),APP_JS.indexOf('function closeMenus()')),context);
+  const sync=()=>vm.runInContext('syncCompactToggle()',context);
+  const toggle=()=>vm.runInContext('toggleCompactMode()',context);
+  for(const width of [719,720,759,760,1080]){
+    window.innerWidth=width;sync();
+    const expected=width>=760?'compact':'wide';
+    assert.equal(controls.btnCompact.title,expected==='compact'?'切换到紧凑迷你窗':'切换回宽屏窗口');
+    const promise=toggle();const call=pending.shift();assert.equal(call.target,expected);
+    window.innerWidth=expected==='compact'?440:1080;call.resolve({compact:expected==='compact'});await promise;
+  }
+  window.innerWidth=1080;sync();
+  const first=toggle(),firstCall=pending.shift();
+  assert.equal(firstCall.target,'compact');
+  assert.equal(controls.btnCompact.title,'切换回宽屏窗口');
+  const second=toggle(),secondCall=pending.shift();
+  assert.equal(secondCall.target,'wide');
+  firstCall.resolve({cancelled:true,compact:true});await first;
+  window.innerWidth=700;secondCall.resolve({compact:false});await second;
+  assert.equal(controls.btnCompact.title,'切换到紧凑迷你窗');
+  const third=toggle(),thirdCall=pending.shift();assert.equal(thirdCall.target,'compact');
+  window.innerWidth=440;thirdCall.resolve({compact:true});await third;
+  assert.equal(controls.btnCompact.title,'切换回宽屏窗口');
 });

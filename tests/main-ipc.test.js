@@ -201,25 +201,27 @@ test('系统最大化、原生最小化与绿灯铺满的中间尺寸均不覆�
 
 test('专注结束在静音回执之前到达也能恢复，空闲 resume 不触发静音', async (t) => {
   const { invoke, main, ipcMain } = await boot(t);
-  const toggles = () => main.events.filter(([name, cmd]) => name === 'hotkey' && cmd === 'mute-toggle').length;
+  const commands = () => main.events.filter(([name, cmd]) => name === 'hotkey' && cmd.startsWith('focus-mute-')).map(([,cmd])=>cmd);
   await invoke('focus:update-config', { muteDuringFocus: true });
   await invoke('focus:resume');
-  assert.equal(toggles(), 0);
+  assert.deepEqual(commands(), []);
   await invoke('focus:start', { minutes: 5 });
   await invoke('focus:stop');
   ipcMain.emit('player:state', {}, { muted: true });
-  assert.equal(toggles(), 2);
+  assert.deepEqual(commands(), ['focus-mute-on','focus-mute-off']);
 });
 
 test('专注期间临时静音不覆盖用户设置，用户自行解除后停止不会反向切换', async (t) => {
   const { invoke, main, file } = await boot(t);
   await invoke('focus:update-config', { muteDuringFocus: true });
   await invoke('focus:start', { minutes: 5 });
-  await invoke('state:save', { muted: true });
+  await invoke('state:save', { muted: true, focusMuteOwned:true });
   assert.equal(JSON.parse(fs.readFileSync(file)).muted, false);
-  await invoke('state:save', { muted: false });
+  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(file)),'focusMuteOwned'),false);
+  await invoke('state:save', { muted: false, focusMuteOwned:false });
   await invoke('focus:stop');
-  assert.equal(main.events.filter(([name, cmd]) => name === 'hotkey' && cmd === 'mute-toggle').length, 1);
+  // The internal release is idempotent and does not toggle a user override.
+  assert.deepEqual(main.events.filter(([name,cmd])=>name==='hotkey'&&cmd.startsWith('focus-mute-')).map(([,cmd])=>cmd),['focus-mute-on','focus-mute-off']);
 });
 
 test('测试连接拒绝非法地址，迟到的成功响应不能覆盖新配置或自动启用', async (t) => {
@@ -312,10 +314,21 @@ test('整理后清理过期播放指针，保留没有队列字段的旧状态�
   const { invoke, file } = await boot(t);
   const item = { id: 'missing', path: path.join(path.dirname(file), 'placeholder.mp3') };
   await invoke('state:save', { library: [item], current: item, lastTrackId: item.id, liked: { missing: true } });
+  const deferred = await invoke('library:tidy');
+  assert.deepEqual(deferred.removedIds, []);
+  assert.equal(deferred.deferredTracks, 1);
+  const before = JSON.parse(fs.readFileSync(file));
+  assert.deepEqual(before.library, [item]);
+  assert.equal(before.current.id, item.id);
+  assert.equal(before.lastTrackId, item.id);
+  assert.equal(before.liked.missing, true);
+  const sibling = { id: 'present', path: path.join(path.dirname(file), 'existing-test.wav') };
+  fs.writeFileSync(sibling.path, Buffer.alloc(0));
+  await invoke('state:save', { library: [sibling, item], current: item, lastTrackId: item.id });
   const result = await invoke('library:tidy');
   assert.deepEqual(result.removedIds, ['missing']);
   const saved = JSON.parse(fs.readFileSync(file));
-  assert.deepEqual(saved.library, []);
+  assert.deepEqual(saved.library, [sibling]);
   assert.equal(saved.current, null);
   assert.equal(saved.lastTrackId, null);
   assert.equal(saved.queue, undefined);
@@ -390,12 +403,12 @@ test('播放器退出快照立即写盘，迟到的普通保存不能恢复已�
   const timers = new Map();
   const state = { ...await window.lumi.loadState(), tab: 'library', volume: 0.65 };
   const mount = compileFunction(persistence + '\nplayerStateReady = true; return persistSoon;',
-    ['window', 'state', 'setTimeout', 'clearTimeout', 'toast']);
+    ['window', 'state', 'setTimeout', 'clearTimeout', 'toast', 'focusMuteOwned']);
   const persist = mount(window, state, (fn) => {
     const timer = Symbol();
     timers.set(timer, fn);
     return timer;
-  }, (timer) => timers.delete(timer), assert.fail);
+  }, (timer) => timers.delete(timer), assert.fail, false);
   function flushTimer() {
     assert.equal(timers.size, 1);
     const [run] = timers.values();
@@ -716,4 +729,170 @@ test('result-driven webpage-to-draft workflow uses separate read, model consent,
  await invoke('companion:ask','确认计划 '+p2.plan.id);const d2=await invoke('companion:ask','继续工作流');
  const cancelled=await invoke('companion:ask','取消工作流');assert.equal(cancelled.workflow.state,'cancelled');
  await invoke('companion:ask','确认计划 '+d2.plan.id);assert.equal(fs.existsSync(path.join(workspace,'cancelled.md')),false);
+});
+
+test('compact resize follows the explicit labelled direction rather than outer-window thresholds', async t=>{
+  const {invoke,main,display}=await boot(t);
+  for(const width of [719,720,759,760]){
+    main.setBounds({x:40,y:40,width,height:620});
+    const target=width>=760?'compact':'wide';
+    const result=await invoke('win:toggle-compact',target);
+    assert.equal(result.compact,target==='compact');
+    assert.equal(result.bounds.width,target==='compact'?440:1080);
+  }
+  main.setBounds({x:50,y:40,width:1080,height:700});
+  const towardCompact=invoke('win:toggle-compact','compact');
+  const towardWide=invoke('win:toggle-compact','wide');
+  assert.equal((await towardCompact).cancelled,true);
+  assert.equal((await towardWide).bounds.width,1080);
+  const before=main.getBounds();
+  assert.equal((await invoke('win:toggle-compact','bad')).cancelled,true);
+  assert.deepEqual(main.getBounds(),before);
+  display.workArea={x:0,y:0,width:700,height:600};
+  main.setBounds({x:0,y:0,width:440,height:550});
+  const small=await invoke('win:toggle-compact','wide');
+  assert.equal(small.compact,false);
+  assert.equal(small.bounds.width,700);
+  assert.equal((await invoke('win:toggle-compact','compact')).bounds.width,440);
+});
+test('real chat dispatch leaves playback and volume untouched for queries and explicit negation, even with a model configured',async t=>{
+ const {invoke,main,ipcMain,net}=await boot(t);
+ const {createExecutor}=require('../renderer/agent-player-actions');
+ const state={trackId:'local-a',queueLength:2,playing:true,paused:false,volume:.6,audioVolume:.6,muted:false,audioMuted:false};
+ const executor=createExecutor({snapshot:()=>({...state}),readQuery:q=>q==='next'?{kind:'known',title:state.trackId==='local-a'?'B':'A',artist:'Fixture'}:null,operations:{
+  next:()=>{state.trackId=state.trackId==='local-a'?'local-b':'local-a';},
+  pause:()=>{state.playing=false;state.paused=true;},
+  'volume-up':delta=>{state.volume=state.audioVolume+=delta;}
+ }});
+ const sent=main.webContents.send;main.webContents.send=(channel,payload)=>{sent(channel,payload);if(channel==='agent:player-command')executor.execute(payload).then(ack=>ipcMain.emit('agent:player-result',{sender:main.webContents},ack));};
+ let modelCalls=0;net.fetch=async()=>{modelCalls++;return Response.json({choices:[{message:{content:'误导 [[ACTION:{"action":"next"}]]'}}]});};
+ const queries=['下一首歌是什么？','下一首呢？','下一首是谁唱的？'];
+ const holds=['不要切歌','别换下一首','不用暂停一下','先别调大音量','先别把音量调大'];
+ const commands=()=>main.events.filter(([event,payload])=>event==='agent:player-command'&&payload.action!=='query-state').length;
+ const before={...state};const initial=commands();
+ for(const enabled of [false,true]){
+  if(enabled)await invoke('companion:update-config',{preset:'ollama',forceEnable:true});
+  for(const x of queries){const result=await invoke('companion:ask',x);assert.equal(result.route,'live-player-query',x);assert.match(result.reply,/《B》/);assert.deepEqual(result.actions,[]);}
+  for(const x of holds){const result=await invoke('companion:ask',x);assert.equal(result.route,'player-no-change',x);assert.deepEqual(result.actions,[]);assert.match(result.reply,/不改变/);}
+  assert.equal(commands(),initial);assert.deepEqual(state,before);assert.equal(modelCalls,0);
+ }
+ for(const x of ['下一首','帮我换下一首','能不能切到下一首？']){
+  const old=state.trackId,count=commands();const result=await invoke('companion:ask',x);
+  assert.equal(result.action,'next',x);assert.equal(result.actionReceipts[0].status,'completed');assert.notEqual(state.trackId,old);assert.equal(commands(),count+1);
+ }
+ assert.equal(modelCalls,0);
+});
+test('retired performances are acknowledged locally without executing any pet action',async t=>{
+ const {invoke,pet,net}=await boot(t);
+ let modelCalls=0;net.fetch=async()=>{modelCalls++;return Response.json({choices:[{message:{content:'编程帮助正常。'}}]});};
+ await invoke('companion:update-config',{preset:'ollama',forceEnable:true});
+ const counts=()=>pet.events.filter(([channel])=>channel==='pet:activity').length;
+ const before=counts();
+ for(const x of ['扫地','你扫一下桌面','敲键盘','假装敲代码','桌面漫游']){
+  const result=await invoke('companion:ask',x);
+  assert.equal(result.route,'retired-pet-motion',x);
+  assert.match(result.reply,/已取消/);
+  assert.deepEqual(result.actions,[]);
+  assert.deepEqual(result.actionReceipts,[]);
+  assert.equal(result.routeNotice,null);
+ }
+ assert.equal(counts(),before);assert.equal(modelCalls,0);
+ for(const x of ['舞剑','御剑飞行']){
+  const result=await invoke('companion:ask',x);
+  assert.equal(result.route,'pet-motion',x);
+ }
+ const fish=await invoke('companion:ask','敲木鱼');
+ assert.equal(fish.action,'activity-wooden-fish');
+ assert.equal(modelCalls,0);
+ await invoke('companion:ask','帮我写代码实现一个排序函数');
+ assert.equal(modelCalls,1);
+});
+
+
+test('temporary focus mute releases only its own flag and never raises a later zero cap or restores manual volume',async t=>{
+  const {invoke,main,ipcMain,file}=await boot(t);
+  const vm=require('node:vm'),source=fs.readFileSync(path.join(root,'renderer/app.js'),'utf8');
+  const slice=(start,end)=>{const a=source.indexOf(start),b=source.indexOf(end,a+start.length);assert.ok(a>=0&&b>a,start);return source.slice(a,b);};
+  const makeNode=()=>({style:{},classList:{toggle(){}},setAttribute(){}});
+  const state={muted:false,volume:.8,lastVolume:.8,playing:false};
+  const audio={muted:false,volume:.8,paused:true};
+  const queued=[],publicStates=[];let onHotkey;
+  const ctx=vm.createContext({state,audio,playerStateReady:true,
+    volFill:makeNode(),volKnob:makeNode(),volBtn:makeNode(),volPopMute:null,
+    volumeControl:makeNode(),volVal:makeNode(),volTrack:makeNode(),isWideLayout:()=>true,
+    publish:()=>{const snap={playing:false,muted:state.muted,volume:state.volume};publicStates.push(snap);ipcMain.emit('player:state',{sender:main.webContents},snap);},
+    persistSoon(){},toast(){},window:{lumi:{onHotkey:fn=>{onHotkey=fn;}}}});
+  vm.runInContext(slice("let lastPublishedVolume = '';",'function setVolumePopoverOpen(')+
+    slice('function applyVolumeCap(percent)','let confirmCallback = null;')+
+    slice('window.lumi.onHotkey((cmd) => {','// Phase 7：桌宠滚轮调音量的回传通道'),ctx);
+  const run=code=>vm.runInContext(code,ctx);
+  const send=main.webContents.send;main.webContents.send=(channel,value)=>{send(channel,value);if(channel==='hotkey')queued.push(value);};
+  const flush=()=>{while(queued.length)onHotkey(queued.shift());};
+  const actual=(volume,muted)=>{assert.equal(audio.volume,volume);assert.equal(audio.muted,muted);assert.equal(state.volume,volume);assert.equal(state.muted,muted);assert.equal(publicStates.at(-1).volume,volume);assert.equal(publicStates.at(-1).muted,muted);};
+  const save=async()=>{await invoke('state:save',{volume:state.volume,muted:state.muted,lastVolume:state.lastVolume,focusMuteOwned:run('focusMuteOwned')});return JSON.parse(fs.readFileSync(file));};
+  await invoke('focus:update-config',{muteDuringFocus:true});
+  run('paintVolume()');actual(.8,false);
+  // Start and stop without a state receipt still deliver in order.
+  await invoke('focus:start',{minutes:5});await invoke('focus:stop');
+  assert.deepEqual(queued,['focus-mute-on','focus-mute-off']);flush();actual(.8,false);
+  // A later cap remains in force when focus releases its mute.
+  await invoke('focus:start',{minutes:5});flush();actual(.8,true);
+  assert.equal((await save()).muted,false);
+  run('applyVolumeCap(0)');actual(0,true);assert.equal(state.lastVolume,.8);
+  await invoke('focus:stop');flush();actual(0,false);assert.equal(state.lastVolume,.8);
+  assert.equal((await save()).volume,0);
+  // Starting at zero with a saved positive volume is also safe.
+  await invoke('focus:start',{minutes:5});flush();actual(0,true);
+  await invoke('focus:start',{mode:'break',minutes:3});flush();actual(0,false);
+  // General user unmute still deliberately restores last positive volume.
+  onHotkey('mute-toggle');actual(0,true);onHotkey('mute-toggle');actual(.8,false);
+  await invoke('focus:start',{minutes:5});flush();run('applyVolumeCap(30)');actual(.3,true);
+  await invoke('focus:stop');flush();actual(.3,false);
+  // Starting with user-owned mute, even a delayed main view, never acquires it.
+  onHotkey('mute-toggle');actual(.3,true);
+  await invoke('focus:start',{minutes:5});flush();assert.equal(run('focusMuteOwned'),false);
+  assert.equal((await save()).muted,true);
+  await invoke('focus:stop');flush();actual(.3,true);
+  onHotkey('mute-toggle');actual(.3,false);
+  // User overrides the temporary mute; pause/resume must not reassert it.
+  await invoke('focus:start',{minutes:5});flush();actual(.3,true);
+  onHotkey('mute-toggle');actual(.3,false);assert.equal(run('focusMuteOwned'),false);
+  await invoke('focus:pause');await invoke('focus:resume');assert.equal(queued.length,0);
+  // Remuting explicitly remains user-owned even if release follows.
+  onHotkey('mute-toggle');actual(.3,true);
+  await invoke('focus:stop');flush();actual(.3,true);assert.equal((await save()).muted,true);
+  // Internal commands are not public pet commands.
+  ipcMain.emit('pet:command',{},'focus-mute-off');assert.equal(queued.length,0);
+});
+
+test('lyrics IPC declines retired AI reconstruction and skips legacy cache without a model call',async t=>{
+  const {invoke,net,file}=await boot(t,{settings:{lyricsAutoFetch:true,lyricsAiGenerate:true,companionAiEnabled:true}});
+  const {cacheKey}=require('../lib/lyrics-source');
+  const query={title:'Fixture A',artist:'Fixture Artist',duration:30};
+  const other={title:'Fixture B',artist:'Fixture Artist',duration:30};
+  const cacheFile=path.join(path.dirname(file),'lyrics-cache.json');
+  const marker={
+    [cacheKey(query)]:{source:'ai',lrc:'[00:01.00] legacy synthetic marker',at:1},
+    [cacheKey(other)]:{source:'lrclib',lrc:'[00:02.00] other synthetic marker',at:2}
+  };
+  fs.writeFileSync(cacheFile,JSON.stringify(marker));
+  let calls=0;
+  net.fetch=async url=>{
+    calls++;assert.match(String(url),/^https:\/\/lrclib\.net\/api\/get\?/);
+    return Response.json({trackName:query.title,artistName:query.artist,duration:30,syncedLyrics:'[00:03.00] synthetic sourced marker'});
+  };
+  assert.equal((await invoke('system:get-status')).settings.lyricsAiGenerate,false);
+  assert.equal((await invoke('lyrics:ai-generate',query)).reason,'disabled');
+  assert.deepEqual(JSON.parse(fs.readFileSync(cacheFile,'utf8')),marker);
+  assert.equal(calls,0);
+  const actual=await invoke('lyrics:fetch',query);
+  assert.equal(actual.ok,true);assert.equal(actual.source,'lrclib');assert.match(actual.syncedLrc,/sourced marker/);assert.equal(calls,1);
+  assert.equal((await invoke('lyrics:fetch',query)).reason,'cache');assert.equal(calls,1);
+  assert.equal((await invoke('lyrics:fetch',other)).reason,'cache');assert.equal(calls,1);
+  await invoke('state:save',{settings:{lyricsAiGenerate:true,lyricsAutoFetch:false}});
+  assert.equal((await invoke('system:get-status')).settings.lyricsAiGenerate,false);
+  assert.equal((await invoke('lyrics:fetch',query)).reason,'disabled');assert.equal(calls,1);
+  const audioPath=path.join(path.dirname(file),'fixture.wav');
+  fs.writeFileSync(path.join(path.dirname(file),'fixture.lrc'),'[00:01.00] local sidecar marker');
+  assert.equal(await invoke('lyrics:read',audioPath),'[00:01.00] local sidecar marker');
 });

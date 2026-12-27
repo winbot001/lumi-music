@@ -1770,6 +1770,7 @@
 
   function applySpeechSuppression() {
     const on = p5.suppressFocus || p5.suppressDnd;
+    body.classList.toggle('pet-fx-quiet', on);
     if(on||!state.voiceEnabled)voiceOutput.stop(on?'suppressed':'disabled');
     const reason = p5.suppressFocus ? 'focus' : p5.suppressDnd ? 'dnd' : 'manual';
     try {
@@ -2181,6 +2182,33 @@
     }
     left.prepend(visorSection.wrap);
 
+    // Preview uses the live speech/visibility guards and does not mutate stored settings.
+    const faceSection = debugSection('面罩表情（' + catalog.moods.length + '）');
+    for (const {id, label} of catalog.moods) {
+      const btn = debugButton(label, '', () => {
+        window.lumiPetVideo?.stop();
+        motion('setDirectorAuto', false);
+        autoBox.checked = false;
+        motion('setStance', 'calm_float', { force: true, lockStance: false });
+        motion('setVisorMode', 'auto');
+        motion('setMood', id);
+        refresh();
+      });
+      btn.dataset.mood = id;
+      faceSection.grid.append(btn);
+    }
+    left.append(faceSection.wrap);
+    const showSection = debugSection('表演特效 · 舞蹈与练功每次轮换');
+    for (const [key,label] of [['dance','跳舞'], ['kungfu','练功'], ['sword_dance','舞剑'], ['sword_flight','御剑'], ['stop','停止']]) {
+      const btn = debugButton(label, '', () => {
+        if (key === 'stop') window.lumiPetVideo.stop();
+        else window.lumiPetVideo.preview(key);
+      });
+      btn.dataset.show = key;
+      showSection.grid.append(btn);
+    }
+    left.prepend(showSection.wrap);
+
     // 12 Stance
     const stanceSection = debugSection('Stances（' + catalog.stances.length + '）');
     const stanceButtons = [];
@@ -2344,6 +2372,13 @@
       }
       for (const btn of stanceButtons) {
         btn.classList.toggle('is-active', btn.dataset.stance === snapshotState.stance);
+      }
+      const show = window.lumiPetVideo?.getState()?.family;
+      for (const btn of faceSection.grid.children) {
+        btn.classList.toggle('is-active', !show && btn.dataset.mood === snapshotState.mood);
+      }
+      for (const btn of showSection.grid.children) {
+        btn.classList.toggle('is-active', btn.dataset.show === show);
       }
       if (debugInputs && !isEditingArmSlider()) syncArmSliders(snapshotState.armPose);
     }
@@ -3257,13 +3292,13 @@
   const videoPlayer = videoActions.createPlayer({
     video: document.getElementById('petActionVideo'),
     body,
-    canPlay: (manual) => !document.hidden && !state.snapLock && !state.dragging &&
+    canPlay: (manual,kind) => !document.hidden && !state.snapLock && !state.dragging &&
       !voiceInputActive && voiceOutput.status() === "idle" && !p5.suppressDnd && !p5.suppressFocus &&
       !body.classList.contains('presence-asleep') &&
       (manual || (!reduceMotion && !p6.nightMode && !body.classList.contains('sleeping') &&
-        (!currentActivityName() || currentActivityName() === 'charging_sip'))),
+        (motion('allowsAutomaticVideo',kind) ?? !currentActivityName()))),
     wake: () => { if (!state.awake) wakeUp(true); },
-    onActive:active=>motion('setVideoPerformanceActive',active),
+    onActive:(active,kind)=>motion('setVideoPerformanceActive',active,kind),
   });
   let motionPlaying = false, motionPlayerSeen = false, motionFocus = 'idle', motionFocusSeen = false;
   let motionCompanionBusy = false, motionVoiceBusy = false;

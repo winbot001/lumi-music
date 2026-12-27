@@ -1,0 +1,22 @@
+<svg width="528" height="528" xmlns="http://www.w3.org/2000/svg" data-layer="ma-emblem" viewBox="0 0 132 132" fill="none" >
+    <g data-layer="ma-record" stroke="#62e5e8" stroke-width="1.4" stroke-linecap="round">
+      <circle cx="66" cy="66" r="61" opacity=".15"/><path d="M11 40A61 61 0 0 1 43 9 M121 92A61 61 0 0 1 89 123"/>
+      <circle opacity=".42" cx="66" cy="66" r="55" stroke-dasharray="1 7.64"/>
+    </g>
+    <g data-layer="ma-shell">
+      <path d="M28 65a38 38 0 0 1 76 0" stroke="#53747e" stroke-width="6" stroke-linecap="round"/>
+      <path d="M66 26v21" stroke="#9abcc9" stroke-width="3.8"/>
+      <circle data-layer="ma-led" cx="66" cy="26" r="4.5" stroke="#d9fcff" stroke-width="1.4" fill="#52e5eb"/>
+      <rect x="17" y="59" width="98" height="24" rx="8" fill="#1b5364" stroke="#75b3c9" stroke-width="1.5"/>
+      <path d="M22 66v10m88-10v10" stroke="#8ffff9" stroke-width="3" stroke-linecap="round"/>
+      <rect x="27" y="40" width="78" height="60" rx="23" fill="#d0e1ed"/>
+      <path d="M31 66Q31 44 52 44H80Q100 44 101 66" fill="#f6fdff"/>
+      <rect x="33" y="48" width="66" height="43" rx="17" fill="#09212e"/>
+      <path d="M40 59Q48 47 89 53" stroke="#2a4d5d" stroke-width="2" stroke-linecap="round"/>
+      <g data-layer="ma-eyes" fill="#81fff6">
+        <rect x="48" y="59" width="9" height="22" rx="4.5"/><rect x="75" y="59" width="9" height="22" rx="4.5"/>
+        <path d="M51 63v11m27-11v11" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+      </g>
+    </g>
+    <path data-layer="ma-glint" d="M104 20q0 9-8 9 8 0 8 9 0-9 8-9-8 0-8-9" fill="#ffdc95"/>
+  </svg>

@@ -31,5 +31,5 @@ test('renderer installs approved face before motion and boundary callback is sep
  assert.ok(html.indexOf('src="pet-performance-v2.js"')<html.indexOf('src="pet-motion.js"'));
  assert.ok(html.indexOf('src="pet-performance-face.js"')<html.indexOf('src="pet-motion.js"'));
  assert.match(face,/voice-mouth-active/);assert.match(js,/utter\.onboundary/);assert.match(js,/notifyBoundary:applyVoiceBoundary/);
- assert.match(js,/onActive:active=>motion\('setVideoPerformanceActive',active\)/);
+ assert.match(js,/onActive:\(active,kind\)=>motion\('setVideoPerformanceActive',active,kind\)/);
 });

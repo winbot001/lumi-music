@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="60" viewBox="0 0 76 6">
+  <title>Lumi • 歌词行微光</title>
+  <desc>在新行落位时扫过行首，900 毫秒内淡出。色彩跟随当前主题。</desc>
+  <g fill="#84e4dc">
+    <path id="trail" d="M1 3Q33 1.4 64 3Q33 4.6 1 3Z"/>
+    <path id="glint" d="M69 0Q69.4 2.6 73 3Q69.4 3.4 69 6Q68.6 3.4 65 3Q68.6 2.6 69 0Z"/>
+  </g>
+</svg>

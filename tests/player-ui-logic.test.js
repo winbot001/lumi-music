@@ -345,3 +345,175 @@ test('排在当前之后会移动已有项，无当前时插到队首', () => {
   assert.deepEqual(ui.queueNext([a, b], null, b), [b, a]);
   assert.deepEqual(ui.queueNext([a, b], b, b), [a, b]);
 });
+
+
+test('metadata search matches all spaced terms across artist/title/album and keeps separate recording variants', () => {
+  const tracks = [
+    {id:'studio', title:'挪威的森林', artist:'伍佰', album:'爱情的尽头'},
+    {id:'live', title:'挪威的森林 (Live)', artist:'伍佰', album:'现场专辑'},
+    {id:'other-title', title:'别的歌', artist:'伍佰', album:'另一张专辑'},
+    {id:'other-artist', title:'挪威的森林', artist:'其他歌手', album:'翻唱专辑'},
+    {id:'english', title:'A Little Story', artist:'Example Artist', album:'Example Album'},
+    {id:'missing'}
+  ];
+  const find = query => tracks.filter(ui.createTrackSearchPredicate(query)).map(t => t.id);
+  const cases = [
+    ['伍佰 挪威的森林',['studio','live']],
+    ['挪威的森林 伍佰',['studio','live']],
+    ['伍佰　挪威的森林',['studio','live']],
+    ['  伍佰  挪威的森林  ',['studio','live']],
+    ['伍佰 挪威的森林 live',['live']],
+    ['伍佰 挪威的森林 爱情的尽头',['studio']],
+    ['挪威的森林',['studio','live','other-artist']],
+    ['伍佰',['studio','live','other-title']],
+    ['爱情的尽头',['studio']],
+    ['LITTLE STORY',['english']],
+    ['example  story',['english']],
+    ['伍佰 挪威的森林 无匹配',[]],
+    ['　',tracks.map(t=>t.id)]
+  ];
+  for (const [query,expected] of cases) assert.deepEqual(find(query),expected,query);
+});
+
+test('library and Ctrl+K find the local song by combined metadata, remain passive until explicit selection and preserve IME Enter',()=>{
+  const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+  const source=fs.readFileSync(path.join(__dirname,'../renderer/app.js'),'utf8');
+  const segment=(start,end)=>{
+    const from=source.indexOf(start),to=source.indexOf(end,from+start.length);
+    assert.ok(from>=0&&to>from,start);
+    return source.slice(from,to);
+  };
+  const studio={id:'studio',title:'挪威的森林',artist:'伍佰',album:'爱情的尽头',kind:'local'};
+  const live={id:'live',title:'挪威的森林 (Live)',artist:'伍佰',album:'现场专辑',kind:'local'};
+  const distractor={id:'other',title:'挪威的森林',artist:'其他歌手',kind:'local'};
+  const fields={'#libSearch':{value:'',matches:()=>false},'#cmdInput':{value:'',matches:()=>false},'#onlineSearch':{value:''}};
+  const calls=[],libVirtual={items:[]};
+  const state={library:[studio,live,distractor],onlineItems:[],cmdOpen:true,cmdIdx:0};
+  let keydown;
+  const ctx=vm.createContext({playerUi:ui,state,libVirtual,CURATED_SKINS:[],
+    $:selector=>fields[selector],confirmModal:{open:false},phase7:{barOpen:false},activePanel:null,
+    currentCmds:[],closeCmdPalette:()=>{},switchTab:tab=>calls.push(['tab',tab]),
+    doSearch:()=>calls.push(['search']),playTrack:(track,queue)=>calls.push(['play',track.id,Array.from(queue,t=>t.id)]),
+    window:{addEventListener:(type,fn)=>{if(type==='keydown')keydown=fn;}}
+  });
+  vm.runInContext(segment('function filteredLibrary()','// --------------------------------------------------------------- playback')+
+    segment('function buildCommands(query)','function renderCmdList()')+
+    segment("window.addEventListener('keydown', (event) => {",'// --------------------------------------------------------------- library import & actions')+
+    segment("$('#libSearch').onkeydown = (event) => {","$('#clearFilter').onclick"),ctx);
+  function build(query) {
+    fields['#libSearch'].value=fields['#cmdInput'].value=query;
+    libVirtual.items=vm.runInContext('filteredLibrary()',ctx);
+    ctx.currentCmds=vm.runInContext('buildCommands($("#cmdInput").value)',ctx);
+    return {rows:Array.from(libVirtual.items,t=>t.id),local:Array.from(ctx.currentCmds.filter(c=>c.hint==='曲库'),c=>c.label)};
+  }
+  for (const q of ['伍佰 挪威的森林','挪威的森林 伍佰','伍佰　挪威的森林']) {
+    const found=build(q);
+    assert.deepEqual(found.rows,['studio','live'],q);
+    assert.equal(found.local.length,2);
+    assert.match(found.local[0],/挪威的森林 — 伍佰/);
+    assert.equal(ctx.currentCmds[0].hint,'曲库');
+    assert.match(ctx.currentCmds.at(-1).label,/在线搜索/);
+  }
+  assert.deepEqual(build('伍佰 挪威的森林 live').rows,['live']);
+  assert.deepEqual(build('没有匹配的查询').rows,[]);
+  assert.equal(ctx.currentCmds.length,1);
+  assert.match(ctx.currentCmds[0].label,/在线搜索/);
+  build('伍佰 挪威的森林');
+  assert.deepEqual(calls,[]);
+  const trigger=(handler,target,extra={})=>handler({key:'Enter',target,preventDefault(){},...extra});
+  for (const extra of [{isComposing:true},{keyCode:229}]) {
+    trigger(fields['#libSearch'].onkeydown,fields['#libSearch'],extra);
+    trigger(keydown,fields['#cmdInput'],extra);
+  }
+  assert.deepEqual(calls,[]);
+  trigger(fields['#libSearch'].onkeydown,fields['#libSearch']);
+  trigger(keydown,fields['#cmdInput']);
+  assert.deepEqual(calls,[['play','studio',['studio','live']],['play','studio',['studio','live','other']]]);
+});
+
+
+test('listening progress credits only complete same-track intervals, not timer boundaries, stalls, seek jumps or failures',()=>{
+  const p=ui.createListenProgress();
+  const A={id:'a',title:'A',artist:'Artist A'}, B={id:'b',title:'B',artist:'Artist B'};
+  let now=0,epoch=1,position=0,track=A,active=true;
+  const results=[];
+  const sample=()=>{const r=p.sample({track,epoch,now,position,active,rate:1});if(r)results.push(r);};
+  const advance=(duration,movement=duration)=>{for(let i=0;i<duration;i++){now+=1000;position+=movement/duration;sample();}};
+  sample();advance(29);track=B;epoch++;position=0;sample();advance(2);
+  assert.deepEqual(results,[]);
+  active=false;sample();advance(60,0);assert.deepEqual(results,[]);
+  active=true;sample();advance(60,0);assert.deepEqual(results,[]);
+  // Skip after a failed source; neither B's stalled time nor A's partial unit is transferred.
+  p.resetBaseline();track={id:'c',title:'C',artist:'Artist C'};epoch++;position=0;sample();
+  advance(90);assert.equal(results.length,3);assert.ok(results.every(r=>r.title==='C'&&r.seconds===30));
+  // Seeking ahead and back is not listening; resume measures only newly heard time.
+  p.resetBaseline();position=500;sample();advance(10);
+  p.resetBaseline();position=0;sample();advance(19);
+  assert.equal(results.length,3);advance(1);assert.equal(results.length,4);
+  // Even missing media events cannot turn a large discontinuity into 30 seconds.
+  now+=1000;position+=100;sample();advance(29);assert.equal(results.length,4);
+  advance(1);assert.equal(results.length,5);
+  // Short, genuinely listened parts of A may accumulate only to A.
+  track=A;epoch++;position=0;sample();advance(1);assert.equal(results.at(-1).title,'A');
+  p.clear();sample();advance(29);assert.equal(results.length,6);
+  advance(1);assert.equal(results.length,7);assert.equal(results.at(-1).title,'A');
+});
+
+test('actual renderer listening handlers use observed media time, reset discontinuities and send only 30-second units',()=>{
+  const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+  const source=fs.readFileSync(path.join(__dirname,'../renderer/app.js'),'utf8');
+  const from=source.indexOf('const memoryListenProgress = '),to=source.indexOf('bindMemoryPanel();',from);
+  assert.ok(from>=0&&to>from);
+  const handlers=new Map(),records=[];let now=0;
+  const A={id:'a',title:'A',artist:'Artist A'},B={id:'b',title:'B',artist:'Artist B'};
+  const state={current:A,playing:true};
+  const audio={paused:false,seeking:false,ended:false,error:null,readyState:4,currentTime:0,playbackRate:1,addEventListener:(event,fn)=>{const a=handlers.get(event)||[];a.push(fn);handlers.set(event,a);}};
+  const ctx=vm.createContext({audio,state,mediaEpoch:1,playerUi:ui,performance:{now:()=>now},window:{lumi:{memoryRecord:r=>{records.push(r);}}}});
+  vm.runInContext(source.slice(from,to)+'\nstartMemoryListenReporting();',ctx);
+  const fire=event=>{for(const f of handlers.get(event)||[])f();};
+  const advance=(seconds,moving=true)=>{for(let i=0;i<seconds;i++){now+=1000;if(moving)audio.currentTime++;fire('timeupdate');}};
+  fire('playing');advance(29);state.current=B;ctx.mediaEpoch++;audio.currentTime=0;fire('playing');advance(2);
+  audio.paused=true;fire('pause');advance(30,false);assert.deepEqual(records,[]);
+  audio.paused=false;fire('playing');advance(60,false);assert.deepEqual(records,[]);
+  audio.seeking=true;fire('seeking');audio.currentTime=100;fire('timeupdate');audio.seeking=false;fire('seeked');
+  advance(28);assert.deepEqual(records,[{kind:'listen',seconds:30,title:'B',artist:'Artist B'}]);
+  audio.error={code:3};fire('error');advance(60,false);assert.equal(records.length,1);
+  // New track can only get its own verified movement.
+  state.current={id:'c',title:'C'};ctx.mediaEpoch++;audio.currentTime=0;audio.error=null;fire('playing');advance(90);
+  assert.equal(records.length,4);assert.ok(records.slice(1).every(r=>r.title==='C'&&r.seconds===30));
+});
+
+
+test('restart preserves saved zero under mute; the first relative volume step is five points, not a jump',()=>{
+  const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+  const source=fs.readFileSync(path.join(__dirname,'../renderer/app.js'),'utf8');
+  const segment=(start,end)=>{const a=source.indexOf(start),b=source.indexOf(end,a+start.length);assert.ok(a>=0&&b>a,start);return source.slice(a,b);};
+  const boot=segment('    state.volume = Number.isFinite(saved.volume)','    state.shuffle = !!saved.shuffle;');
+  const audioBoot=segment('  audio.volume = state.volume;\n  audio.muted = state.muted;\n  playerStateReady = true;','  renderSkinSwatches();');
+  const volume=segment('function applyVolumeDelta(delta, silent = false) {','function applyVolumeCap(percent)');
+  const mute=segment('function toggleMute() {','// Internal focus commands never touch volume');
+  function fixture(saved) {
+    const state={volume:.85,muted:false,lastVolume:.85},audio={volume:1,muted:false};
+    const ctx=vm.createContext({saved,state,audio,playerUi:ui,playerStateReady:false,
+      paintVolume:()=>{audio.volume=state.volume;audio.muted=state.muted;},persistSoon(){},toast(){}});
+    vm.runInContext(boot+audioBoot+volume+mute,ctx);
+    const check=(value,muted,last)=>{
+      assert.equal(state.volume,value);assert.equal(audio.volume,value);
+      assert.equal(state.muted,muted);assert.equal(audio.muted,muted);
+      assert.equal(state.lastVolume,last);
+    };
+    return {check,run:expression=>vm.runInContext(expression,ctx)};
+  }
+  const capped=fixture({volume:0,muted:true,lastVolume:.8});
+  capped.check(0,true,.8);
+  assert.equal(capped.run('applyVolumeDelta(.05,true)'),5);
+  capped.check(.05,false,.05);
+  const explicit=fixture({volume:0,muted:true,lastVolume:.8});
+  explicit.check(0,true,.8);explicit.run('toggleMute()');explicit.check(.8,false,.8);
+  const zero=fixture({volume:0,muted:false,lastVolume:.8});
+  zero.check(0,false,.8);zero.run('applyVolumeDelta(.05,true)');zero.check(.05,false,.05);
+  const positive=fixture({volume:.3,muted:true,lastVolume:.8});
+  positive.check(.3,true,.8);positive.run('toggleMute()');positive.check(.3,false,.8);
+  fixture({muted:true}).check(.85,true,.85);
+  fixture({volume:'invalid',muted:false,lastVolume:0}).check(.85,false,.85);
+});

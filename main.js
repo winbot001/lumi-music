@@ -34,7 +34,7 @@ const online = require('./lib/online');
 const systemShell = require('./lib/system-shell');
 const { PetMemory } = require('./lib/pet-memory');
 const { AgentMemory, parseMemoryCommand, formatMemoryResult, containsSecret } = require('./lib/agent-memory');
-const { AgentTasks, parseTaskCommand, formatTaskResult } = require('./lib/agent-tasks');
+const { AgentTasks, parseTaskCommand, formatTaskResult, runReminderTick } = require('./lib/agent-tasks');
 const { createVoiceSession } = require('./lib/agent-voice');
 const { createVoiceConfig } = require('./lib/agent-voice-config');
 const { invokeLocalVoice } = require('./lib/agent-local-voice');
@@ -70,7 +70,7 @@ const agentWindowTools = require('./lib/agent-window-tools');
 const agentVision = require('./lib/agent-vision');
 const agentWebRead = require('./lib/agent-web-read');
 const { createPlayerBridge } = require('./lib/agent-player-bridge');
-const { parsePlayerQuery, formatPlayerQuery } = require('./lib/agent-player-query');
+const { parsePlayerQuery, parsePlayerNoChange, formatPlayerQuery } = require('./lib/agent-player-query');
 const materialTheme = require('./renderer/material-theme');
 const { applyWindowMaterial } = require('./lib/window-material');
 const { resolveProfile,assertIsolatedProfile } = require('./lib/profile-path');
@@ -102,6 +102,7 @@ const SERVED_EXT = new Set([...AUDIO_EXT, '.mp4', '.jpg', '.jpeg', '.png', '.web
 const SERVED_IMAGE_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 const IS_SNAPSHOT = process.argv.includes('--snapshot');
 const IS_PET_PREVIEW = process.argv.includes('--pet-preview');
+const linkedMusic=require('./lib/agent-linked-music-library').createLinkedMusicLibrary({fetchImpl:(url,init)=>fetch(url,init),allowLoopbackTest:IS_SNAPSHOT});
 const IS_DEV = !app.isPackaged;
 const IS_DIAGNOSTIC=process.argv.includes('--lumi-diagnose');
 if(IS_DIAGNOSTIC){
@@ -233,7 +234,9 @@ let focusTimer = null;
 let focusStore = null;
 let focusTicker = null;
 let focusTicksSincePersist = 0;
-let focusMuteApplied = false;
+// Records that this focus session dispatched its one temporary-mute request.
+// The renderer owns actual mute state and can relinquish it on a manual override.
+let focusMuteDispatched = false;
 let focusRestoreInfo = { restored: false, expired: false, expiredPhase: '', noticed: false };
 
 // ---------------------------------------------------------------- Phase 7 state
@@ -341,6 +344,7 @@ function registerProtocol() {
     try {
       const url = new URL(request.url);
       let filePath = '';
+      if(url.hostname==='linked')return await linkedMusic.serve(request);
       if (url.hostname === 'file') {
         filePath = decodeURIComponent(url.pathname).replace(/^\//, '');
         // Windows 盘符路径：/F:/xxx
@@ -617,7 +621,7 @@ function stopWindowMorph() {
   if (!windowMorph) return;
   clearInterval(windowMorph.timer);
   const done = windowMorph.resolve;
-  const result = { compact: windowMorph.toCompact, bounds: mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : windowMorph.to };
+  const result = { cancelled: true, compact: windowMorph.toCompact, bounds: mainWindow && !mainWindow.isDestroyed() ? mainWindow.getBounds() : windowMorph.to };
   windowMorph = null;
   if (done) done(result);
 }
@@ -1197,6 +1201,17 @@ function runPlayerCommand(action) {
   return true;
 }
 
+// Internal-only focus transition; never expand the pet/agent player whitelist.
+function dispatchFocusMute(muted) {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  try {
+    mainWindow.webContents.send('hotkey', muted ? 'focus-mute-on' : 'focus-mute-off');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function mainVisibleNow() {
   return !!(mainWindow && !mainWindow.isDestroyed() && !isMini && mainWindow.isVisible() && !mainWindow.isMinimized());
 }
@@ -1342,18 +1357,17 @@ function publishAgentTasks() {
 function runAgentScheduler() {
   stopAgentTaskTimer();
   if (!agentTasks || quiting) return;
-  const polled = agentTasks.poll();
-  if (polled.changed) publishAgentTasks();
-  if (!polled.ok) return;
   const canAnnounce = !IS_SNAPSHOT && !settings.dnd && settings.notificationsEnabled;
-  const claimed = agentTasks.claimNext(canAnnounce);
-  if (claimed) {
-    const outcome = presentNotification({ kind: 'system', title: 'Lumi 提醒', body: claimed.text });
-    agentTasks.markDelivery(claimed.id, outcome?.shown ? 'shown' : outcome?.reason === 'unsupported' ? 'unavailable' : 'suppressed');
-    // The in-app due task stays visible even if Windows notifications are unavailable.
-    publishAgentTasks();
-  }
-  const delay = agentTasks.nextDelay(canAnnounce);
+  const delay = runReminderTick({
+    tasks: agentTasks,
+    canAnnounce,
+    preflight: () => systemShell.evaluateNotification({
+      kind:'system', settings, isMainFocused:!!(mainWindow&&!mainWindow.isDestroyed()&&mainWindow.isFocused()),
+      lastAt:notificationPolicy.lastNotifiedAt('system'), cooldownMs:notificationPolicy.cooldownMs,
+    }),
+    present: claimed => presentNotification({ kind:'system', title:'Lumi 提醒', body:claimed.text }),
+    publish: publishAgentTasks,
+  });
   if (delay !== null) {
     agentTaskTimer = setTimeout(runAgentScheduler, delay);
     agentTaskTimer.unref?.();
@@ -1439,9 +1453,9 @@ function syncFocusTicker() {
 }
 
 function restoreFocusMute() {
-  if (!focusMuteApplied) return;
-  focusMuteApplied = false;
-  if (runPlayerCommand('mute-toggle')) lastPlayerState.muted = false;
+  if (!focusMuteDispatched) return;
+  focusMuteDispatched = false;
+  dispatchFocusMute(false);
 }
 
 function onFocusSessionComplete() {
@@ -1491,10 +1505,11 @@ function focusTick() {
 function applyFocusMute() {
   if (!focusTimer || focusTimer.getPhase() !== focus.PHASES.FOCUSING) return;
   const config = focusTimer.getConfig();
-  if (!config.muteDuringFocus || !lastPlayerState || lastPlayerState.muted || focusMuteApplied) return;
-  // IPC 保序，停止可先于下一次 player:state 回执；只撤销本次实际派发的静音。
-  focusMuteApplied = runPlayerCommand('mute-toggle');
-  if (focusMuteApplied) lastPlayerState.muted = true;
+  if (!config.muteDuringFocus || focusMuteDispatched) return;
+  // One ordered request per focus session. Renderer checks actual ownership.
+  // Even if the user overrides it or a state receipt is delayed, a later
+  // release is harmless and resume does not reassert mute.
+  focusMuteDispatched = dispatchFocusMute(true);
 }
 
 function startFocus(payload) {
@@ -2590,12 +2605,13 @@ async function fetchLyricsForTrack(payload) {
 
   const cache = ensureLyricsDiskCache();
   const cached = cache.get(input);
-  if (cached && cached.lrc) {
+  if (cached && cached.lrc && ['lrclib','lyricsovh'].includes(cached.source)) {
     return { ok: true, source: cached.source, syncedLrc: cached.lrc, reason: 'cache' };
   }
   try {
     const result = await lyricsSource.resolveLyrics({ ...input, fetchImpl: networkFetch });
-    if (result.ok && result.syncedLrc) {
+    if (!settings.lyricsAutoFetch) return lyricsFailure('disabled');
+    if (result.ok && result.syncedLrc && ['lrclib','lyricsovh'].includes(result.source)) {
       cache.set(input, { source: result.source, lrc: result.syncedLrc });
       return result;
     }
@@ -2605,62 +2621,7 @@ async function fetchLyricsForTrack(payload) {
   }
 }
 
-function buildLyricsPrompt(input) {
-  const duration = input.duration || 240;
-  const lineCount = Math.max(8, Math.min(80, Math.round(duration / 6)));
-  return [
-    `请为歌曲《${input.title}》${input.artist ? `（${input.artist}）` : ''}生成逐行歌词。`,
-    `歌曲时长约 ${duration} 秒，请输出约 ${lineCount} 行，时间戳从 [00:00.00] 开始并覆盖全曲。`,
-    '只输出 LRC 格式逐行歌词，形如 [mm:ss.xx] 歌词，不要解释，不要 Markdown 代码块，不要输出任何额外说明。',
-    '如果不确定歌词内容，宁可少写几行，也不要编造与这首歌无关的内容。',
-  ].join('\n');
-}
-
-/** `lyrics:ai-generate`：仅在前两级未命中时由渲染层调用；无 Key 时安静返回 unconfigured。 */
-async function generateLyricsWithAi(payload) {
-  const input = normalizeLyricsQuery(payload);
-  if (!input) return lyricsFailure('unconfigured');
-  if (!settings.lyricsAutoFetch || !settings.lyricsAiGenerate) return lyricsFailure('disabled');
-  if (!settings.companionAiEnabled || !companionRouter) return lyricsFailure('unconfigured');
-  const info = companionEffectiveConfig();
-  if (!info.configured) return lyricsFailure('unconfigured');
-
-  const cache = ensureLyricsDiskCache();
-  const cached = cache.get(input);
-  if (cached && cached.lrc) {
-    return { ok: true, source: cached.source, syncedLrc: cached.lrc, reason: 'cache' };
-  }
-
-  try {
-    const result = await companionRouter.complete(companionModelConfig(), {
-      messages: [
-        { role: 'system', content: '你是严格的 LRC 歌词整理助手，只输出 LRC 文本。' },
-        { role: 'user', content: buildLyricsPrompt(input) },
-      ],
-      maxTokens: 1800,
-      temperature: 0.2,
-      stream: false,
-      timeoutMs: 20000,
-    });
-    if (!result || !result.ok) {
-      // 需求约定的失败原因只有 unconfigured / timeout / http，其余一律归入 http。
-      const raw = result && result.reason;
-      const reason = raw === 'timeout'
-        ? 'timeout'
-        : raw === 'unconfigured' || raw === 'bad-url' || raw === 'disabled'
-          ? 'unconfigured'
-          : 'http';
-      return lyricsFailure(reason);
-    }
-    const lrc = lyricsSource.extractLrc(result.text);
-    if (!lrc) return lyricsFailure('http');
-    cache.set(input, { source: 'ai', lrc });
-    return { ok: true, source: 'ai', syncedLrc: lrc, reason: 'ok' };
-  } catch {
-    return lyricsFailure('http');
-  }
-}
-
+// The legacy model lyrics IPC remains a safe disabled response for older renderers.
 
 // User-authorized workspace scope is intentionally session-only.
 const agentWorkspace = agentWorkspaceTools.createWorkspaceReader({replaceNative:(request,signal)=>agentSecureReplace.secureReplace({root:ROOT,request,signal})});
@@ -3213,6 +3174,30 @@ async function handleFullAgent(input,controller,requestId){
   return {ok:true,requestId,reply,summary,source,route,name:companionDisplayName(),mood:'idle',action:'none',args:{},actions:[],actionReceipts:[],sources:[],reasoning:'',plan:plan||null,webLinkChoices,fileSearchChoices,workflow:workflowResult,streamed:false,aborted:controller.signal.aborted};
 }
 
+const agentMusicSearch=require('./renderer/agent-music-search');
+let songSelection=null;
+async function discoverMusicPages(query,signal){
+  if(!settings.webSearchEnabled)return agentMusicSearch.discoveryOutcome(false,[]);
+  if(typeof query!=='string'||!query.trim()||query.length>120)return agentMusicSearch.discoveryOutcome(true,[]);
+  try{const batch=await Promise.allSettled(agentMusicSearch.catalogQueries(query).map((q,i)=>webSearch.searchWeb(q,{engine:i===0?companionConfig.webSearchEngine:'free',apiKey:i===0?currentSearchKey():'',fetchImpl:i>0&&typeof fetch==='function'?fetch:networkFetch,signal,limit:12,timeoutMs:4500})));return agentMusicSearch.discoveryOutcome(true,batch.map(r=>r.status==='fulfilled'?r.value:{ok:false,reason:'network'}));}catch{return agentMusicSearch.discoveryOutcome(true,[]);}
+}
+async function handleSongRequest(command,controller,requestId){
+  const session=currentChatId(),signal=controller.signal;let choices=[],musicQuery='',reply='',musicResults=[];
+  const respond=()=>{const aborted=signal.aborted||currentChatId()!==session;if(aborted)return {ok:true,requestId,reply:'',actions:[],sources:[],aborted:true,streamed:false};sendCompanionPhase('done',{requestId,summary:reply});return {ok:true,requestId,reply,summary:reply,source:'local',route:'local-music-search',name:companionDisplayName(),mood:'idle',action:'none',actions:[],actionReceipts:[],sources:[],musicChoices:choices,musicQuery,musicResults,streamed:false,aborted:false};};
+  const play=async item=>{const linked=item.provider==='linked-library',track=linked?linkedMusic.get(item.id):null;if(linked&&!track)return '在线曲库连接已失效，请重新连接。';const r=await agentPlayerBridge.run(linked?'linked-play':'library-play',linked?{track}:{id:item.id},signal);return r.status==='completed'?'已在 Lumi '+(linked?'通过已连接网络曲库':'')+'播放《'+item.title+'》'+(item.artist?' · '+item.artist:'')+'。':'未确认歌曲成功播放，请检查音源或重新选择。';};
+  if(command.kind==='link'){songSelection=null;const track=linkedMusic.findLink(command.url);reply=track?await play(track):'这个链接不在已授权并索引的网络文件曲库内。请先连接你的文件曲库；不会从未知网址请求音频。';return respond();}
+  if(command.kind==='choose'){const selection=songSelection;songSelection=null;if(!selection||selection.session!==session||selection.expires<Date.now()||selection.token!==command.token||!selection.items[command.index-1]){reply='这组候选已失效，请重新搜歌。';return respond();}reply=await play(selection.items[command.index-1]);return respond();}
+  songSelection=null;musicQuery=command.query;const receipt=await agentPlayerBridge.run('library-find',command,signal);if(signal.aborted||currentChatId()!==session)return respond();
+  if(receipt.status!=='completed'){reply='无法读取本地曲库，可以手动选择网页搜索来源。';return respond();}
+  const {matches:localMatches,total:localTotal,exactId}=receipt.data;if(command.kind==='play'&&exactId){reply=await play(localMatches.find(t=>t.id===exactId));return respond();}
+  const linked=linkedMusic.search(command);
+  if(command.kind==='play'&&!localMatches.length&&linked.exactId){reply=await play(linked.items.find(t=>t.id===linked.exactId));return respond();}
+  const matches=[...localMatches,...linked.items].slice(0,8),total=localTotal+linked.total;
+  if(!matches.length){if(settings.webSearchEnabled)sendCompanionPhase('searching',{requestId,summary:'正在查找公开音乐来源'});const discovery=await discoverMusicPages(command.query,signal);musicResults=discovery.results;reply=(linkedMusic.status().connected?'本地及已连接曲库':'本地曲库')+'未找到「'+command.query+'」。'+agentMusicSearch.discoveryMessage(discovery);return respond();}
+  let discovery=null;
+  if(command.kind==='search'){if(settings.webSearchEnabled)sendCompanionPhase('searching',{requestId,summary:'正在查找公开音乐来源'});discovery=await discoverMusicPages(command.query,signal);musicResults=discovery.results;if(signal.aborted||currentChatId()!==session)return respond();}
+  const token=crypto.randomBytes(16).toString('hex');songSelection={session,token,items:matches,expires:Date.now()+5*60*1000};choices=matches.map((t,i)=>({index:i+1,token,title:t.title,artist:t.artist,source:t.provider==='linked-library'?'已连接曲库':'本地'}));reply='本地曲库找到 '+localTotal+' 首'+(linked.ok?'，已连接网络曲库找到 '+linked.total+' 首':'')+'，选择下方歌曲即可播放。'+(discovery?' '+agentMusicSearch.discoveryMessage(discovery,linked.items.length>0):'')+(total>matches.length?'（显示前 '+matches.length+' 首，可缩小关键词。）':'');return respond();
+}
 const preferenceCapture=require('./lib/agent-preference-capture').createPreferenceCapture({getMemory:()=>agentMemory});
 async function askCompanion(text) {
   const rawPlanInput=typeof text==='string'?text.trim().slice(0,1201):'';
@@ -3225,6 +3210,14 @@ async function askCompanion(text) {
   const controller = new AbortController();
   companionBusyRequest = { requestId, controller };
   try {
+    const preciseQuery = parsePlayerQuery(input);
+    const playerQuery = preciseQuery || parsePlayerQuery(input.split(/[，,；;？?]/)[0]);
+    const noChange = parsePlayerNoChange(input);
+    const retiredMotion = companion.isRetiredPetMotion(input);
+    const readOnlyTurn = !!(playerQuery||noChange||retiredMotion);
+    const songCommand=readOnlyTurn?null:agentMusicSearch.parse(rawPlanInput);if(songCommand)return await handleSongRequest(songCommand,controller,requestId);
+    songSelection=null;
+    if(!readOnlyTurn){
     // Explicit ordinary preferences are processed locally, not sent to the model.
     const learned=preferenceCapture.handle(input);
     if(learned){if(learned.changed){publishMemoryMutation();}const reply=learned.reply;sendCompanionPhase('done',{requestId,summary:'本地偏好'});return {ok:true,requestId,reply,summary:reply,source:'local',route:'local-preference',memorySuggestion:learned.proposal||null,action:'none',actions:[],actionReceipts:[],sources:[],streamed:false,aborted:false};}
@@ -3240,14 +3233,19 @@ async function askCompanion(text) {
       const planResult = await handleFullAgent(input,controller,requestId);
       if (planResult) return planResult;
     }
+    }
     let result = null;
     let queryReceipt = null;
-    const memoryCommand = parseMemoryCommand(input);
-    const taskCommand = parseTaskCommand(input);
-    const preciseQuery = parsePlayerQuery(input);
-    const playerQuery = preciseQuery || parsePlayerQuery(input.split(/[，,；;？?]/)[0]);
+    const memoryCommand = readOnlyTurn?null:parseMemoryCommand(input);
+    const taskCommand = readOnlyTurn?null:parseTaskCommand(input);
     try {
-      if (memoryCommand) {
+      if (retiredMotion) {
+        const local=companion.ask(input,context);
+        result={reply:local.reply,summary:local.reply,mood:'idle',action:companion.ACTIONS.NONE,actions:[],source:'local',reason:'retired-pet-motion',sources:[]};
+      } else if (noChange) {
+        const reply=noChange==='question'?'我先保持播放状态不变，你可以继续问我播放器状态。':'好，先不改变播放状态和音量。';
+        result={reply,summary:reply,mood:'idle',action:companion.ACTIONS.NONE,actions:[],source:'local',reason:'player-no-change',sources:[]};
+      } else if (memoryCommand) {
         // Explicit facts/preferences are local; never send them to a model.
         const memoryResult = !agentMemory ? { ok: false, reason: 'unavailable' }
           : memoryCommand.kind === 'remember' ? agentMemory.remember(memoryCommand.text)
@@ -3323,7 +3321,7 @@ async function askCompanion(text) {
     }
     // 降级诊断：把"为什么这次是本地回答"透传给问答卡，绝不静默装傻。
     const effective = companionEffectiveConfig();
-    const routeNotice = queryReceipt || memoryCommand || taskCommand || (result.source==='local'&&result.reason==='local'&&result.action&&result.action!==companion.ACTIONS.NONE) ? null : companion.formatRouteNotice({
+    const routeNotice = readOnlyTurn || queryReceipt || memoryCommand || taskCommand || (result.source==='local'&&result.reason==='local'&&result.action&&result.action!==companion.ACTIONS.NONE) ? null : companion.formatRouteNotice({
       source: result.source,
       reason: result.reason,
       status: result.status,
@@ -3364,7 +3362,7 @@ async function askCompanion(text) {
     }
     // 所有动作（包括模型标记提取出来的多条）都再过一遍主进程白名单闸门。
     companionLastRoute = result.reason || '';
-    const rawActions = Array.isArray(result.actions) && result.actions.length
+    const rawActions = readOnlyTurn ? [] : Array.isArray(result.actions) && result.actions.length
       ? result.actions
       : result.action && result.action !== companion.ACTIONS.NONE
         ? [{ action: result.action, args: result.args }]
@@ -3385,7 +3383,7 @@ async function askCompanion(text) {
     const summary = executionNotice
       ? companion.summarizeForBubble(executionNotice, 34)
       : result.summary || companion.summarizeForBubble(result.reply, 34);
-    if (!playerQuery && !memoryCommand && !taskCommand) companionHistory.push({ role: 'user', content: input }, { role: 'assistant', content: reply });
+    if (!readOnlyTurn && !memoryCommand && !taskCommand) companionHistory.push({ role: 'user', content: input }, { role: 'assistant', content: reply });
     if (companionHistory.length > companion.HISTORY_LIMIT * 2) {
       companionHistory = companionHistory.slice(companionHistory.length - companion.HISTORY_LIMIT * 2);
     }
@@ -3438,6 +3436,7 @@ function publishMemoryMutation(fromEdit=false){
   sendToMain('agent-memory:changed',agentMemory.list());publishAgentOverview();
 }
 function stopAllAgentActivity(){
+  songSelection=null;
   chatTaskShelf.clear();preferenceCapture.clear();
   const pause=setAgentAutomationPaused(true);
   const aborted=abortCompanion();connectionTest?.abort();
@@ -3449,6 +3448,7 @@ function stopAllAgentActivity(){
   publishAgentOverview();
   return {ok:true,paused:pause.paused,persisted:pause.persisted,stopping:aborted.ok===true,suggestionCleared,overview:getAgentOverview(),chatSessions:withChatDraft(chatSessionBook?.meta())};
 }function clearCompanionHistory() {
+  songSelection=null;
   preferenceCapture.clear();cancelMemoryEdit();
   journalRecoveryParent=null;revokeEyeTools();sendToMain('agent-eyes:clear',{});
   agentReadSession.clear();agentWorkflow.cancel();agentWebWatch?.discard();agentFileWatch?.discard();agentMetricWatch?.discard();agentDailyCap?.discard();
@@ -4347,15 +4347,16 @@ function savePlayerState(patch) {
   if(data.settings&&typeof data.settings==='object'){data.settings={...data.settings};delete data.settings.voiceInputEnabled;}
   if (data.settings && changeSettings(data.settings)) data.settings = settings;
   else delete data.settings;
+  const focusMuteOwned = data.focusMuteOwned === true;
+  delete data.focusMuteOwned;
   if (typeof data.muted === 'boolean') {
-    if (!data.muted) focusMuteApplied = false;
     if (lastPlayerState.muted !== data.muted && !quiting) {
       lastPlayerState.muted = data.muted;
       sendToPet('player:state', lastPlayerState);
       refreshTrayMenu();
     }
     // 专注自动静音是临时状态，重启时保留用户本来的静音选择。
-    if (focusMuteApplied) data.muted = false;
+    if (focusMuteOwned) data.muted = false;
   }
   const saved = store.merge(data);
   if (data.settings && !quiting) {
@@ -4682,7 +4683,11 @@ function setupIpc() {
     return results;
   });
 
-  ipcMain.handle('online:search', async (_e, payload) => online.search(payload));
+  const ownerMusic=event=>mainWindow&&!mainWindow.isDestroyed()&&event.sender===mainWindow.webContents;
+  ipcMain.handle('linked-music:connect',(event,payload)=>ownerMusic(event)?linkedMusic.connect(payload):{ok:false,reason:'unauthorized'});
+  ipcMain.handle('linked-music:disconnect',event=>ownerMusic(event)?linkedMusic.disconnect():{ok:false,reason:'unauthorized'});
+  ipcMain.handle('linked-music:status',event=>ownerMusic(event)?linkedMusic.status():{ok:false});
+  ipcMain.handle('online:search', async (event, payload) => {if(payload?.source==='linked'){if(!ownerMusic(event))return {ok:false};const query=typeof payload.query==='string'?payload.query.trim().slice(0,120):'';const r=linkedMusic.search({query});return {ok:r.ok,items:r.items,provider:'已连接网络曲库',error:r.ok?'':'请先连接你的授权文件曲库'};}if(payload?.source==='domestic'){if(!mainWindow||mainWindow.isDestroyed()||event.sender!==mainWindow.webContents)return {ok:false};const query=typeof payload.query==='string'?payload.query.trim().slice(0,120):'';const discovery=await discoverMusicPages(query);return {ok:true,...discovery};}return online.search(payload);});
   ipcMain.handle('online:probe', async () => online.probe());
 
   ipcMain.handle('shell:open', (_e, url) => {
@@ -4706,9 +4711,9 @@ function setupIpc() {
     }
   });
 
-  // 自动歌词：本地 .lrc 未命中时由渲染层按「联网 → 大模型」顺序调用。
+  // 本地 .lrc 未命中时可选择普通联网检索。不调用模型编造歌词或时间轴。
   ipcMain.handle('lyrics:fetch', (_e, payload) => fetchLyricsForTrack(payload));
-  ipcMain.handle('lyrics:ai-generate', (_e, payload) => generateLyricsWithAi(payload));
+  ipcMain.handle('lyrics:ai-generate', () => lyricsFailure('disabled'));
 
   ipcMain.handle('win:minimize', () => enterMini());
   ipcMain.handle('win:close', () => mainWindow && mainWindow.close());
@@ -4766,8 +4771,8 @@ function setupIpc() {
     setTimeout(raisePet, 40);
     return next;
   });
-  ipcMain.handle('win:toggle-compact', async () => {
-    if (!mainWindow || mainWindow.isDestroyed() || isMini) return { compact: false };
+  ipcMain.handle('win:toggle-compact', async (event, target) => {
+    if (!mainWindow || mainWindow.isDestroyed() || isMini || event.sender !== mainWindow.webContents || !['compact','wide'].includes(target)) return { cancelled:true };
     // 切紧凑 / 还原宽屏时离开「绿灯铺满态」；从铺满态进紧凑时，
     // lastWideBounds 要记铺满前的尺寸，否则退出紧凑会还原成一屏大小。
     const filledFromBounds = maxedBounds;
@@ -4775,7 +4780,7 @@ function setupIpc() {
     suppressBoundsPersist = false;
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     const cur = mainWindow.getBounds();
-    const wantCompact = windowMorph ? !windowMorph.toCompact : cur.width >= 720;
+    const wantCompact = target === 'compact';
     if (wantCompact) {
       if (!windowMorph && cur.width >= 720) lastWideBounds = filledFromBounds || cur;
       const next = clampBoundsToWorkArea({
@@ -4810,7 +4815,6 @@ function setupIpc() {
     if (!state || typeof state !== 'object' || Array.isArray(state)) return;
     const previousPlaying = !!(lastPlayerState && lastPlayerState.playing);
     lastPlayerState = state;
-    if (state.muted === false) focusMuteApplied = false;
     if (focusRestoreInfo.pendingMute) {
       focusRestoreInfo.pendingMute = false;
       applyFocusMute();
@@ -5251,6 +5255,11 @@ async function runSnapshot() {
     try{
       const expected={music:'dance',focus:'kungfu','plan-short':'sword_dance','plan-long':'sword_flight'}[petAutoProbe];
       if(petAutoProbe==='music'){
+        // Probe the real listener, including any in-flight idle prop. Keep the
+        // director and the ordinary interruption/quiet gates enabled.
+        const petReady=await petWindow.webContents.executeJavaScript(
+          '!!(window.lumiPetVideo && window.lumiMotion?.allowsAutomaticVideo && window.lumiPetPhase5)');
+        if(!petReady)throw Error('pet listener not ready');
         sendToPet('player:state',{playing:false,hasTrack:true,title:'Synthetic visual fixture'});
         await wait(100);
         sendToPet('player:state',{playing:true,hasTrack:true,title:'Synthetic visual fixture'});
@@ -5272,7 +5281,25 @@ async function runSnapshot() {
         detail=await petWindow.webContents.executeJavaScript('window.lumiPetVideo?.getState()');
         if(detail?.playing)break;
       }
-      if(detail?.family!==expected||detail?.manual!==false||!detail.playing)throw Error('automatic event missing '+JSON.stringify(detail));
+      if(detail?.family!==expected||detail?.manual!==false||!detail.playing){
+        const gates=await petWindow.webContents.executeJavaScript(`(()=>{
+          const p=window.lumiPetPhase5?.getState(), video=document.getElementById('petActionVideo');
+          return {playing:p?.playing,hidden:document.hidden,night:window.lumiPetPhase6?.isNightMode(),
+            dnd:p?.suppressDnd,focus:p?.suppressFocus,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,
+            activity:window.lumiMotion?.getActivity()?.activity,ready:video?.readyState,error:video?.error?.code};
+        })()`).catch(()=>null);
+        throw Error('automatic event missing '+JSON.stringify({detail,gates}));
+      }
+      if(petAutoProbe==='music'){
+        sendToPet('player:state',{playing:false,hasTrack:true,title:'Synthetic visual fixture'});
+        let released=false;
+        for(let i=0;i<20&&!released;i++){
+          await wait(50);
+          released=await petWindow.webContents.executeJavaScript(
+            '!lumiPetPhase5.getState().playing && !lumiPetVideo.getState() && !document.body.classList.contains("video-action-active")');
+        }
+        if(!released)throw Error('automatic dance did not stop on pause');
+      }
       console.log('[snapshot] pet-auto '+JSON.stringify({test:petAutoProbe,detail}));
       app.exit(0);return;
     }catch(error){console.error('[snapshot] pet-auto failed',petAutoProbe,error?.message||'unknown');app.exit(1);return;}
@@ -5358,6 +5385,97 @@ async function runSnapshot() {
     }catch(error){console.error('[snapshot] session-book failed',error?.message||'unknown');app.exit(1);return;}
   }
 
+  if(store.get('snapLinkedMusicProbe',false)===true){
+    let server;
+    try{
+      // Loopback-only authorized WebDAV fixture. Silent PCM, no external music.
+      settings.webSearchEnabled=false;const sampleRate=48000,n=sampleRate*16*2,w=Buffer.alloc(44+n);
+      w.write('RIFF',0);w.writeUInt32LE(36+n,4);w.write('WAVEfmt ',8);w.writeUInt32LE(16,16);w.writeUInt16LE(1,20);w.writeUInt16LE(1,22);w.writeUInt32LE(sampleRate,24);w.writeUInt32LE(sampleRate*2,28);w.writeUInt16LE(2,32);w.writeUInt16LE(16,34);w.write('data',36);w.writeUInt32LE(n,40);
+      const remote='/music/Fixture%20Artist%20-%20Network%20Fixture.wav',requests=[];
+      server=require('http').createServer((req,res)=>{
+        requests.push({method:req.method,path:req.url,range:req.headers.range||''});
+        if(req.headers.authorization!=='Basic '+Buffer.from('fixture:fixture-pass').toString('base64')){res.writeHead(401);res.end();return;}
+        if(req.method==='PROPFIND'&&req.url==='/music/'){const body='<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>'+remote+'</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>'+w.length+'</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>';res.writeHead(207,{'Content-Type':'application/xml','Content-Length':Buffer.byteLength(body)});res.end(body);return;}
+        if(req.url===remote&&['GET','HEAD'].includes(req.method)){
+          let start=0,end=w.length-1,status=200;const range=/^bytes=(\d+)-(\d*)$/.exec(req.headers.range||'');
+          if(range){start=Math.min(Number(range[1]),end);end=range[2]?Math.min(Number(range[2]),end):end;status=206;}
+          res.writeHead(status,{'Content-Type':'audio/wav','Accept-Ranges':'bytes','Content-Length':end-start+1,...(status===206?{'Content-Range':'bytes '+start+'-'+end+'/'+w.length}:{})});
+          res.end(req.method==='HEAD'?undefined:w.subarray(start,end+1));return;
+        }res.writeHead(404);res.end();
+      });
+      await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+      const addr='http://127.0.0.1:'+server.address().port+'/music/';
+      const view=async address=>{
+        const $=id=>document.getElementById(id),wait=ms=>new Promise(r=>setTimeout(r,ms));
+        state.library=[];state.queue=[];state.current=null;audio.muted=true;state.muted=true;state.volume=0;audio.volume=0;
+        switchTab('online');state.onlineSource='linked';syncOnlineSource();
+        const panel=!$('linkedLibraryPanel').hidden;
+        $('linkedLibraryUrl').value=address;$('linkedLibraryUser').value='fixture';$('linkedLibraryPassword').value='fixture-pass';$('linkedLibraryConsent').checked=false;
+        $('linkedLibraryConnect').click();const requiresConsent=$('linkedLibraryStatus').textContent.includes('确认');
+        $('linkedLibraryConsent').checked=true;$('linkedLibraryConnect').click();
+        for(let i=0;i<300&&!$('linkedLibraryStatus').textContent.includes('已连接 · 1');i++)await wait(20);
+        const connected=$('linkedLibraryStatus').textContent.includes('已连接 · 1')&&!$('linkedLibraryPassword').value;
+        $('onlineSearch').value='Network Fixture';await doSearch();
+        const indexed=state.onlineItems.length===1&&state.onlineItems[0].provider==='linked-library'&&$('onlineList').querySelectorAll('.row').length===1&&!state.playing;
+        const source=state.onlineItems[0]?.stream;
+        openCompanionBar();await submitCompanionText('搜索歌曲：Network Fixture');const choices=phase7.lastResult?.musicChoices;
+        const dialogueSearch=choices?.length===1&&choices[0].source==='已连接曲库'&&!state.playing;
+        await submitCompanionText('播放《Network Fixture》');for(let i=0;i<200&&audio.currentTime<0.5;i++)await wait(20);
+        const played=state.current?.title==='Network Fixture'&&state.current?.provider==='linked-library'&&state.playing&&!audio.paused&&audio.currentTime>0.2&&audio.src===source&&phase7.lastResult?.reply.includes('通过已连接网络曲库播放');
+        pause();await submitCompanionText('播放链接 https://unknown.invalid/file.mp3');const unknownRejected=phase7.lastResult?.reply.includes('不在已授权')&&!state.playing;
+        await submitCompanionText('播放链接 '+address+'Fixture%20Artist%20-%20Network%20Fixture.wav');const linkPlayed=state.current?.title==='Network Fixture'&&state.playing&&phase7.lastResult?.reply.includes('通过已连接网络曲库播放');
+        const seekStart=audio.currentTime;audio.currentTime=5;await wait(250);const seek=audio.currentTime>=4.5&&audio.currentTime>seekStart;
+        await new Promise(r=>setTimeout(r,650));const saved=await lumi.loadState();const ephemeral=!saved.queue?.some(t=>t.provider==='linked-library')&&!saved.lastTrackId;
+        closeCompanionBar();$('linkedLibraryDisconnect').click();for(let i=0;i<100&&!$('linkedLibraryStatus').textContent.includes('未连接');i++)await wait(20);
+        const disconnected=!state.playing&&!state.current&&!state.queue.some(t=>t.provider==='linked-library')&&(await lumi.linkedMusicStatus()).connected===false;
+        return {panel,requiresConsent,connected,indexed,dialogueSearch,played,unknownRejected,linkPlayed,seek,ephemeral,disconnected,source,muted:audio.muted};
+      };
+      const ui=await mainWindow.webContents.executeJavaScript('('+view.toString()+')('+JSON.stringify(addr)+')');
+      const old=await linkedMusic.serve(new Request(ui.source||'lumi://linked/'+'0'.repeat(32)));const revoked=old.status===404;
+      const lookup=requests.filter(r=>r.method==='PROPFIND').length===1,stream=requests.some(r=>r.method==='GET'&&r.path===remote),ranged=requests.some(r=>r.method==='GET'&&r.range.startsWith('bytes='));
+      const result={...ui,source:undefined,lookup,stream,ranged,revoked};
+      console.log('[snapshot] linked-music '+JSON.stringify({result,requests:requests.length,testAudio:'silent fixture only',externalNetwork:false}));server.closeAllConnections?.();server.close();app.exit(Object.values(result).filter(v=>v!==undefined).every(Boolean)?0:2);return;
+    }catch(error){server?.closeAllConnections?.();server?.close();console.error('[snapshot] linked-music failed',error?.message||'unknown');app.exit(1);return;}
+  }
+  if(store.get('snapMusicRealSearchProbe',false)===true){
+    // Explicit isolated QA: only public catalog metadata, never load media.
+    try{
+      settings.webSearchEnabled=true;companionConfig.webSearchEngine='free';
+      const query=String(process.env.LUMI_MUSIC_QA_QUERY||'').trim().slice(0,120);
+      if(!query)throw Error('missing test query');
+      const result=await mainWindow.webContents.executeJavaScript('(async(q)=>{openCompanionBar();state.library=[];await submitCompanionText("搜索歌曲："+q);const r=phase7.lastResult;return {reply:r?.reply,route:r?.route,local:r?.musicChoices?.length||0,pages:r?.musicResults||[],buttons:document.getElementById("companionAgentControls").querySelectorAll("button").length,playing:!!state.playing};})('+JSON.stringify(query)+')');
+      console.log('[snapshot] music-real-search '+JSON.stringify(result));app.exit(result.route==='local-music-search'&&result.pages.length>0&&!result.playing?0:2);return;
+    }catch(error){console.error('[snapshot] music-real-search failed',error?.message||'unknown');app.exit(1);return;}
+  }
+  if(store.get('snapMusicSearchProbe',false)===true){
+    try{
+      settings.webSearchEnabled=false;
+      const dir=path.join(userDir(),'music-search-fixture');fs.mkdirSync(dir,{recursive:true});
+      const file=path.join(dir,'silence.wav'),n=8000*12*2,w=Buffer.alloc(44+n);
+      w.write('RIFF',0);w.writeUInt32LE(36+n,4);w.write('WAVEfmt ',8);w.writeUInt32LE(16,16);w.writeUInt16LE(1,20);w.writeUInt16LE(1,22);w.writeUInt32LE(8000,24);w.writeUInt32LE(16000,28);w.writeUInt16LE(2,32);w.writeUInt16LE(16,34);w.write('data',36);w.writeUInt32LE(n,40);fs.writeFileSync(file,w);
+      const fixture=['测试曲目甲','测试曲目甲','测试曲目乙'].map((title,i)=>({id:'local-test-'+i,title,artist:'合成歌手'+i,album:'合成专辑',kind:'local',path:file,stream:'lumi://file/'+encodeURIComponent(file).replace(/%2F/gi,'/'),duration:12}));
+      const testView=async tracks=>{
+        const $=id=>document.getElementById(id),wait=ms=>new Promise(r=>setTimeout(r,ms));
+        state.library=tracks;state.queue=[tracks[0]];audio.muted=true;audio.volume=0;state.muted=true;state.volume=0;
+        openCompanionBar();for(let i=0;i<100&&!phase7.chatMeta;i++)await wait(20);
+        await submitCompanionText('搜索歌曲：测试曲目甲');
+        const r=phase7.lastResult,searchOnly=r?.musicChoices?.length===2&&!state.playing;
+        const buttons=$('companionAgentControls').querySelectorAll('button');const rendered=buttons.length===6;
+        const selected=r.musicChoices[1];buttons[1].click();for(let i=0;i<250&&phase7.sending;i++)await wait(20);
+        const played=state.current?.id===tracks[1].id&&state.playing&&phase7.lastResult?.reply.includes('已在 Lumi 播放')&&state.queue.length===2;
+        pause();await submitCompanionText('点播候选 '+selected.index+' '+selected.token);const stale=phase7.lastResult?.reply.includes('失效')&&!state.playing;
+        await submitCompanionText('播放《测试曲目乙》');const exact=state.current?.id===tracks[2].id&&state.playing&&phase7.lastResult?.reply.includes('已在 Lumi 播放');
+        pause();await submitCompanionText('播放《没有的合成曲目》');const missing=phase7.lastResult?.musicQuery==='没有的合成曲目'&&$('companionAgentControls').querySelectorAll('button').length===4&&!state.playing;
+        await submitCompanionText('搜索歌曲：测试曲目甲');const previous=phase7.lastResult.musicChoices[0];await newCompanionChat();await submitCompanionText('点播候选 '+previous.index+' '+previous.token);const crossChat=phase7.lastResult?.reply.includes('失效')&&!state.playing;
+        state.onlineSource='domestic';$('onlineSearch').value='测试曲目';await doSearch();const online=$('onlineList').querySelectorAll('button').length===4&&!state.onlineItems.length;
+        pause();releaseCurrentTrack();return {searchOnly,rendered,played,stale,exact,missing,crossChat,online,muted:audio.muted};
+      };
+      const view=await mainWindow.webContents.executeJavaScript('('+testView.toString()+')('+JSON.stringify(fixture)+')');
+      const originalSearch=webSearch.searchWeb,queries=[];settings.webSearchEnabled=true;webSearch.searchWeb=async q=>{queries.push(q);return {ok:true,results:[{title:'合成网页元数据',url:'https://music.163.com/#/song?id=123'},{title:'伪装下载',url:'https://example.invalid/test.mp3'},{title:'合成网页元数据重复',url:'https://music.163.com/#/song?id=123'}]};};
+      try{const metadata=await mainWindow.webContents.executeJavaScript("(async()=>{await submitCompanionText('搜索歌曲：测试曲目甲');const r=phase7.lastResult;const combined=r?.musicChoices?.length===2&&r?.musicResults?.length===1&&!state.playing&&document.getElementById('companionAgentControls').querySelectorAll('button').length===7;await submitCompanionText('搜索歌曲：合成未找到曲目');return {combined,fallback:phase7.lastResult?.musicResults?.length===1&&!state.playing,notAudio:!JSON.stringify(phase7.lastResult).includes('test.mp3')};})()");Object.assign(view,metadata,{queryOnly:queries.length===8&&queries.every(q=>/( 歌曲 音乐 官方| 歌曲 site:(music\.163\.com|y\.qq\.com|kugou\.com))$/.test(q)&&!q.includes('fixture'))});}finally{webSearch.searchWeb=originalSearch;settings.webSearchEnabled=false;}
+      console.log('[snapshot] music-search '+JSON.stringify({view,externalNetwork:false,audio:'silent-fixture-only'}));app.exit(Object.values(view).every(Boolean)?0:2);return;
+    }catch(error){console.error('[snapshot] music-search failed',error?.message||'unknown');app.exit(1);return;}
+  }
   if(store.get('snapPlaybackDragProbe',false)===true){
     try{
       // Malformed data and valid silent PCM only; no music, no external source.
@@ -6547,6 +6665,7 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => {
+    linkedMusic.disconnect();
     quiting = true;
     stopAgentTaskTimer();
     stopFullAgentTimer();

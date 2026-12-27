@@ -6,7 +6,7 @@
   else root.LumiAgentPlayer = api;
 })(typeof globalThis === 'object' ? globalThis : this, function buildAgentPlayer() {
   const round = (n) => Math.max(0, Math.min(1, Number(Number(n).toFixed(2))));
-  const ALLOWED = new Set(['play', 'pause', 'toggle', 'next', 'prev', 'like', 'mute-toggle', 'volume-up', 'volume-down', 'volume-set', 'volume-cap', 'query-state']);
+  const ALLOWED = new Set(['play', 'pause', 'toggle', 'next', 'prev', 'like', 'mute-toggle', 'volume-up', 'volume-down', 'volume-set', 'volume-cap', 'query-state', 'library-find', 'library-play', 'linked-play']);
   const close = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < 0.011;
 
   /**
@@ -32,6 +32,9 @@
           const before = snapshot();
           const name = command.action;
           const args = command.args && typeof command.args === 'object' ? command.args : {};
+          if(name==='library-find'){const data=await operations[name]?.(args);return data?{id:command.id,ok:true,data}:{id:command.id,ok:false};}
+          if(name==='linked-play'){const t=args.track;if(!/^linked-[a-f0-9]{32}$/.test(t?.id||'')||t.provider!=='linked-library'||t.stream!=='lumi://linked/'+t.id.slice(7))return {id:command.id,ok:false};const accepted=await operations[name]?.(t);const after=snapshot();return {id:command.id,ok:accepted===true&&after.trackId===t.id&&!after.paused&&after.playing};}
+          if(name==='library-play'){if(!/^local-[a-z0-9-]{1,80}$/i.test(args.id||''))return {id:command.id,ok:false};const accepted=await operations[name]?.(args.id);const after=snapshot();return {id:command.id,ok:accepted===true&&after.trackId===args.id&&!after.paused&&after.playing};}
           if (name === 'query-state') {
             const permitted = ['current', 'next', 'queue-count', 'progress', 'volume', 'mode'];
             if (typeof readQuery !== 'function' || !permitted.includes(args.query)) return { id: command.id, ok: false };
@@ -75,18 +78,18 @@
             ok = after.paused && !after.playing;
           } else if (name === 'play' || name === 'toggle') {
             const expectPause = name === 'toggle' && !!before.trackId && (before.pending || !before.paused);
-            await operation();
+            const accepted=await operation();
             const after = snapshot();
-            ok = expectPause ? after.paused && !after.playing : !!after.trackId && !after.paused && after.playing;
+            ok = accepted!==false && (expectPause ? after.paused && !after.playing : !!after.trackId && !after.paused && after.playing);
           } else if (name === 'next' || name === 'prev') {
             if (!before.queueLength) return { id: command.id, ok: false };
-            await operation();
+            const accepted=await operation();
             const after = snapshot();
             if (name === 'prev' && before.time > 4) {
-              ok = before.trackId === after.trackId && after.time < 1;
+              ok = accepted!==false && before.trackId === after.trackId && after.time < 1;
             } else {
               const selected = !!after.trackId && (after.trackId !== before.trackId || before.queueLength === 1);
-              ok = selected && !after.paused && after.playing;
+              ok = accepted!==false && selected && !after.paused && after.playing;
             }
           }
         } catch {

@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="704" viewBox="0 0 576 352" stroke-linecap="round" stroke-linejoin="round" fill="none">
+  <title>Lumi · Visor accents</title>
+  <desc>16 independent face groups. Editable emblems live in each data-mood group. The eyes and viseme shown are alignment guides from the V2 face rig.</desc>
+  <g id="visor-idle" transform="translate(-68 -65)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-idle">
+      <path d="M120 94 Q120 109 120 124" stroke="#69e8eb" stroke-width="9.5"/>
+      <path d="M160 94 Q160 109 160 124" stroke="#69e8eb" stroke-width="9.5"/>
+      <path d="M120 94 Q120 109 120 124 M160 94 Q160 109 160 124" stroke="#efffff" stroke-width="3" opacity=".82"/>
+    </g>
+    <g data-mood="idle" stroke="#6dcbd9" opacity=".68">
+      <path d="M92 109h6m84 0h6" stroke-width="2.8"/>
+    </g>
+  </g>
+  <g id="visor-curious" transform="translate(76 -65)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-curious">
+      <path d="M117 94 Q120 108 122 123" stroke="#69e8eb" stroke-width="9.5"/>
+      <path d="M157 100 Q160 109 162 119" stroke="#69e8eb" stroke-width="9.5"/>
+      <path d="M117 94 Q120 108 122 123 M157 100 Q160 109 162 119" stroke="#efffff" stroke-width="3" opacity=".82"/>
+    </g>
+    <g data-mood="curious" stroke="#9cfff2">
+      <path d="M174 96c0-9 13-9 13-1 0 5-7 5-7 10m0 7v.4" stroke-width="4"/>
+    </g>
+  </g>
+  <g id="visor-happy" transform="translate(220 -65)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-happy">
+      <path d="M111 112 Q120 98 129 112" stroke="#69e8eb" stroke-width="8"/>
+      <path d="M151 112 Q160 98 169 112" stroke="#69e8eb" stroke-width="8"/>
+      <path d="M111 112 Q120 98 129 112 M151 112 Q160 98 169 112" stroke="#efffff" stroke-width="3" opacity=".82"/>
+      <path d="M135 130 Q140 136 145 130" stroke="#84f4f3" stroke-width="2.2"/>
+    </g>
+    <g data-mood="happy" fill="#ffd175">
+      <path d="M99 92q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Zm82 0q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9Z"/>
+    </g>
+  </g>
+  <g id="visor-surprised" transform="translate(364 -65)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-surprised">
+      <path d="M119 90 Q120 108 121 128" stroke="#69e8eb" stroke-width="10"/>
+      <path d="M159 90 Q160 108 161 128" stroke="#69e8eb" stroke-width="10"/>
+      <path d="M119 90 Q120 108 121 128 M159 90 Q160 108 161 128" stroke="#efffff" stroke-width="3" opacity=".82"/>
+      <path d="M138 130 Q140 136 142 130" stroke="#84f4f3" stroke-width="2.2"/>
+    </g>
+    <g data-mood="surprised" stroke="#ffdb88">
+      <path d="M101 96l-4-8m1 15-7-3m88-4 4-8m-1 15 7-3" stroke-width="3.8"/>
+    </g>
+  </g>
+  <g id="visor-focus" transform="translate(-68 23)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-focus">
+      <path d="M118 100 Q120 109 121 120" stroke="#69e8eb" stroke-width="9.5"/>
+      <path d="M159 100 Q160 109 162 120" stroke="#69e8eb" stroke-width="9.5"/>
+      <path d="M118 100 Q120 109 121 120 M159 100 Q160 109 162 120" stroke="#efffff" stroke-width="3" opacity=".82"/>
+    </g>
+    <g data-mood="focus" stroke="#75e5fb">
+      <path d="M98 103l5 6-5 6m84-12-5 6 5 6" stroke-width="3.8"/>
+    </g>
+  </g>
+  <g id="visor-listen" transform="translate(76 23)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-listen">
+      <path d="M118 95 Q120 109 120 124" stroke="#63f3ca" stroke-width="9.5"/>
+      <path d="M158 98 Q161 108 162 121" stroke="#63f3ca" stroke-width="9.5"/>
+      <path d="M118 95 Q120 109 120 124 M158 98 Q161 108 162 121" stroke="#efffff" stroke-width="3" opacity=".82"/>
+    </g>
+    <g data-mood="listen" stroke="#8ef6d3" stroke-width="3">
+      <path d="M103 103q-4 6 0 12m74-12q4 6 0 12"/>
+      <path d="M97 98q-8 11 0 22m86-22q8 11 0 22"/>
+    </g>
+  </g>
+  <g id="visor-thinking" transform="translate(220 23)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-thinking">
+      <path d="M114 105 Q120 102 126 103" stroke="#69e8eb" stroke-width="5.5"/>
+      <path d="M154 103 Q160 102 166 105" stroke="#69e8eb" stroke-width="5.5"/>
+      <path d="M114 105 Q120 102 126 103 M154 103 Q160 102 166 105" stroke="#efffff" stroke-width="3" opacity=".82"/>
+    </g>
+    <g data-mood="thinking" fill="#9af9ff">
+      <circle cx="130" cy="120" r="2.8"/>
+      <circle cx="140" cy="120" r="2.8"/>
+      <circle cx="150" cy="120" r="2.8"/>
+    </g>
+  </g>
+  <g id="visor-wink" transform="translate(364 23)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-wink">
+      <path d="M111 111 Q120 115 129 111" stroke="#69e8eb" stroke-width="6"/>
+      <path d="M158 94 Q160 109 160 124" stroke="#69e8eb" stroke-width="9.5"/>
+      <path d="M111 111 Q120 115 129 111 M158 94 Q160 109 160 124" stroke="#efffff" stroke-width="3" opacity=".82"/>
+      <path d="M135 130 Q140 136 145 130" stroke="#84f4f3" stroke-width="2.2"/>
+    </g>
+    <g data-mood="wink" fill="#ffb4b3">
+      <path d="M99 108C78 96 95 87 99 95c4-8 21 1 0 13Z"/>
+    </g>
+  </g>
+  <g id="visor-proud" transform="translate(-68 111)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-proud">
+      <path d="M111 110 Q120 99 129 110" stroke="#ffda86" stroke-width="8"/>
+      <path d="M151 110 Q160 99 169 110" stroke="#ffda86" stroke-width="8"/>
+      <path d="M111 110 Q120 99 129 110 M151 110 Q160 99 169 110" stroke="#efffff" stroke-width="3" opacity=".82"/>
+      <path d="M135 130 Q140 136 145 130" stroke="#84f4f3" stroke-width="2.2"/>
+    </g>
+    <g data-mood="proud" stroke="#ffe099">
+      <path d="M130 86l4 8h12l4-8-6 4-4-7-4 7Z" stroke-width="2.8"/>
+    </g>
+  </g>
+  <g id="visor-sleep" transform="translate(76 111)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-sleep">
+      <path d="M111 114 Q120 117 129 114" stroke="#9fb9ef" stroke-width="4.5"/>
+      <path d="M151 114 Q160 117 169 114" stroke="#9fb9ef" stroke-width="4.5"/>
+      <path d="M111 114 Q120 117 129 114 M151 114 Q160 117 169 114" stroke="#efffff" stroke-width="3" opacity=".82"/>
+    </g>
+    <g data-mood="sleep" stroke="#a9bfdf" opacity=".8">
+      <path d="M172 92h11l-11 11h11" stroke-width="3.2"/>
+    </g>
+  </g>
+  <g id="visor-drowsy" transform="translate(220 111)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-drowsy">
+      <path d="M113 110 Q120 115 127 111" stroke="#9fb9ef" stroke-width="4.5"/>
+      <path d="M153 110 Q160 115 167 111" stroke="#9fb9ef" stroke-width="4.5"/>
+      <path d="M113 110 Q120 115 127 111 M153 110 Q160 115 167 111" stroke="#efffff" stroke-width="3" opacity=".82"/>
+    </g>
+    <g data-mood="drowsy" stroke="#b2bdeb" opacity=".85">
+      <path d="M94 108q5 3 10 0m72 0q5 3 10 0" stroke-width="3.6"/>
+    </g>
+  </g>
+  <g id="visor-shy" transform="translate(364 111)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-shy">
+      <path d="M116 103 Q120 110 122 118" stroke="#69e8eb" stroke-width="9.5"/>
+      <path d="M156 103 Q160 110 162 118" stroke="#69e8eb" stroke-width="9.5"/>
+      <path d="M116 103 Q120 110 122 118 M156 103 Q160 110 162 118" stroke="#efffff" stroke-width="3" opacity=".82"/>
+      <path d="M135 130 Q140 136 145 130" stroke="#84f4f3" stroke-width="2.2"/>
+    </g>
+    <g data-mood="shy" stroke="#ffacaf">
+      <path d="M96 124l4-8m3 9 4-8m66 8 4-8m3 9 4-8" stroke-width="3.8"/>
+    </g>
+  </g>
+  <g id="visor-sulky" transform="translate(-68 199)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-sulky">
+      <path d="M111 103 Q120 108 129 110" stroke="#ff9b7a" stroke-width="7"/>
+      <path d="M151 110 Q160 108 169 103" stroke="#ff9b7a" stroke-width="7"/>
+      <path d="M111 103 Q120 108 129 110 M151 110 Q160 108 169 103" stroke="#efffff" stroke-width="3" opacity=".82"/>
+      <path d="M135 134 Q140 129 145 134" stroke="#84f4f3" stroke-width="2.2"/>
+    </g>
+    <g data-mood="sulky" stroke="#ff986d">
+      <path d="M174 94q5 0 5-5m6 0q0 5 5 5m0 6q-5 0-5 5m-6 0q0-5-5-5" stroke-width="3"/>
+    </g>
+  </g>
+  <g id="visor-starry" transform="translate(76 199)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-starry">
+      <path d="M111 110 Q120 96 129 110" stroke="#ffda86" stroke-width="9.5"/>
+      <path d="M151 110 Q160 96 169 110" stroke="#ffda86" stroke-width="9.5"/>
+      <path d="M111 110 Q120 96 129 110 M151 110 Q160 96 169 110" stroke="#efffff" stroke-width="3" opacity=".82"/>
+      <path d="M135 130 Q140 136 145 130" stroke="#84f4f3" stroke-width="2.2"/>
+    </g>
+    <g data-mood="starry" fill="#fff1b2">
+      <path d="M99 99l2 7 6 3-6 3-2 7-2-7-6-3 6-3Zm82 0 2 7 6 3-6 3-2 7-2-7-6-3 6-3Z"/>
+    </g>
+  </g>
+  <g id="visor-dizzy" transform="translate(220 199)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-dizzy">
+      <path d="M111 108 Q120 97 129 108" stroke="#69e8eb" stroke-width="6"/>
+      <path d="M151 108 Q160 119 169 108" stroke="#69e8eb" stroke-width="6"/>
+      <path d="M111 108 Q120 97 129 108 M151 108 Q160 119 169 108" stroke="#efffff" stroke-width="3" opacity=".82"/>
+      <path d="M138 130 Q140 136 142 130" stroke="#84f4f3" stroke-width="2.2"/>
+    </g>
+    <g data-mood="dizzy" stroke="#ffc482">
+      <path d="M94 111a5 5 0 1 0 9 1q-1-4-5-1m88-4a5 5 0 1 0-9-1q1 4 5 1" stroke-width="2.8"/>
+    </g>
+  </g>
+  <g id="visor-calm_closed" transform="translate(364 199)">
+    <rect x="83" y="75" width="114" height="68" rx="23" fill="#161c22" stroke="#080b0e" stroke-width="1.6"/>
+    <g id="guide-calm_closed">
+      <path d="M111 113 Q120 116 129 113" stroke="#92dccf" stroke-width="4.5"/>
+      <path d="M151 113 Q160 116 169 113" stroke="#92dccf" stroke-width="4.5"/>
+      <path d="M111 113 Q120 116 129 113 M151 113 Q160 116 169 113" stroke="#efffff" stroke-width="3" opacity=".82"/>
+    </g>
+    <g data-mood="calm_closed" stroke="#97e3d7" opacity=".68">
+      <path d="M99 118l5 1m72 0 5-1" stroke-width="3"/>
+    </g>
+  </g>
+</svg>

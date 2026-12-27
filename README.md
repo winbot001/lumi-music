@@ -1,6 +1,12 @@
-# Lumi Music 2.1 · 开发候选
+# Lumi Music 2.1.0 Motion
 
-Windows 音乐空间、曲库工作台与 AI 桌面伴侣。此候选分支保留原 master/2.0，不覆盖旧版用户数据。
+Windows 音乐空间、曲库工作台与 AI 桌面伴侣。新增 8 组动效和 Friction 可编辑工程，保留黑胶环形频谱。
+
+[下载 Windows x64 版](https://github.com/winbot001/lumi-music/releases/tag/v2.1.0) · [开发日志与踩坑记录](docs/2.1-motion.md) · [Friction 工程说明](art/friction/README.md)
+
+完整解压后运行 `Lumi Music Motion\Lumi Music.exe`。宿主沿用项目自签名，Windows 可能显示发布者或信誉提示。源码包中的 `preview/motion.html` 可在浏览器中离线体验动效。
+
+![动效预览](docs/motion-showcase.png)
 
 ## 功能
 - **大脑**：本地精确命令、文字模型对话、多会话、多步计划、预览确认、取消和真实执行回执。
@@ -11,7 +17,7 @@ Windows 音乐空间、曲库工作台与 AI 桌面伴侣。此候选分支保�
 - 三种界面共用播放器状态、四种玻璃材质；使用合法授权的音乐来源。
 
 ## Windows x64 运行
-候选默认采用 Electron 45.8.2（37.10.3 为回退基线）。安装 Node.js 与 npm，在本目录运行：
+本版采用 Electron 45.8.2。开发时请安装 Node.js 与 npm，在本目录运行以下命令。
 
 ```powershell
 npm install
@@ -19,14 +25,14 @@ npm test
 npm start
 ```
 
-候选使用独立用户数据目录，不自动导入旧配置、曲库、记忆或密钥。模型和独立语音配置在应用设置中填写；不要把密钥放入 Git。无模型配置也可使用本地能力。
+发行版使用独立用户数据目录，不自动导入旧配置、曲库、记忆或密钥。模型和独立语音配置在应用设置中填写。无模型配置也可使用本地能力。
 
 ## 打包
-构建脚本验证官方运行时与签名；签名证书由构建者配置，不包含私钥。Electron 45 构建需提供官方、已校验的运行时目录与 ZIP：
+构建脚本验证官方运行时与签名。构建者需配置个人签名证书、已校验的运行时目录与 ZIP。
 ```powershell
 powershell -NoProfile -File tools/build.ps1 -RuntimeTarget electron45 -ElectronDist "<verified dist>" -ElectronArchive "<verified official electron-v45.8.2-win32-x64.zip>"
 ```
-本机正常应用数据目录独立启动已验证；个别项目执行环境可能出现启动异常。不修改 Windows 安全策略绕过该问题。正式发行还需要在目标环境验收。
+也可将 `LUMI_MOTION_RUNTIME` 指向本版完整解压的程序目录，执行 `npm run motion:build` 复用经哈希校验的运行时。工程的 `dist` 目录只存放构建产物。
 
 ## 项目结构
 - `main.js`、`preload.js`：Electron 主进程、受限 IPC。
@@ -35,7 +41,7 @@ powershell -NoProfile -File tools/build.ps1 -RuntimeTarget electron45 -ElectronD
 - `tests/`、`tools/`：自动化测试和构建工具。
 
 ## 验收
-开发单测、签名 EXE 本机启动、真实文字模型、两步任务、真实合成窗口选取、原生 OCR 与单次授权分析已验证。物理麦克风、人的声音听感、各第三方软件兼容及长期运行稳定性仍需试用。详见 [候选验收清单](docs/2.1-candidate-acceptance.md)。
+本版通过 656 项单测、51 项 Electron 隔离检查及 Windows 解压包启动和交互检查。详见 [复测方法与边界](docs/2.1-motion.md)。此前的 [候选验收清单](docs/2.1-candidate-acceptance.md) 保留供查阅。
 
 ## License
 代码 MIT；媒体素材遵从各自适用的授权。

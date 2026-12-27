@@ -3,7 +3,10 @@ const test=require('node:test'),assert=require('node:assert/strict'),path=requir
 const {resolveProfile}=require('../lib/profile-path');
 test('2.1 defaults to its own profile and never aliases old data',()=>{
   const appData='C:\\Users\\demo\\AppData\\Roaming';
-  assert.equal(resolveProfile(appData,null,'win32',path.win32),appData+'\\Lumi Music 2.1 Agent Performance Lab');
+  assert.equal(resolveProfile(appData,null,'win32',path.win32),appData+'\\Lumi Music 2.1 Motion Studio');
+  for (const name of ['Lumi Music 2.1 Agent Performance Lab','Lumi Music 2.1 Agent Performance Lab Electron45 Eval']) {
+    assert.throws(()=>resolveProfile(appData,path.win32.join(appData,name),'win32',path.win32,'45.8.2'));
+  }
   assert.equal(resolveProfile(appData,'F:\\LumiMusic-2.1-dev\\.agent-progress\\qa','win32',path.win32),'F:\\LumiMusic-2.1-dev\\.agent-progress\\qa');
   assert.throws(()=>resolveProfile(appData,appData+'\\LUMI MUSIC','win32',path.win32));
   assert.throws(()=>resolveProfile(appData,appData+'\\lumi-music\\child','win32',path.win32));
@@ -19,7 +22,7 @@ test('2.1 defaults to its own profile and never aliases old data',()=>{
   assert.throws(()=>resolveProfile(appData,appData+'\\Lumi Music 2.1 Agent Reliability Lab','win32',path.win32));
   assert.throws(()=>resolveProfile(appData,appData+'\\Lumi Music 2.1 Agent Control Lab','win32',path.win32));
   assert.throws(()=>resolveProfile(appData,appData+'\\Lumi Music 2.1 Agent Autonomy Lab','win32',path.win32));
-  assert.equal(resolveProfile(appData,null,'win32',path.win32,'45.8.2'),appData+'\\Lumi Music 2.1 Agent Performance Lab Electron45 Eval');
+  assert.equal(resolveProfile(appData,null,'win32',path.win32,'45.8.2'),appData+'\\Lumi Music 2.1 Motion Studio 45');
   assert.throws(()=>resolveProfile(appData,appData+'\\Lumi Music 2.1 Agent Observation Lab R6 Electron45 Eval','win32',path.win32,'37.10.3'));
   assert.throws(()=>resolveProfile(appData,appData+'\\Lumi Music 2.1 Agent Observation Lab R6','win32',path.win32,'45.8.2'));
   for(const name of ['Lumi Music 2.1 Agent Continuity Lab','Lumi Music 2.1 Agent Continuity Lab Electron45 Eval','Lumi Music 2.1 Agent Safety Lab','Lumi Music 2.1 Agent Safety Lab Electron45 Eval','Lumi Music 2.1 Agent Decision Lab','Lumi Music 2.1 Agent Decision Lab Electron45 Eval','Lumi Music 2.1 Agent Observation Lab','Lumi Music 2.1 Agent Observation Lab Electron45 Eval','Lumi Music 2.1 Agent Observation Lab R2','Lumi Music 2.1 Agent Observation Lab R2 Electron45 Eval','Lumi Music 2.1 Agent Observation Lab R3','Lumi Music 2.1 Agent Observation Lab R3 Electron45 Eval','Lumi Music 2.1 Agent Observation Lab R4','Lumi Music 2.1 Agent Observation Lab R4 Electron45 Eval','Lumi Music 2.1 Agent Observation Lab R5','Lumi Music 2.1 Agent Observation Lab R5 Electron45 Eval','Lumi Music 2.1 Agent Observation Lab R6','Lumi Music 2.1 Agent Observation Lab R6 Electron45 Eval','Lumi Music 2.1 Agent Motion Lab','Lumi Music 2.1 Agent Motion Lab Electron45 Eval'])

@@ -32,7 +32,6 @@
     index: -1,
     locked: true,
     fontScale: 1,
-    swapTimer: 0,
   };
 
   function applyScale(scale) {
@@ -55,27 +54,8 @@
     if (el && el.textContent !== text) el.textContent = text;
   }
 
-  // 换行时先让旧的当前句轻轻沉下去，再换文本回弹：只用 class 触发 CSS transform。
-  function swapLines(line, nextLine) {
-    if (!bodyEl) return;
-    const changed = line !== state.line;
-    state.line = line;
-    state.nextLine = nextLine;
-    if (!changed) {
-      setText(nextEl, nextLine);
-      return;
-    }
-    bodyEl.classList.add('is-swapping');
-    if (state.swapTimer) clearTimeout(state.swapTimer);
-    state.swapTimer = window.setTimeout(() => {
-      setText(currentEl, line);
-      setText(nextEl, nextLine);
-      bodyEl.classList.remove('is-swapping');
-      state.swapTimer = 0;
-    }, 130);
-  }
-
-  function render() {
+  // 先显示真实行，再附加不遮字的入场反馈。占位文案仅写入 DOM，不写回同步状态。
+  function render(animate = false) {
     const hasLyricLine = !!state.line;
     const hasSyncedFrame = !!(state.title || state.artist);
     body.classList.toggle('nolyrics', !hasLyricLine);
@@ -83,66 +63,41 @@
     body.classList.toggle('paused', !state.playing);
 
     if (hasLyricLine) {
-      swapLines(state.line, state.nextLine || '');
+      setText(currentEl, state.line);
+      setText(nextEl, state.nextLine);
       setText(metaEl, [state.title, state.artist].filter(Boolean).join(' · ') || 'Lumi 桌面歌词');
-      return;
-    }
-
-    // 没有歌词行：优雅显示歌名与歌手，而不是留白。
-    const title = state.title || (hasSyncedFrame ? '' : '还没有在播放');
-    const sub = state.artist || (state.title ? '准备歌词中…' : 'Lumi 会在这里陪你逐句听');
-    if (state.line !== title) {
-      state.line = title;
-      state.nextLine = sub;
-      setText(currentEl, title);
-      setText(nextEl, sub);
-      if (bodyEl) bodyEl.classList.remove('is-swapping');
     } else {
-      setText(nextEl, sub);
+      setText(currentEl, state.title || (hasSyncedFrame ? state.artist : '还没有在播放'));
+      setText(nextEl, (state.title && state.artist) || (hasSyncedFrame ? '准备歌词中…' : 'Lumi 会在这里陪你逐句听'));
+      setText(metaEl, state.title ? '等待同步歌词' : '');
     }
-    setText(metaEl, state.title ? '等待同步歌词' : '');
+    window.LumiFocusLyrics?.line(bodyEl, currentEl, JSON.stringify([state.title, state.artist]),
+      hasLyricLine ? state.index : -1, animate && state.playing);
   }
 
-  function applyPayload(payload, options) {
+  function applyPayload(payload, animate) {
     if (!payload || typeof payload !== 'object') return;
-    const opts = options && typeof options === 'object' ? options : {};
     if (typeof payload.locked === 'boolean') setLocked(payload.locked);
     if (Number.isFinite(payload.fontScale) && payload.fontScale !== state.fontScale) applyScale(payload.fontScale);
-    const nextLineValue = typeof payload.line === 'string' ? payload.line : state.line;
-    const nextNext = typeof payload.nextLine === 'string' ? payload.nextLine : state.nextLine;
-    state.playing = !!payload.playing;
+    if (typeof payload.line === 'string') state.line = payload.line;
+    if (typeof payload.nextLine === 'string') state.nextLine = payload.nextLine;
+    if (typeof payload.playing === 'boolean') state.playing = payload.playing;
     state.title = typeof payload.title === 'string' ? payload.title : state.title;
     state.artist = typeof payload.artist === 'string' ? payload.artist : state.artist;
     state.index = Number.isFinite(payload.index) ? payload.index : state.index;
 
-    if (opts.instant || !opts.animate) {
-      state.line = nextLineValue;
-      state.nextLine = nextNext;
-      body.classList.toggle('nolyrics', !state.line);
-      body.classList.toggle('playing', state.playing);
-      body.classList.toggle('paused', !state.playing);
-      if (state.line) {
-        setText(currentEl, state.line);
-        setText(nextEl, state.nextLine || '');
-        setText(metaEl, [state.title, state.artist].filter(Boolean).join(' · ') || 'Lumi 桌面歌词');
-      } else {
-        // 交给 render() 的"无歌词优雅排版"分支。
-        state.line = '';
-        render();
-      }
-      return;
-    }
-    render();
+    render(animate);
   }
 
   // ------------------------------------------------------------- IPC
 
-  if (typeof api.onLyricsLine === 'function') {
-    api.onLyricsLine((payload) => applyPayload(payload, { instant: true }));
+  let receivedPush = false;
+  function onFrame(payload) {
+    receivedPush = true;
+    applyPayload(payload, true);
   }
-  if (typeof api.onLyricsChanged === 'function') {
-    api.onLyricsChanged((payload) => applyPayload(payload, { instant: false }));
-  }
+  api.onLyricsLine?.(onFrame);
+  api.onLyricsChanged?.(onFrame);
   if (typeof api.onLyricsLock === 'function') {
     api.onLyricsLock((payload) => {
       if (payload && typeof payload.locked === 'boolean') setLocked(payload.locked);
@@ -151,7 +106,7 @@
 
   if (typeof api.lyricsGetState === 'function') {
     Promise.resolve(api.lyricsGetState())
-      .then((snapshot) => applyPayload(snapshot, { instant: true }))
+      .then((snapshot) => { if (!receivedPush) applyPayload(snapshot, false); })
       .catch(() => {});
   }
 

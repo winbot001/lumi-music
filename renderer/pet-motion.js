@@ -1262,6 +1262,9 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
     const now = clock();
     const auto = options.auto === true;
     if (!auto && now - lastWoodTapAt < 160) return { ok: false, reason: 'cooldown' };
+    // A tap claims the current prop until its original dwell timer expires.
+    // Automatic taps must not convert a director activity into a user action.
+    if (!auto && activityUntil > 0) state.stanceLock = true;
     lastWoodTapAt = now;
     state.woodTaps += 1;
     flashFishTap();
@@ -1900,11 +1903,25 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
   //  - done     ：恢复当前模式默认姿态与面罩，交回导演
   // Phase state is initialized before any scheduler can run.
 
-  function setVideoPerformanceActive(on) {
+  function allowsAutomaticVideo(kind) {
+    if (!state.activity) return true;
+    if (state.stanceLock) return false;
+    if (state.activity === 'charging_sip') return true;
+    // Only the idle director assigns a deadline. Explicit actions are untimed.
+    return state.activity === 'wooden_fish' && activityUntil > 0 &&
+      ['music-start', 'focus-complete', 'plan-complete'].includes(kind);
+  }
+
+  function setVideoPerformanceActive(on, kind) {
     const next=!!on;
     if(next===videoPerformanceActive)return next;
     videoPerformanceActive=next;
-    if(next){clearIdleTimer();cancelActions();clearActivityTimer();}
+    if(next){
+      // Commit the handoff only after a frame is playing. A blocked, cancelled
+      // or failed video must leave the idle activity untouched.
+      if (state.activity === 'wooden_fish' && allowsAutomaticVideo(kind)) stopActivity();
+      clearIdleTimer();cancelActions();clearActivityTimer();
+    }
     else {
       if(companionPhase&&!state.stanceLock&&!state.activity&&!state.paused&&!document.hidden){
         const pending=companionPhase;companionPhase='';setCompanionPhase(pending);
@@ -2045,6 +2062,7 @@ const ACTIVITIES = Array.isArray(LIB.ACTIVITY_STANCES) ? LIB.ACTIVITY_STANCES.sl
     singAlong,
     // Phase 8：对话 searching / thinking / done 阶段演出
     setCompanionPhase,
+    allowsAutomaticVideo,
     setVideoPerformanceActive,
     getCompanionPhase() {
       return { phase: companionPhase, stance: state.stance, visor: visorDisplay ? visorDisplay.dataset.mode : 'off' };

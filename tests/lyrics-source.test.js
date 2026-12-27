@@ -251,3 +251,62 @@ test('歌词缓存：超过 500 条按 at 淘汰最旧', async (t) => {
   const reopened = new lyrics.LyricsCache({ filePath });
   assert.equal(reopened.size, 500);
 });
+test('legacy AI-cache provenance is never usable; reading leaves disk entries untouched',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lumi-lyric-provenance-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const filePath=path.join(dir,'lyrics-cache.json');
+  const ai={title:'Fixture A',artist:'Fixture Artist',duration:30},valid={title:'Fixture B',artist:'Fixture Artist',duration:30};
+  const data={
+    [lyrics.cacheKey(ai)]:{source:'ai',lrc:'[00:01.00] synthetic legacy marker',at:1},
+    [lyrics.cacheKey(valid)]:{source:'lrclib',lrc:'[00:02.00] synthetic sourced marker',at:2}
+  };
+  fs.writeFileSync(filePath,JSON.stringify(data));
+  const cache=new lyrics.LyricsCache({filePath});
+  assert.equal(cache.get(ai),null);
+  assert.equal(cache.get(valid).source,'lrclib');
+  assert.equal(cache.set(ai,{source:'ai',lrc:'[00:01.00] synthetic generated marker'}),null);
+  assert.deepEqual(JSON.parse(fs.readFileSync(filePath,'utf8')),data);
+  cache.set(ai,{source:'lrclib',lrc:'[00:03.00] synthetic replacement marker'});
+  assert.equal(cache.get(ai).source,'lrclib');
+  assert.equal(cache.get(valid).lrc,data[lyrics.cacheKey(valid)].lrc);
+});
+
+test('actual renderer ignores generated lyrics/cache, prefers matching sidecar and suppresses delayed responses',async()=>{
+  const vm=require('node:vm'),playerUi=require('../renderer/player-ui-logic.js');
+  const source=fs.readFileSync(path.join(__dirname,'../renderer/app.js'),'utf8');
+  const slice=(start,end)=>{const a=source.indexOf(start),b=source.indexOf(end,a+start.length);assert.ok(a>=0&&b>a,start);return source.slice(a,b);};
+  const A={id:'a',title:'Fixture A',artist:'Fixture Artist',kind:'local',path:'fixture-a.wav',duration:30};
+  const B={id:'b',title:'Fixture B',artist:'Fixture Artist',kind:'local',path:'fixture-b.wav',duration:30};
+  const state={systemSettings:{lyricsAutoFetch:true,lyricsAiGenerate:true}};
+  const calls=[],badges=[{dataset:{},textContent:'',hidden:true}];
+  let localText='',fetch=async()=>({ok:false}),modelCalls=0;
+  const ctx=vm.createContext({state,playerUi,audio:{currentTime:0},$$:()=>badges,renderLyrics(){},
+    window:{lumi:{readLyrics:async()=>localText,lyricsFetch:async q=>{calls.push(q.title);return fetch(q);},lyricsAiGenerate:async()=>{modelCalls++;throw Error('retired route invoked');}}}});
+  vm.runInContext(slice('const lyricsCache = new Map();','// --------------------------------------------------------------- Phase 7 · 桌面歌词推送')+
+    slice('function parseLrc(raw) {','function buildFallbackLyrics(t) {')+
+    slice('async function loadTrackLyrics(t) {','function renderNowPlaying() {')+
+    '\nfunction buildFallbackLyrics(t){return playerUi.buildFallbackLyrics(t);}',ctx);
+  const run=code=>vm.runInContext(code,ctx);
+  const load=t=>{ctx.track=t;return run('loadTrackLyrics(track)');};
+  const status=()=>run('({source:lyricsState.source,trackId:lyricsState.trackId,synced:lyricsState.synced,text:lyricsState.lines.map(x=>x.text).join(" ")})');
+  const seed=(id,kind)=>{ctx.id=id;ctx.kind=kind;run('lyricsCache.set(id,{source:kind,synced:true,lines:[{time:1,text:"legacy synthetic marker"}]})');};
+  seed('a','ai');localText='[00:01.00] synthetic sidecar marker';await load(A);
+  assert.equal(status().source,'local');assert.match(status().text,/sidecar/);assert.deepEqual(calls,[]);
+  seed('a','ai');localText='';fetch=async()=>({ok:true,source:'ai',syncedLrc:'[00:01.00] synthetic generated marker'});
+  await load(A);assert.equal(status().synced,false);assert.equal(status().source,'');assert.doesNotMatch(status().text,/generated|legacy/);
+  seed('a','network');state.systemSettings.lyricsAutoFetch=false;await load(A);
+  assert.equal(status().source,'');assert.equal(status().synced,false);assert.equal(calls.length,1);
+  state.systemSettings.lyricsAutoFetch=true;fetch=async()=>({ok:true,source:'lrclib',syncedLrc:'[00:02.00] synthetic network marker'});
+  run('lyricsCache.delete("a")');await load(A);assert.equal(status().source,'network');assert.match(status().text,/network marker/);
+  run('lyricsCache.delete("a")');let release;fetch=()=>new Promise(resolve=>{release=resolve;});
+  const pending=load(A);await new Promise(resolve=>setImmediate(resolve));assert.equal(typeof release,'function');
+  localText='[00:03.00] synthetic B marker';await load(B);
+  release({ok:true,source:'lrclib',syncedLrc:'[00:05.00] stale A marker'});await pending;
+  assert.equal(status().trackId,'b');assert.equal(status().source,'local');assert.match(status().text,/B marker/);
+  localText='';let release2;fetch=()=>new Promise(resolve=>{release2=resolve;});
+  const pending2=load(A);await new Promise(resolve=>setImmediate(resolve));
+  state.systemSettings.lyricsAutoFetch=false;await load(A);
+  release2({ok:true,source:'lrclib',syncedLrc:'[00:05.00] stale after disable'});await pending2;
+  assert.equal(status().synced,false);assert.equal(status().source,'');assert.doesNotMatch(status().text,/stale/);
+  assert.equal(modelCalls,0);
+});

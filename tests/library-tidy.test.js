@@ -270,3 +270,51 @@ test('摘要格式化：B / KB / MB 与计数', () => {
     /清理 2 个孤立封面缓存（2\.0 KB）/
   );
 });
+
+test('曲库源目录暂时消失或切换到空目录时保留曲库、队列顺序与封面引用', () => {
+  const folder = path.join(path.parse(os.tmpdir()).root,'fixture-music','album');
+  const first=localTrack('first',path.join(folder,'first.wav'),{cover:'lumi://cover/'+COVER_A});
+  const second=localTrack('second',path.join(folder,'second.wav'),{cover:'lumi://cover/'+COVER_B});
+  for (const folderExists of [false,true]) {
+    const covers=path.join(path.parse(os.tmpdir()).root,'fixture-covers');
+    const calls=[];
+    const result=tidy.tidyLibrary({
+      data:{library:[first,second],queue:[second,first]},coverDir:covers,
+      fs:{
+        statSync(file){
+          if(file===folder && folderExists)return {isDirectory:()=>true};
+          if(file===path.parse(folder).root)return {isDirectory:()=>true};
+          if(path.dirname(file)===covers)return {size:1,isFile:()=>true};
+          throw Object.assign(new Error('missing'),{code:'ENOENT'});
+        },
+        readdirSync:()=>[COVER_A,COVER_B].map(name=>({name,isFile:()=>true})),
+        unlinkSync:file=>calls.push(file)
+      }
+    });
+    assert.deepEqual(result.library,[first,second]);assert.deepEqual(result.queue,[second,first]);
+    assert.equal(result.deferredTracks,2);assert.equal(result.removedTracks,0);
+    assert.equal(result.removedCovers,0);assert.deepEqual(calls,[]);assert.match(result.message,/暂时保留 2 首/);
+  }
+});
+
+test('确认同一目录的真实曲目仍可读时才移除单个缺失项；其他目录仍保留',()=>{
+  const root=path.join(path.parse(os.tmpdir()).root,'fixture-music');
+  const folder=path.join(root,'album');
+  const alive=localTrack('alive',path.join(folder,'alive.wav'));
+  const missing=localTrack('missing',path.join(folder,'gone.wav'));
+  const offline=localTrack('offline',path.join(root,'other-album','gone.wav'));
+  for (const online of [true,false]) {
+    const result=tidy.tidyLibrary({data:{library:[alive,missing,offline],queue:[offline,missing,alive]},fs:{
+      statSync(file){
+        if(file===alive.path)return {isFile:()=>true};
+        if(file===folder && online)return {isDirectory:()=>true};
+        throw Object.assign(new Error('missing'),{code:'ENOENT'});
+      },
+      readdirSync:()=>[]
+    }});
+    assert.deepEqual(result.library.map(t=>t.id),online?['alive','offline']:['alive','missing','offline']);
+    assert.deepEqual(result.queue.map(t=>t.id),online?['offline','alive']:['offline','missing','alive']);
+    assert.deepEqual(result.removedIds,online?['missing']:[]);
+    assert.equal(result.deferredTracks,online?1:2);
+  }
+});
